@@ -1,0 +1,303 @@
+/**
+ * Does the comparison look at every field?
+ *
+ * The corpus harness is only as good as the comparison underneath it: a field the
+ * comparison does not look at is a field whose loss nobody will ever see. Its
+ * tests used to break one axis at a time, which is how the axes it knows about
+ * were checked — and says nothing about the fields it forgot.
+ *
+ * These tests break **one field at a time**, in a workbook that states them all,
+ * and require the comparison to say so. The lists are typed as
+ * `Record<Exclude<keyof SheetModel, …>, …>`, so a field added to the model has to
+ * be given either a way to be broken or a place among the ones deliberately not
+ * compared, with the reason written beside it. Adding it to neither is a compile
+ * error rather than a blind spot.
+ */
+
+import {
+  addSheet,
+  createEmptyWorkbook,
+  parseRange,
+  setCellValue,
+  type SheetModel,
+  type WorkbookModel,
+} from '@cellforge/model';
+import { describe, expect, it } from 'vitest';
+
+import { compareWorkbooks, type Difference } from '../compare.js';
+
+/**
+ * Worksheet fields the comparison leaves alone, with the reason.
+ *
+ * `id` is identity, not content: a reader hands out fresh identifiers, so
+ * comparing them would report a difference on every file read.
+ */
+const NOT_COMPARED_SHEET = ['id'] as const;
+
+/**
+ * Workbook fields the comparison leaves alone, with the reason.
+ *
+ * `id` is identity; `styles` is a table whose entries only matter through the
+ * cells that use them, and those are compared resolved.
+ */
+const NOT_COMPARED_WORKBOOK = ['id', 'styles'] as const;
+
+/** Worksheet fields that have to be compared, and how to make one differ. */
+const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[number]>, (sheet: SheetModel) => void> = {
+  name: (sheet) => {
+    sheet.name = 'Autre nom';
+  },
+  visibility: (sheet) => {
+    sheet.visibility = sheet.visibility === 'hidden' ? 'visible' : 'hidden';
+  },
+  cells: (sheet) => {
+    setCellValue(sheet, 'Z9', 'ajoutée');
+  },
+  merges: (sheet) => {
+    sheet.merges.push(parseRange('E1:F1')!);
+  },
+  panes: (sheet) => {
+    sheet.panes = { frozenRows: 3, frozenCols: 3 };
+  },
+  colWidths: (sheet) => {
+    sheet.colWidths.set(10, 20);
+  },
+  rowHeights: (sheet) => {
+    sheet.rowHeights.set(10, 20);
+  },
+  hiddenCols: (sheet) => {
+    sheet.hiddenCols.add(11);
+  },
+  hiddenRows: (sheet) => {
+    sheet.hiddenRows.add(12);
+  },
+  rowLevels: (sheet) => {
+    sheet.rowLevels.set(13, 3);
+  },
+  colLevels: (sheet) => {
+    sheet.colLevels.set(14, 3);
+  },
+  preservedElements: (sheet) => {
+    sheet.preservedElements.set('sortState', ['<sortState/>']);
+  },
+  preservedRelationships: (sheet) => {
+    sheet.preservedRelationships = [{ element: '<drawing r:id="rId2"/>', partName: 'xl/drawings/drawing2.xml', external: false }];
+  },
+  autoFilter: (sheet) => {
+    sheet.autoFilter = parseRange('B2:E9')!;
+  },
+  tabColor: (sheet) => {
+    sheet.tabColor = 'FF00FF00';
+  },
+  defaultColWidth: (sheet) => {
+    sheet.defaultColWidth = 15;
+  },
+  defaultRowHeight: (sheet) => {
+    sheet.defaultRowHeight = 15;
+  },
+  showGridLines: (sheet) => {
+    sheet.showGridLines = sheet.showGridLines !== true;
+  },
+  zoomScale: (sheet) => {
+    sheet.zoomScale = 100;
+  },
+  rightToLeft: (sheet) => {
+    sheet.rightToLeft = sheet.rightToLeft !== true;
+  },
+  showZeros: (sheet) => {
+    sheet.showZeros = sheet.showZeros !== true;
+  },
+  showFormulas: (sheet) => {
+    sheet.showFormulas = sheet.showFormulas !== true;
+  },
+  showRowColHeaders: (sheet) => {
+    sheet.showRowColHeaders = sheet.showRowColHeaders !== true;
+  },
+  viewMode: (sheet) => {
+    sheet.viewMode = 'normal';
+  },
+  zoomScaleNormal: (sheet) => {
+    sheet.zoomScaleNormal = 100;
+  },
+  zeroHeight: (sheet) => {
+    sheet.zeroHeight = sheet.zeroHeight !== true;
+  },
+  baseColWidth: (sheet) => {
+    sheet.baseColWidth = 8;
+  },
+  customHeight: (sheet) => {
+    sheet.customHeight = sheet.customHeight !== true;
+  },
+  thickTop: (sheet) => {
+    sheet.thickTop = sheet.thickTop !== true;
+  },
+  thickBottom: (sheet) => {
+    sheet.thickBottom = sheet.thickBottom !== true;
+  },
+  preservedViewAttributes: (sheet) => {
+    sheet.preservedViewAttributes = new Map([['showRuler', '1']]);
+  },
+  selections: (sheet) => {
+    sheet.selections = [{ activeCell: 'B2', sqref: 'B2' }];
+  },
+  splitPanes: (sheet) => {
+    sheet.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4' };
+  },
+};
+
+/** Workbook fields that have to be compared, and how to make one differ. */
+const BREAK_WORKBOOK: Record<
+  Exclude<keyof WorkbookModel, (typeof NOT_COMPARED_WORKBOOK)[number]>,
+  (workbook: WorkbookModel) => void
+> = {
+  sheets: (workbook) => {
+    addSheet(workbook, 'Troisième');
+  },
+  dateSystem: (workbook) => {
+    workbook.dateSystem = workbook.dateSystem === '1904' ? '1900' : '1904';
+  },
+  activeSheet: (workbook) => {
+    workbook.activeSheet = 0;
+  },
+  definedNames: (workbook) => {
+    workbook.definedNames.push({ name: 'Autre', refersTo: "'Une'!$A$1" });
+  },
+  props: (workbook) => {
+    workbook.props = { ...workbook.props, subject: 'Un sujet' };
+  },
+  preservedParts: (workbook) => {
+    workbook.preservedParts.clear();
+  },
+  preservedContentTypes: (workbook) => {
+    workbook.preservedContentTypes = undefined;
+  },
+  preservedWorkbookElements: (workbook) => {
+    workbook.preservedWorkbookElements.clear();
+  },
+  preservedWorkbookRelationships: (workbook) => {
+    workbook.preservedWorkbookRelationships = undefined;
+  },
+};
+
+/**
+ * Builds a workbook that states every field of both types.
+ *
+ * @returns The workbook.
+ */
+function completeWorkbook(): WorkbookModel {
+  const workbook = createEmptyWorkbook({ firstSheetName: 'Une' });
+  const first = workbook.sheets[0]!;
+  setCellValue(first, 'A1', 'texte');
+  setCellValue(first, 'B2', 42);
+  first.merges.push(parseRange('C1:D1')!);
+  first.panes = { frozenRows: 1, frozenCols: 2 };
+  first.colWidths.set(0, 12.5);
+  first.rowHeights.set(2, 22);
+  first.hiddenCols.add(3);
+  first.hiddenRows.add(4);
+  first.rowLevels.set(5, 2);
+  first.colLevels.set(6, 1);
+  first.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
+  first.preservedRelationships = [
+    { element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/drawing1.xml', external: false },
+  ];
+  first.autoFilter = parseRange('A1:D4')!;
+  first.tabColor = 'FFFF0000';
+  first.defaultColWidth = 12.5;
+  first.defaultRowHeight = 18;
+  first.showGridLines = false;
+  first.zoomScale = 150;
+  first.rightToLeft = true;
+  first.showZeros = false;
+  first.showFormulas = true;
+  first.showRowColHeaders = false;
+  first.viewMode = 'pageLayout';
+  first.zoomScaleNormal = 120;
+  first.zeroHeight = false;
+  first.baseColWidth = 10;
+  first.customHeight = true;
+  first.thickTop = true;
+  first.thickBottom = false;
+  first.preservedViewAttributes = new Map([['showRuler', '0']]);
+  first.selections = [{ pane: 'bottomRight', activeCell: 'C7', sqref: 'C7' }];
+  first.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4', activePane: 'bottomRight' };
+
+  const second = addSheet(workbook, 'Deux');
+  setCellValue(second, 'A1', 1);
+
+  workbook.dateSystem = '1904';
+  workbook.activeSheet = 1;
+  workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$B$2" });
+  workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
+  workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
+  workbook.preservedContentTypes =
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
+    '</Types>';
+  workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
+  workbook.preservedWorkbookRelationships = [
+    { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
+  ];
+  return workbook;
+}
+
+/**
+ * Renders the differences found between two workbooks.
+ *
+ * @param differences Differences to render.
+ * @returns One line per difference.
+ */
+function describeDifferences(differences: readonly Difference[]): string {
+  return differences.map((difference) => `${difference.where}: ${difference.detail}`).join('\n');
+}
+
+describe('the comparison looks at every field', () => {
+  it('states every field in the fixture, so that each one can be broken', () => {
+    const workbook = completeWorkbook();
+    for (const field of Object.keys(BREAK_SHEET) as (keyof SheetModel)[]) {
+      expect(workbook.sheets[0]![field], `Feuille.${String(field)}`).not.toBeUndefined();
+    }
+    for (const field of Object.keys(BREAK_WORKBOOK) as (keyof WorkbookModel)[]) {
+      expect(workbook[field], `classeur.${String(field)}`).not.toBeUndefined();
+    }
+  });
+
+  for (const [field, breakIt] of Object.entries(BREAK_SHEET) as [keyof SheetModel, (sheet: SheetModel) => void][]) {
+    it(`notices a change in ${String(field)}`, () => {
+      const left = completeWorkbook();
+      const right = completeWorkbook();
+      breakIt(right.sheets[0]!);
+
+      const differences = compareWorkbooks(left, right);
+
+      expect(differences.length, `${String(field)} went unnoticed`).toBeGreaterThan(0);
+    });
+  }
+
+  for (const [field, breakIt] of Object.entries(BREAK_WORKBOOK) as [
+    keyof WorkbookModel,
+    (workbook: WorkbookModel) => void,
+  ][]) {
+    it(`notices a change in the workbook's ${String(field)}`, () => {
+      const left = completeWorkbook();
+      const right = completeWorkbook();
+      breakIt(right);
+
+      const differences = compareWorkbooks(left, right);
+
+      expect(differences.length, `${String(field)} went unnoticed:\n${describeDifferences(compareWorkbooks(right, left))}`).toBeGreaterThan(0);
+    });
+  }
+
+  it('says nothing about an identifier, which a reader hands out again', () => {
+    // Written down rather than left implicit: the two fields below are the only
+    // ones the comparison ignores, and this is what ignoring them means.
+    const left = completeWorkbook();
+    const right = completeWorkbook();
+    right.id = 'autre-classeur';
+    right.sheets[0]!.id = 'autre-feuille';
+
+    expect(describeDifferences(compareWorkbooks(left, right))).toBe('');
+  });
+});
