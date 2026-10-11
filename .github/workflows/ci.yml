@@ -1,0 +1,136 @@
+# Continuous integration.
+#
+# Every command below is one that has been run and verified on a development
+# machine; this file is what makes them run on the three operating systems the
+# application claims to support, and what turns the compatibility report from a
+# claim into a result per platform.
+#
+# Two steps need help outside the repository:
+#
+# - Electron needs a display on Linux, hence `xvfb-run`.
+# - The independent Python verifier is skipped on Windows, where the private
+#   environment lives at a different path; the test itself skips rather than
+#   fails, which is the behaviour the harness was built for.
+#
+# One step has only ever been run on macOS: `smoke:packaged`, which replays the
+# smoke checks against the packaged application. The mechanism is platform-neutral
+# and the paths it looks for on Windows and Linux are the ones electron-builder
+# writes, but nothing here proves those two runs — they are configured, not
+# measured.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Verify on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck every package
+        run: pnpm typecheck
+
+      - name: Unit, round-trip, and corpus tests
+        run: pnpm test
+
+      - name: The application starts
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke
+
+      - name: Unsaved work is recovered after a crash
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke:recovery
+
+      - name: A document goes to disk and comes back
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke:roundtrip
+
+      - name: A search lands on its matches
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke:find
+
+      - name: A rich document survives the real grid
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke:model
+
+      - name: Independent reader
+        if: runner.os != 'Windows'
+        run: |
+          pnpm setup:verify
+          pnpm verify:xlsx
+
+  package:
+    name: Package for ${{ matrix.os }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    # Installers are built for a release, not for every push: they are large and
+    # they are unsigned, so building them on demand is the right default.
+    if: startsWith(github.ref, 'refs/tags/')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: package:win
+          - os: macos-latest
+            script: package:mac
+          - os: ubuntu-latest
+            script: package:linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # No certificate is configured, so the installers build and work but come
+      # out unsigned: SmartScreen and Gatekeeper warn. Signing is a decision for
+      # the product owner, not something a workflow can invent.
+      - name: Build the installers
+        run: pnpm ${{ matrix.script }}
+
+      # The five smoke checks, replayed against the packaged application rather
+      # than against the sources: what is uploaded below is then the binary that
+      # was verified, not merely one built from the same commit. The check refuses
+      # to run against a package older than the sources.
+      - name: The packaged application passes the smoke checks
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --filter @cellforge/desktop smoke:packaged
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+          if-no-files-found: error
