@@ -5,7 +5,16 @@ chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 `dropped`, `parts`), affiché dans l'application avant tout enregistrement qui
 perdrait quelque chose.
 
-## Aujourd'hui (phase 1)
+Le rapport est de la **donnée**, pas des phrases : il nomme les fonctions
+concernées (`charts`, `macros`, `cellStyles`…) et l'interface les dit dans la
+langue de son lecteur. Les messages vivaient auparavant dans la couche fichier, en
+français, quelle que soit la langue de la fenêtre — un lecteur anglophone était
+averti en français de ce qu'il allait perdre. Les dictionnaires sont typés
+`Record<ReportFeature, string>` : une fonction signalée sans phrase à dire est une
+erreur de compilation, et un test balaie les sources du produit pour refuser une
+phrase accentuée hors dictionnaire.
+
+## Aujourd'hui (phases 2 à 4 livrées, phase 5 en cours)
 
 ### Préservé à l'aller-retour
 
@@ -20,10 +29,38 @@ perdrait quelque chose.
 | Polices : nom, taille, gras, couleur | Test de style |
 | Italique, souligné, barré | Lus et écrits par la couche OOXML maison (`ooxml.ts`) |
 | Remplissages unis | Test de style |
-| Bordures (quatre côtés) | Test de style |
+| **Remplissages à motif, avec leurs deux couleurs** | `style-extras.test.ts` + relecture par openpyxl |
+| **Bordures : tous les styles de trait** (`dashed`, `dotted`, `double`, `thick`, …) | `style-extras.test.ts` + relecture par openpyxl |
+| **Bordure diagonale et ses deux sens** (`diagonalUp`, `diagonalDown`) | `style-extras.test.ts` + relecture par openpyxl |
+| **Bordure diagonale sans direction** | Excel ne dessine la diagonale que si un sens est énoncé, et la bibliothèque abandonne l'arête dans ce cas ; un modèle peut la porter, elle est donc écrite par la couche OOXML |
+| **Le format de nombre de la cellule, quand son style en énonce un autre** | Le modèle documente `z` comme le format **de la cellule** ; la bibliothèque faisait gagner celui du style, en silence. Le format de la cellule est maintenant écrit en patchant le format qu'elle désigne, avec un identifiant au-dessus des 164 réservés |
 | Alignement horizontal, vertical, renvoi à la ligne | Test de style |
+| **Alignements exotiques** (`justify`, `distributed`, `centerContinuous`, `fill`) | `style-extras.test.ts` + relecture par openpyxl |
+| **`textRotation`, `indent`, `shrinkToFit`, `readingOrder`** | `style-extras.test.ts` + relecture par openpyxl |
+| **Cellule vide portant l'un de ces styles** | Conservée : le style survit même sans contenu |
+| **Erreurs modernes (`#SPILL!`, `#CALC!`, `#FIELD!`…)** | Écrites comme Excel les écrit — le texte, dans une cellule de type `e` — et relues à l'identique : notre lecteur **et** openpyxl les voient en erreur. Le contrôle dans le vrai Excel reste à faire |
+| **Périmètre des noms définis** (classeur ou feuille) | `round-trip.test.ts` — le périmètre était silencieusement perdu |
+| **Visibilité des feuilles** (`hidden`, `veryHidden`) | Le fichier la déclare, le lecteur l'ignorait : une feuille masquée revenait visible, et l'enregistrement suivant le rendait vrai |
+| **Feuille active** (l'onglet ouvert) | Écrite dans `<bookViews activeTab>`, relue **et activée dans la grille à l'ouverture** : l'instantané dont Univer crée un classeur n'a pas de champ pour elle, si bien qu'un fichier ouvert sur le troisième onglet s'affichait sur le premier — et l'enregistrement suivant inscrivait celui-là |
+| **Largeur de colonne et hauteur de ligne par défaut** | Ce sont des propriétés du document que l'interface permet de changer ; la bibliothèque n'en écrit ni n'en lit aucune |
+| **Réglages de vue et de mise en page de la feuille** : quadrillage, zoom d'affichage et zoom normal, sens droite-gauche, affichage des zéros, des formules et des en-têtes, mode d'affichage (`normal`, `pageLayout`, `pageBreakPreview`) | Lus dans `<sheetViews><sheetView>` et réécrits attribut par attribut, `<sheetView>` étant **patché** et non remplacé : la bibliothèque y écrit `workbookViewId` et `tabSelected`, qui ne sont pas à nous. Aucun de ces réglages n'était connu du modèle : ils disparaissaient à chaque enregistrement sans un mot au rapport |
+| **Réglages de mise en page par défaut** : largeur de base des colonnes, lignes masquées par défaut (`zeroHeight`), hauteur de ligne posée à la main (`customHeight`), bords épais (`thickTop`, `thickBottom`) | Même élément et même mécanisme côté `<sheetFormatPr>`, que la couche écrivait déjà pour les dimensions par défaut |
+| **Attributs de `<sheetView>` que ce modèle ne nomme pas** (`showRuler`, `topLeftCell`, `defaultGridColor`, …) | Conservés **par nom et par valeur**, comme les éléments inconnus : le format en compte plus qu'aucune application n'en modélise, et Excel en ajoute. Un champ par attribut serait une course perdue ; les jeter serait la perte silencieuse que ce projet refuse. Un attribut que la couche écrit elle-même (`workbookViewId`, `tabSelected`) est exclu, sinon la partie porterait deux affirmations contraires |
+| **Position du curseur et sélection** (`<selection activeCell sqref>`, une par volet) | Conservées **telles que le fichier les énonce**, une par volet, l'élément étant reconstruit plutôt que complété : la bibliothèque écrit de son côté une sélection vide, et deux sélections pour un même volet laisseraient un lecteur deviner quelle cellule le fichier voulait dire. Une sélection qui n'énonce ni curseur ni zone ne compte pour rien. L'application ne consigne pas son propre curseur : voir ci-dessous |
+| **Volets fractionnés** (`<pane state="split">`) | Une feuille se divise de deux façons : un volet **figé** garde des lignes ou des colonnes à l'écran, un volet **fractionné** place une barre là où l'utilisateur l'a tirée. La bibliothèque ne connaît que le premier : un fractionnement était perdu sans un mot, et le modèle ne disait même pas que le fichier en avait eu un. Il est lu dans le XML, porté par le modèle, réécrit **à la place** du volet que la bibliothèque écrit — une feuille n'a qu'un volet — et gardé tel quel par la grille, qui n'en dessine aucun |
+| **Tout cela, relu par un lecteur étranger** | openpyxl relit ces réglages, ces sélections et ces volets dans le classeur écrit par l'application (184 attentes au total), et le sens inverse est vérifié : openpyxl écrit, nous lisons |
+| **Tableaux dynamiques** (drapeau de spill `cm`/`XLDAPR`) | Le fichier écrit était correct, mais la lecture ne résolvait pas la référence `cm` : la formule revenait comme une formule ordinaire, et l'enregistrement suivant la dégradait pour de bon |
+| **Propriétés du document** : titre, sujet, créateur, dernier modificateur, mots-clés, description, date de création, date de modification | La bibliothèque en écrit **trois** et en lit quatre : un créateur, une description et un dernier modificateur étaient donc perdus à chaque enregistrement, sans un mot au rapport. `docProps/core.xml` est maintenant **patché depuis le modèle** — élément par élément, dans l'ordre du schéma, valeurs échappées — et relu par la couche brute pour les champs que la bibliothèque ignore. Ce que le modèle ne nomme pas (catégorie, révision, statut) reste exactement comme le fichier le portait |
+| **Regroupements de lignes et de colonnes, y compris une ligne groupée vide** | `grouping.test.ts` + relecture par openpyxl |
+| **Mise en forme conditionnelle, validation de données, protection de feuille** | Reprises telles quelles : le fragment XML est conservé à l'octet près (`preserved-parts.test.ts` + relecture par openpyxl) |
+| **Formats différentiels (`<dxfs>`) qu'une règle de MFC nomme** | Conservés : sans eux, une règle conservée pointerait vers un format inexistant, c'est-à-dire un fichier cassé |
+| **Couleur d'onglet** | Écrite dans `<sheetPr><tabColor/></sheetPr>`, relue (`preserved-parts.test.ts`) |
+| **Filtre automatique** | Écrit et relu — il était lu dans le modèle et jamais réécrit : perte silencieuse corrigée |
+| **Graphiques, images, formes, tableaux structurés, commentaires, liens hypertexte** | Les parties du zip sont recopiées **à l'octet près**, déclarées dans `[Content_Types].xml`, et la référence qui les nomme est restaurée (voir la phase 4) |
+| **Tableaux croisés dynamiques** | La table est nommée depuis la feuille, le cache depuis `workbook.xml` : les deux références sont restaurées |
+| **Liaisons vers d'autres classeurs** | Conservées telles quelles : `<externalReferences>` de `workbook.xml` est restauré avec sa relation |
 | Fusions | Test d'aller-retour |
-| Largeurs de colonnes, hauteurs de lignes | Arrondi pixel ⇄ caractère/point assumé ; mesuré contre Excel |
+| Largeurs de colonnes, hauteurs de lignes | Arrondi pixel ⇄ caractère/point : la borne est **la moitié d'un pixel**, exprimée dans l'unité du champ et vérifiée contre les conversions elles-mêmes (`packages/grid-ui/test/model-digest.test.ts`), parce qu'un caractère fait sept pixels et qu'« à 0,5 près » laissait passer près de quatre pixels de perte. Les deux harnais comparent donc les tailles dans cette borne au lieu de les ignorer. Le contrôle croisé avec Excel, lui, reste à faire : il demande un poste Windows |
 | Lignes et colonnes masquées | Test d'aller-retour |
 | Volets figés | Test d'aller-retour |
 | Cellules vides mises en forme | Conservées : une cellule colorée sans contenu reste colorée |
@@ -35,35 +72,127 @@ perdrait quelque chose.
 
 | Élément | Réduction |
 | --- | --- |
-| Bordures autres que fin et moyen | Ramenées à un trait fin |
-| Remplissages à motif | Ramenés à un aplat |
-| Alignements exotiques (justifié, distribué) | Ramenés à l'alignement par défaut |
-| Regroupements de lignes/colonnes | Aplatis |
-| Erreurs modernes (`#SPILL!`, `#CALC!`) | Écrites comme du texte : aucun code ne les représente dans le format |
+| Remplissages dégradés (`<gradientFill>`) | Ramenés à un aplat ; signalé à la lecture |
+| Soulignement autre que simple, exposant et indice (`vertAlign`) | Ramenés au soulignement simple ou à une police normale ; signalés |
+| Couleur prise dans le thème (`<color theme="4"/>`) | Ramenée à la couleur par défaut : le fichier n'en porte aucune valeur hexadécimale. Signalé **pour les formats qu'une cellule utilise réellement** — `theme="1"`, la couleur de texte par défaut, et `indexed="64"`, le fond automatique, ne le sont pas, car les signaler ferait crier l'avertissement sur presque tous les classeurs |
+| `xl/calcChain.xml` | Abandonné à dessein : c'est un cache de quelles cellules portent une formule, toute édition le rend faux, et Excel le reconstruit. **Signalé** — le premier fichier réel du corpus a mis le doigt sur l'incohérence : la partie et la relation qui la nomme disparaissaient sans un mot, alors que cette table l'annonçait déjà |
+| `xl/metadata.xml` | Réécrit par la bibliothèque, qui le nomme depuis sa propre partie `workbook.xml` : garder celui du fichier laisserait deux récits contradictoires. **Non signalé**, parce que le lecteur interprète ce que ce fichier décrit — les tableaux dynamiques — et le réécrit à l'identique ; un enregistrement qu'il n'interprète pas (une valeur riche, `XLRICHVALUE`) partirait en revanche sans un mot. Aucun fichier réel ne l'a encore mis en défaut, et c'est écrit ici pour que ce ne soit pas découvert par un utilisateur |
+| `xl/vbaProject.bin` | Abandonné à dessein : un projet de macros n'a de sens que dans un classeur qui se déclare « macro-enabled », ce que cette version n'écrit pas. Le transporter laisserait une partie qu'Excel ignore ou signale |
+
+### Ce que la grille fait d'un style
+
+La grille affiche moins que le modèle ne porte : Univer n'a pas de motif de
+remplissage, pas de couleur de fond distincte, pas de retrait, et n'encode la
+rotation que dans un sens. Deux règles, appliquées par `univer-adapter.ts` :
+
+| Cas | Règle |
+| --- | --- |
+| Ce que la grille sait afficher : police, format de nombre, côtés de bordure, **diagonale et son sens**, **ajustement à la largeur**, rotation du quart de tour, texte empilé, alignements, renvoi à la ligne | Transporté dans les deux sens, et vérifié sur ce qui est **montré** à la grille autant que sur ce qui en revient |
+| Ce qu'elle ne sait pas : motif de remplissage, couleur de fond, retrait, ordre de lecture, rotation au-delà de 90° | L'enregistrement **du modèle** est gardé quand la grille rend le style qu'elle a reçu — un style que personne n'a touché ne doit pas être aplati parce qu'une valeur a été tapée dans la cellule |
+| Un style que l'utilisateur a réellement changé | La grille gagne : c'est ce qu'il vient de choisir |
+| Ces deux règles, sous une **vraie grille** | Vérifiées par `smoke:model`, qui monte un document contenant une de chaque chose, le relit, puis **tape dans une cellule** qui porte un motif, une diagonale et un retrait, et compare 50 champs avant et après — dont les hauteurs de lignes et les largeurs de colonnes, comparées dans l'arrondi mesuré plutôt que laissées de côté. Les tests de conversion, eux, tournent sur l'adaptateur seul — ils ne peuvent pas dire ce qu'Univer fait de ce qu'on lui remet |
+| Tout le reste de la feuille : relations conservées, filtre automatique, regroupements, éléments conservés, réglages de vue, curseur | Gardé depuis l'enregistrement du modèle, parce que la grille n'en montre rien. Les **relations** comptent double : c'est la référence restaurée qui rend un dessin ou un graphique atteignable, et l'écrivain abandonne une référence à laquelle rien ne répond — sans elles, le dessin disparaissait du fichier enregistré |
+
+Le style gardé est **ré-interné** dans la table en cours de construction : la
+table est refaite à chaque lecture, et un index de la précédente n'y désigne
+rien. Comparer se fait d'abord par référence — la grille rend souvent l'objet
+qu'on lui a remis — puis par contenu, ce qui coûte environ un cinquième de plus
+sur une lecture de cinq mille cellules stylées.
+
+### Ce qui est perdu sans être signalé, et pourquoi
+
+Une seule réduction est délibérément **silencieuse** : **`family`, `scheme` et
+`charset`**, des indications de substitution de police, sans effet sur ce qu'un
+lecteur affiche tant que le nom et la taille sont là — et qu'Excel écrit sur la
+quasi-totalité des classeurs. Un avertissement présent à chaque ouverture
+n'avertit plus de rien.
+
+**Ce qui change une cellule est signalé** : un soulignement double, un exposant,
+un remplissage dégradé, une couleur de thème réellement utilisée par une cellule.
+`degradations.test.ts` l'établit pour chaque cas, et le harnais d'écrivain
+étranger le vérifie sur un fichier qu'aucun code de ce dépôt n'a écrit.
+
+**Le format par défaut d'une ligne ou d'une colonne** (`<row s customFormat>`,
+`<col style>`) **est perdu, mais signalé** : ces attributs nomment un format par
+son **index** dans la table du fichier, et cette table est réécrite à
+l'enregistrement — recopier l'index tel quel désignerait un autre format, ce qui
+est pire qu'un format absent. Le rapport le dit à la **lecture**, quand le
+fichier l'énonce, et la fenêtre garde l'avertissement tant que le document est
+ouvert : sans cela il disparaîtrait au premier enregistrement, c'est-à-dire au
+moment précis où la perte devient réelle. Le transporter demanderait de faire
+passer ces index par la même réindexation que les cellules, dans les deux passes
+qui ajoutent des formats, en appariant les formats **par contenu** — un travail à
+part, mesuré et inscrit dans `ROADMAP.md`, pas une omission.
+
+Le **curseur** n'est plus dans cette liste : il est transporté tel quel. Une
+précision qui compte : l'application conserve la position **du fichier**, pas la
+sienne. Déplacer le curseur dans la grille puis enregistrer laisse donc le
+fichier sur la position qu'il énonçait. C'est un choix : le modèle n'a pas de
+curseur vivant (la grille ne le donne pas dans son instantané), et la position
+d'origine est ce que les autres lecteurs attendent. Le dire ici vaut mieux que de
+laisser croire que l'application suit le curseur.
 
 ### Perdu (détecté et signalé, jamais silencieux)
 
-Graphiques, images, formes, tableaux structurés, tableaux croisés dynamiques,
-macros VBA, commentaires, liaisons externes, mise en forme conditionnelle,
-validation de données, protection de feuille.
+Macros VBA.
 
-La détection combine deux sources : l'inventaire des parties du zip (graphiques,
-`pivotCache`, `vbaProject.bin`, médias) et une lecture ciblée du XML des feuilles
-pour ce qu'Excel y stocke en ligne (`<conditionalFormatting>`,
-`<dataValidation>`, `<sheetProtection>`).
+C'est la seule chose qui reste perdue, et c'est un choix : recopier le projet de
+macros ne servirait à rien dans un classeur dont le type de contenu dit
+« sans macros ». Le rendre utile demanderait d'écrire un `.xlsm` et de changer le
+type de contenu du classeur — un autre produit que cette version.
+
+Ce qui vit dans `sheetN.xml`, dans les relations d'une feuille, ou dans
+`workbook.xml` — mise en forme conditionnelle, validation, protection, dessins,
+images, tableaux structurés, commentaires, liens hypertexte, tableaux croisés
+dynamiques, liaisons externes — n'est plus dans cette liste : ces éléments sont
+**repris tels quels**, avec leur référence.
 
 ## Comment c'est mesuré
 
+Les lignes de ce tableau citent le **fichier** qui porte la vérification plutôt
+qu'un nombre de tests : un compte que rien ne contrôle dérive, et **sept** d'entre eux
+avaient dérivé — vingt pour vingt-et-un, vingt-trois pour dix-huit, trente-deux
+pour vingt-trois, sept pour dix — sans que rien ne le signale. Le fichier, lui, ne ment pas, et la commande qui l'exécute est
+écrite plus haut.
+
 | Niveau | Outil | Où |
 | --- | --- | --- |
-| Aller-retour | 11 tests `xlsx-io` sur un classeur de synthèse | CI, 3 OS |
-| Polices décorées | 8 tests sur l'archive produite (XML lu, indice de style réutilisé) | CI, 3 OS |
-| CSV | 21 tests sur l'analyse, la sérialisation et les dialectes | CI, 3 OS |
-| Presse-papiers | 13 tests sur les conversions TSV et HTML | CI, 3 OS |
-| Types et invariants | 45 tests `model` (adresses, dates, styles, structure) | CI, 3 OS |
-| Isomorphisme | Test qui interdit `node:*` dans `xlsx-io/src` | CI |
+| Aller-retour | `round-trip.test.ts` : un classeur de synthèse, dont le périmètre des noms définis | CI, 3 OS |
+| **Sens inverse (modèle → fichier → modèle)** | Le harnais de corpus compare aussi le modèle **construit** à celui qui revient : les trois tours partent d'un fichier, donc ils ne peuvent pas voir ce que l'écriture oublie. C'est cette comparaison qui a trouvé les dimensions par défaut, la feuille active, la visibilité et le drapeau de tableau dynamique | CI, 3 OS |
+| Polices décorées | `font-decorations.test.ts` : l'archive produite est lue en XML, l'indice de style réutilisé | CI, 3 OS |
+| Styles refusés par la bibliothèque | `style-extras.test.ts` : bordures, motifs, alignements, correspondance feuille ⇄ partie, et trois aller-retours consécutifs | CI, 3 OS |
+| Regroupements, colonnes, dimensions | `grouping.test.ts` : écriture, insertion d'une ligne groupée vide, largeur conservée, régression sur la ligne insérée qui avalait la suivante, trois aller-retours | CI, 3 OS |
+| Éléments conservés tels quels | `preserved-parts.test.ts` et `workbook-parts.test.ts` : MFC, validation, protection, formats différentiels, couleur d'onglet, filtre automatique, ordre dans le schéma, trois aller-retours | CI, 3 OS |
+| **Fidélité du paquet** | `preserved-archive.test.ts` et `preserved-parts.test.ts` : parties inconnues recopiées à l'octet près, types de contenu fusionnés, relations restaurées sous un identifiant à part (feuille *et* classeur), référence pendante supprimée plutôt qu'écrite, trois aller-retours | CI, 3 OS |
+| Dégradations signalées | `degradations.test.ts` : soulignement double, exposant, remplissage dégradé, couleur de thème utilisée — et le silence gardé sur la couleur de thème par défaut et les formats qu'aucune cellule n'utilise | CI, 3 OS |
+| CSV | `csv.test.ts` : analyse, sérialisation, dialectes | CI, 3 OS |
+| Presse-papiers | `clipboard.test.ts` : conversions TSV et HTML | CI, 3 OS |
+| Types et invariants | Les tests de `@cellforge/model` : adresses, dates, styles, structure | CI, 3 OS |
+| Isomorphisme | `portability.test.ts` : `node:*` est interdit dans `xlsx-io/src` | CI |
 | Démarrage réel | `smoke` : construit puis lance Electron et attend `CELLFORGE_SMOKE_OK` | CI, 3 OS |
-| **Échange avec Excel** | `tools/excel/*` : Excel écrit un classeur de référence, l'application le modifie, Excel le rouvre et le compare | Poste Windows, avec Excel |
+| **Lecteur indépendant** | `tools/xlsx-verify/verify_workbook.py` : openpyxl (Python, sans lien avec SheetJS) relit 69 propriétés d'un classeur écrit par l'application, dont la MFC, la validation, la protection, le format différentiel qu'elles nomment, et la chaîne feuille → relation → dessin → image. Un test négatif prouve que le vérificateur détecte une perte | Poste avec `pnpm setup:verify` |
+| **Classeurs tirés au hasard** | `tools/corpus/fuzz.ts` : 80 classeurs tirés d'une graine, chacun sur trois tours, **et comparés dans les deux sens** — du modèle tiré à celui qui revient, ce qui est la seule façon de voir ce que l'écriture oublie. Le tirage combine les axes au lieu de les traiter un par un — c'est dans les combinaisons que vivaient tous les défauts trouvés. Il couvre aussi la **couche hybride** : des parties conservées, des relations à cible absolue et d'autres externes, et des références `r:id` à restaurer. Un échec nomme la graine, donc il est reproductible | CI, 3 OS |
+| **Matrice relue ailleurs** | `tools/xlsx-verify/verify_matrix.py` : les huit classeurs de la matrice de référence, **écrits par l'application**, sont relus par openpyxl — 184 attentes sur les valeurs, les erreurs, les deux époques de dates, les formules, les axes de style, la structure, la visibilité, l'onglet actif, les noms définis et les éléments conservés. Un cas négatif vérifie qu'une matrice volontairement dépouillée est **rejetée**, en nommant ce qui manque | Poste avec `pnpm setup:verify` |
+| **Fichier étranger enregistré par nous** | Le geste réel le plus courant : un fichier écrit ailleurs, ouvert, modifié, enregistré. Les fixtures d'openpyxl passent les trois tours du harnais de corpus sans perte non annoncée — c'est cette vérification qui a trouvé une cible de relation absolue mal résolue (un commentaire conservé mais nommé par rien) et une couleur d'onglet réécrite pour rien | Poste avec `pnpm setup:verify` |
+| **Écrivain étranger** | `tools/xlsx-verify/make_openpyxl_fixtures.py` + `test/foreign-writer.test.ts` : **openpyxl écrit**, notre lecteur lit, et les attentes portent sur ce qu'il a trouvé — valeurs, erreurs, dates, formules, toute la matrice de styles (bordures dont la diagonale, motifs, polices, alignements exotiques, rotation, retrait), structure, réglages de vue et de mise en page, attributs de vue sans nom, position du curseur, visibilité, onglet actif, noms définis, et les éléments conservés tels quels (validation, MFC, protection, commentaires). C'est la seule vérification qui parte d'un fichier que **nous n'avons pas écrit** | Poste avec `pnpm setup:verify` |
+| **Vérificateur de paquet** | `tools/xlsx-verify/verify_package.py` : 10 attentes sur les trois conditions d'une partie conservée — présente, déclarée dans les types de contenu, nommée par une relation — au niveau de la feuille **et** du classeur, avec `zipfile` et `ElementTree` seuls | Poste avec `pnpm setup:verify` |
+| **Récupération après plantage** | `pnpm --filter @cellforge/desktop smoke:recovery` : deux lancements sur le même profil. Le premier modifie son document et laisse le **minuteur d'autosave** écrire la copie (intervalle raccourci à 500 ms le temps du contrôle) — elle doit apparaître sur le disque avec son manifeste ; le second doit la retrouver et annoncer le même nombre de feuilles et de cellules. Le script ne pose rien lui-même : il lance, attend, lit, compare. Trois mutations le font échouer en nommant la cause : minuteur qui ne copie jamais, modification jamais signalée par la grille, copie qui ne contient pas le document mesuré | CI, 3 OS |
+| **Comparaison du corpus** | `tools/corpus/test/compare.test.ts` : un axe cassé à la fois dans une copie, et la comparaison doit le nommer — sinon un « aucune différence » ne voudrait rien dire | CI, 3 OS |
+| **Matrice de référence** | `tools/corpus/test/matrix.test.ts` : huit classeurs, un par axe de la matrice N1 (valeurs, deux époques de dates, formules, styles, structure, feuilles et noms, éléments conservés), chacun devant survivre à trois tours **sans différence et sans avertissement** | CI, 3 OS |
+| **Récupération (journal)** | `apps/desktop/test/recovery.test.ts`, sur un dossier temporaire : relecture, manifeste corrompu, journal disparu, une seule copie conservée | CI, 3 OS |
+| **Écriture des fichiers** | `apps/desktop/test/files.test.ts` : écrire ne laisse jamais de fichier à moitié écrit (écriture directe, nom temporaire partagé, deux écritures simultanées), le document précédent survit à une écriture impossible, un petit fichier relu ne ramène pas les octets voisins, et le CSV est relu avec ses accents (marque UTF-8, repli code page) | CI, 3 OS |
+| **Couverture de la comparaison** | `tools/corpus/test/coverage.test.ts` : pour **chaque champ** de la feuille et du classeur, une copie du classeur de référence est cassée d'une seule manière, et la comparaison doit le dire. Les listes sont typées `Record<Exclude<keyof SheetModel, …>, …>` : un champ ajouté au modèle doit être cassable ou explicitement listé comme non comparé, avec sa raison — l'oublier est une erreur de compilation. Deux champs seulement sont hors comparaison : les identifiants, qu'un lecteur redistribue |
+| **Champs du modèle à travers la grille** | `packages/grid-ui/test/carried-fields.test.ts` : un classeur qui énonce **chaque champ** de la feuille et du classeur, comparé champ par champ avant et après la grille. La liste des champs est vérifiée **à la compilation** : ajouter un champ au modèle sans dire ce que la grille en fait casse le typecheck. Ce filet manquait — deux champs étaient perdus (relations conservées, filtre automatique) — et une dimension qui passe par les pixels y est comparée dans la **moitié de pixel** que la conversion coûte au plus, borne partagée avec la comparaison du harnais et vérifiée contre les conversions elles-mêmes (`model-digest.test.ts`) | CI, 3 OS |
+| **Menu et raccourcis** | `apps/desktop/test/menu.test.ts` : chaque accélérateur de `SHORTCUTS.md` est déclaré et envoie la commande annoncée, aucun n'est déclaré deux fois, l'ensemble des commandes offertes est celui qu'attend l'interface, et le sous-menu des fichiers récents porte le chemin complet en infobulle | CI, 3 OS |
+| **Corpus privé** | `tools/corpus/` : chaque classeur de `fixtures/private/` est réenregistré trois fois, et un fichier dont le rapport n'annonce aucune perte ne doit pas changer. Le dossier est ignoré par Git et absent en CI : la suite se saute au lieu d'échouer | Poste, avec `fixtures/private/` |
+| Échange avec Excel | `tools/excel/*` : Excel écrit un classeur de référence, l'application le modifie, Excel le rouvre et le compare | Poste Windows, avec Excel |
+
+La colonne « CI, 3 OS » désigne les tests que `.github/workflows/ci.yml` exécute
+sur les trois systèmes. Ce workflow est écrit, et ses commandes sont exactement
+celles qui tournent sur ce poste — mais il **n'a pas encore été exécuté** : le
+dépôt n'a pas de remote GitHub. Tant qu'il n'a pas tourné, ces lignes disent où
+le test *doit* tourner, pas où il a tourné.
+| Échange avec Excel | `tools/excel/*` : Excel écrit un classeur de référence, l'application le modifie, Excel le rouvre et le compare | Poste Windows, avec Excel |
 
 Le harnais d'échange est le début du différentiel décrit en phase 3 : il prouve
 aujourd'hui qu'un classeur écrit par l'application s'ouvre dans Excel sans
@@ -72,9 +201,14 @@ alignements, les formats numériques, les fusions, les volets figés, une cellul
 vide mise en forme et un texte accentué avec tabulation y survivent, et que le
 presse-papiers de l'application se colle dans Excel en conservant les nombres.
 
+Le lecteur indépendant comble la limite de ce harnais : il tourne partout où
+Python est disponible, et il ne partage aucun code avec `xlsx-format`, dont le
+lecteur et l'écrivain descendent tous deux de SheetJS. Deux implémentations qui
+se trompent de la même façon ne se contredisent pas ; une troisième, si.
+
 Les runners GitHub n'ont pas Excel : le différentiel contre le vrai Excel tourne
 donc en local, et la CI assure le reste. Le contrôle croisé indépendant
-(LibreOffice headless) est prévu dans la même étape.
+(LibreOffice headless) reste prévu dans la même étape.
 
 ## Presse-papiers
 

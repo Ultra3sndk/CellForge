@@ -17,6 +17,18 @@ elle reste propriétaire.
 | Vitest | 5.0.3 | MIT | Tests |
 | electron-builder | 26.15.3 | MIT | Installeurs |
 
+### Outils de vérification, hors application
+
+Ces deux-là ne sont **pas** des dépendances de l'application : ils servent au
+harnais qui relit les fichiers avec une implémentation indépendante, dans un
+environnement Python privé (`.cache/venv`, ignoré par Git). Aucun n'est
+distribué, et ils n'imposent donc rien au produit.
+
+| Composant | Version | Licence | Usage |
+| --- | --- | --- | --- |
+| openpyxl | 3.1.5 | MIT | Relire — et écrire — les classeurs sans partager une ligne de code avec le projet |
+| PyYAML | 6.x | MIT | Vérifier que le fichier de workflow de CI est un YAML valide (usage ponctuel) |
+
 ## Dépendances écartées, et pourquoi
 
 | Candidat | Licence | Motif du rejet |

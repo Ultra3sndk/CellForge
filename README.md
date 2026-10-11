@@ -3,11 +3,18 @@
 Tableur desktop pour **Windows 11, macOS et Linux**, avec import/export `.xlsx`
 fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est perdu.
 
-> État : **phase 1 terminée**. L'application démarre, ouvre, édite et réenregistre
-> des `.xlsx` avec sa barre d'outils de mise en forme, sa poignée de recopie et
-> son presse-papiers compatible Excel ; elle importe et exporte aussi des CSV. Les
-> phases suivantes (styles avancés, fidélité hybride, packaging) sont décrites
-> dans `docs/ROADMAP.md`.
+> État : **phases 2 et 4 livrées, phase 3 en cours**. L'application démarre, ouvre,
+> édite et réenregistre des `.xlsx` avec sa barre d'outils de mise en forme, sa
+> poignée de recopie et son presse-papiers compatible Excel ; elle importe et
+> exporte aussi des CSV. Les styles que `xlsx-format` refuse — bordures de tous les
+> traits, bordure diagonale, remplissages à motif, alignements exotiques, rotation
+> de texte — les regroupements de lignes et de colonnes, la mise en forme
+> conditionnelle, la validation de données et la protection sont écrits et relus
+> par une couche OOXML maison ; les parties que l'écrivain ne sait pas produire —
+> graphiques, images, dessins, tableaux structurés, commentaires, tableaux croisés
+> dynamiques, liaisons externes — sont recopiées à l'octet près avec les relations
+> qui les nomment. Le tout est vérifié par deux lecteurs indépendants. Les phases
+> restantes sont décrites dans `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »
 
@@ -25,10 +32,32 @@ silence.
 ```bash
 pnpm install
 pnpm dev              # lance l'application avec rechargement du renderer
-pnpm test             # 121 tests : modèle, dates, styles, aller-retour xlsx, CSV, presse-papiers
+pnpm test             # la suite complète : modèle, dates, styles, regroupements, paquet, récupération, recherche, écriture des fichiers, menu, xlsx, CSV
 pnpm typecheck        # tous les paquets, TypeScript strict
 pnpm --filter @cellforge/desktop smoke   # prouve que l'application démarre
-pnpm package:win      # installeur NSIS + portable (idem mac / linux)
+pnpm --filter @cellforge/desktop smoke:recovery   # joue le plantage : écriture de la copie de secours, puis reprise au lancement suivant
+pnpm --filter @cellforge/desktop smoke:roundtrip   # prouve qu'un document va sur le disque et revient
+pnpm --filter @cellforge/desktop smoke:find   # prouve qu'une recherche amène vraiment la sélection sur ses trouvailles
+pnpm --filter @cellforge/desktop smoke:model   # prouve qu'un document riche survit à la vraie grille, chargé puis modifié, champ par champ
+pnpm --filter @cellforge/desktop smoke:packaged   # rejoue les cinq contrôles contre le binaire empaqueté (après pnpm package:mac)
+pnpm package:win      # installeur NSIS + portable (idem mac / linux) ; voir docs/DISTRIBUTION.md
+```
+
+Quatre harnais tournent sans Excel et sans Windows : le lecteur indépendant, la
+**matrice relue ailleurs** (les huit classeurs de référence écrits par
+l'application, vérifiés par 184 attentes d'openpyxl), l'**écrivain étranger**
+(openpyxl écrit, notre lecteur lit), et le harnais de corpus — qui prend un classeur, le réenregistre trois fois, et exige
+qu'un fichier dont le rapport n'annonçait aucune perte n'ait pas changé. Il
+mesure déjà huit classeurs de référence couvrant la matrice N1, plus quatre-vingts
+classeurs tirés au hasard qui en combinent les axes, et mesure les tiens dès que
+tu les déposes.
+
+```bash
+pnpm setup:verify     # crée .cache/venv et installe openpyxl
+pnpm verify:xlsx      # écrit un classeur de référence et le fait relire
+
+mkdir -p fixtures/private && cp ~/mes-classeurs/*.xlsx fixtures/private/
+pnpm test             # le corpus privé est mesuré ; sans lui, la suite se saute
 ```
 
 Le contrôle d'échange avec le vrai Excel demande Excel installé sur un poste
@@ -66,21 +95,26 @@ place le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — couches, flux de données, règles de propriété, pièges Electron rencontrés.
 - [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) — ce qui est préservé, dégradé, perdu, et comment c'est mesuré.
+- [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md) — raccourcis de l'application, presse-papiers, et ce qui appartient à la grille.
 - [`docs/LICENSING.md`](docs/LICENSING.md) — licences de toutes les dépendances.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — phases, critères de sortie, budget.
+- [`tools/corpus/README.md`](tools/corpus/README.md) — la matrice, le tirage au hasard, et comment alimenter le corpus privé.
+- [`tools/xlsx-verify/README.md`](tools/xlsx-verify/README.md) — les harnais de vérification indépendante, et la règle du cas négatif.
 
 ## Ce qu'il reste à faire (extrait)
 
-1. **Styles fins** : bordures autres que fin et moyen, remplissages à motif et
-   alignements exotiques sont encore ramenés à ce que `xlsx-format` accepte. La
-   couche OOXML maison (`packages/xlsx-io/src/ooxml.ts`) traite déjà l'italique,
-   le souligné et le barré ; c'est elle qui s'étendra à ces cas en phase 2.
-2. **Fidélité hybride** : réécrire le zip en préservant à l'octet près les parties
-   inconnues (graphiques, images, caches de tableaux croisés) au lieu de les
-   abandonner.
-3. **Harnais différentiel Excel** : `tools/excel/` compare déjà un aller-retour
+1. **Installeurs Windows et Linux** : le `.dmg` macOS se construit sur un poste
+   macOS (non signé), mais NSIS, AppImage et deb demandent leur système, ou une
+   matrice CI qui n'existe pas encore.
+2. **Signature** : certificat Authenticode et compte Apple Developer — décision
+   du propriétaire du produit.
+3. **Macros VBA** : seul élément de fichier encore perdu, et par décision. Un
+   projet de macros n'a de sens que dans un classeur qui se déclare
+   « macro-enabled », donc dans un `.xlsm`.
+4. **Harnais différentiel Excel** : `tools/excel/` compare déjà un aller-retour
    réel ; il reste à automatiser `CalculateFullRebuild()` et la comparaison
-   cellule à cellule sur un corpus.
-4. **Packaging signé** : les installeurs se construisent sans signature. Windows
-   demande un certificat Authenticode, macOS un compte Apple Developer (99 $/an)
-   pour la notarisation. Sans eux, Gatekeeper et SmartScreen avertissent.
+   cellule à cellule sur un corpus. Les deux lecteurs indépendants
+   (`tools/xlsx-verify/`) couvrent une partie du besoin partout où Excel n'est pas
+   installé, sans le remplacer.
+5. **Corpus réel** : 10 à 20 `.xlsx` du quotidien, conservés hors dépôt. Sans eux,
+   « compatible » reste une définition théorique.

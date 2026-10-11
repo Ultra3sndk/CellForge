@@ -32,55 +32,634 @@ la grille, dont le chemin de collage n'est pas atteignable depuis l'offre
 open-source ; et la couche `ooxml.ts` réécrit une partie du zip après coup, ce qui
 coûte une décompression par enregistrement.
 
-## Phase 2 — Styles et structure (2 à 3 semaines)
+## Phase 2 — Styles et structure ✅
 
 La couche OOXML maison, qui lève les limites de `xlsx-format` :
 
-- `styles.xml` complet : bordures autres que fin et moyen, remplissages à motif,
-  alignements exotiques. L'italique, le souligné et le barré sont déjà écrits et
-  lus par `ooxml.ts` (phase 1) ; le reste le rejoint.
-- Mise en forme conditionnelle, validation de données et protection : lues,
-  conservées, réécrites à l'identique (non éditables dans l'interface).
-- Regroupements de lignes et de colonnes.
+- [x] **`styles.xml` complet** : bordures de tous les styles de trait, bordure
+      diagonale et ses deux sens, remplissages à motif avec leurs deux couleurs,
+      alignements exotiques, `textRotation`, `indent`, `shrinkToFit`,
+      `readingOrder`. L'italique, le souligné et le barré étaient déjà là.
+      Deux limites restent, désormais **signalées** au lieu d'être silencieuses :
+      les remplissages dégradés (`<gradientFill>`) sont ramenés à un aplat, et
+      une couleur de thème ou indexée n'a pas de valeur hexadécimale à porter.
+- [x] **Regroupements de lignes et de colonnes** : `outlineLevel` sur les lignes
+      et les colonnes, y compris une ligne groupée qui ne porte aucune cellule et
+      qui doit donc être insérée dans `sheetData`, et les totaux
+      `outlineLevelRow`/`outlineLevelCol` du `sheetFormatPr`.
+- [x] **Mise en forme conditionnelle, validation de données et protection** :
+      reprises telles quelles, non éditables dans l'interface — avec les
+      **formats différentiels** (`<dxfs>`) qu'une règle nomme, sans lesquels la
+      règle conservée serait cassée plutôt que réduite.
+
+- [x] **Réglages de vue de la feuille** (défaut trouvé en mesurant) :
+      `<sheetViews>` est écrit par la bibliothèque, et le modèle n'en portait
+      rien : un fichier ouvert avec le quadrillage masqué, un zoom de 150 % ou un
+      sens droite-gauche revenait avec les trois réglages remis à neuf, sans que
+      le rapport puisse en dire un mot — il ne les connaissait pas. Ils sont
+      maintenant dans le modèle, lus dans le XML et réécrits attribut par
+      attribut, `<sheetView>` étant patché plutôt que remplacé pour ne pas perdre
+      `workbookViewId` et `tabSelected`. La grille les transporte dans les deux
+      sens, en distinguant « le fichier l'a dit » de « personne n'a rien dit » :
+      un instantané d'Univer affirme toujours ces trois champs. Le même lot a
+      fermé la famille : **afficher les zéros, les formules, les en-têtes, le mode
+      d'affichage** (`normal`, `pageLayout`, `pageBreakPreview`), le **zoom
+      normal**, puis, du côté de `<sheetFormatPr>`, la **largeur de base** des
+      colonnes, les **lignes masquées par défaut**, la **hauteur posée à la
+      main** et les **bords épais**. Et surtout, ce qu'aucun champ ne nomme est
+      désormais **conservé par nom et par valeur** : le format compte plus
+      d'attributs de vue qu'aucune application n'en modélise, et Excel en ajoute
+      — un champ par attribut est une course perdue. Vérifié par
+      `sheet-views.test.ts` (14 tests) côté fichier, 11 tests côté adaptateur,
+      170 attentes d'openpyxl sur un classeur écrit par l'application, le sens
+      inverse (openpyxl écrit, nous lisons) et la matrice de référence. Deux
+      silences restent, mesurés et écrits dans `COMPATIBILITY.md` plutôt que tus :
+      **la position du curseur** et **le format par défaut d'une ligne ou d'une
+      colonne** (dont l'index de style doit passer par la réindexation des
+      cellules — un travail à part).
+
+- [x] **Position du curseur et sélection** : un classeur dit, sur chaque feuille,
+      où le curseur se trouvait et quelles zones étaient sélectionnées. Le modèle
+      n'en portait rien : le fichier rouvert repartait de A1. Les sélections sont
+      maintenant lues, une par volet, et réécrites **telles que le fichier les
+      énonce** — l'élément est reconstruit plutôt que complété, parce que la
+      bibliothèque écrit sa propre sélection vide et que deux sélections pour un
+      volet laisseraient un lecteur deviner. Une sélection qui n'énonce ni curseur
+      ni zone ne compte pour rien. Vérifié par `selections.test.ts` (8 tests),
+      6 tests de l'adaptateur sur le document entier, 174 attentes d'openpyxl
+      dans les deux sens, le tirage au hasard et l'aller-retour de l'application.
+      **Ce qui n'est pas fait, et pourquoi** : l'application ne consigne pas son
+      *propre* curseur, seulement celui du fichier ; et le **format par défaut
+      d'une ligne ou d'une colonne** reste perdu, parce que son index de style
+      doit passer par les deux passes de réindexation — mesuré, écrit, à faire.
+
+- [x] **Un défaut trouvé par ce lot** : la première version lisait les attributs
+      de **tout** l'élément `<sheetView>`, enfants compris, et recopiait donc sur
+      la vue ceux du volet (`state="frozen"`, `activePane`, `ySplit`) — une
+      partie qu'Excel n'aurait pas dû avoir à interpréter. C'est la comparaison
+      *modèle construit → modèle relu* de la matrice qui l'a nommé, en montrant
+      huit attributs de volet là où deux attributs de vue étaient attendus.
 
 Sortie : un classeur de référence contenant ces fonctions survit à trois
-aller-retours consécutifs sans dérive.
+aller-retours consécutifs sans dérive. La condition est tenue pour les styles
+(`style-extras.test.ts`), les regroupements (`grouping.test.ts`) et les éléments
+conservés tels quels (`preserved-parts.test.ts`).
 
-## Phase 3 — Compatibilité mesurée (1 semaine)
+Trois pertes silencieuses sans rapport avec la bibliothèque ont été trouvées et
+corrigées en chemin : le **filtre automatique** était lu dans le modèle et jamais
+réécrit, la **couleur d'onglet**, que l'interface permet de choisir, n'était ni
+lue ni écrite, et les **réglages de vue** ci-dessus, que le modèle ignorait
+entièrement.
 
-- Harnais différentiel Excel : automatisation COM, `CalculateFullRebuild()`,
-  comparaison cellule à cellule (tolérance 1e-9 sur les flottants, égalité stricte
-  sur le texte et les erreurs). `tools/excel/` en fournit la base : génération
-  d'un classeur de référence par Excel, modification par l'application, relecture
-  par Excel.
-- Contrôle croisé LibreOffice headless en CI.
-- Corpus : 60 classeurs, dont **10 à 20 fichiers réels** fournis par l'utilisateur
-  et conservés hors dépôt (`fixtures/private/`).
+## Phase 3 — Compatibilité mesurée (en cours)
+
+- [x] **Lecteur indépendant** : `tools/xlsx-verify/` fait relire un classeur écrit
+      par l'application par **openpyxl**, une implémentation Python sans lien avec
+      SheetJS. 69 propriétés vérifiées, plus un test négatif qui prouve que le
+      vérificateur détecte une perte. C'est ce qui manquait aux tests unitaires :
+      un lecteur et un écrivain issus du même code peuvent se tromper ensemble.
+- [x] **Matrice relue ailleurs** : les huit classeurs de la matrice de référence,
+      écrits par l'application, sont relus par openpyxl — 154 attentes, plus un
+      cas négatif qui exige le rejet d'une matrice dépouillée.
+- [x] **Écrivain étranger** : le même openpyxl **écrit** désormais les fichiers, et
+      notre lecteur doit y trouver la matrice N1 — valeurs, erreurs, dates,
+      formules, styles, structure, visibilité, onglet actif, noms définis,
+      éléments conservés. C'est la seule entrée qui ne vient pas de nous, et elle
+      vise exactement le maillon faible : les quatre derniers défauts trouvés
+      étaient des défauts de **lecture**, que des fixtures écrites par notre
+      propre bibliothèque ne pouvaient pas révéler.
+- [ ] Harnais différentiel Excel : automatisation COM, `CalculateFullRebuild()`,
+      comparaison cellule à cellule (tolérance 1e-9 sur les flottants, égalité
+      stricte sur le texte et les erreurs). `tools/excel/` en fournit la base.
+- [ ] Contrôle croisé LibreOffice headless en CI.
+- [x] **Harnais de corpus** (`tools/corpus/`) : prend un classeur, le réenregistre
+      **trois fois**, et exige qu'un fichier dont le rapport n'annonçait aucune
+      perte n'ait pas changé d'un iota. Les différences qu'aucun avertissement ne
+      couvre sont des pertes silencieuses, et le message d'échec nomme la cellule
+      ou la structure. La comparaison est testée en cassant un axe à la fois, pour
+      qu'un « aucune différence » veuille dire quelque chose.
+- [x] **Matrice de référence** : huit classeurs, un par axe de la matrice N1 —
+      valeurs et tous les types de cellules, les deux époques de dates, formules
+      (dont matricielles et dynamiques), matrice de styles, structure de feuille,
+      feuilles et noms définis, éléments conservés tels quels. Chacun doit
+      survivre à trois tours **sans différence et sans avertissement**, et ils
+      sont écrits en code plutôt que livrés en binaires.
+- [x] **Classeurs tirés au hasard** : `tools/corpus/fuzz.ts` en tire quatre-vingts
+      d'une graine, sur trois tours chacun. La matrice couvre un axe à la fois ;
+      le tirage les combine — et c'est dans les combinaisons que vivaient tous les
+      défauts trouvés. Reproductible par construction : un échec nomme la graine.
+      En ajoutant les réglages de vue au tirage, le test qui vérifie que « la même
+      graine donne le même classeur » s'est mis à échouer : il comparait les
+      **identifiants** de feuille, aléatoires par construction et que la graine ne
+      tire pas. Il compare maintenant le périmètre d'un nom — la position de la
+      feuille qu'il nomme — et non l'identifiant qui la désigne.
+- [ ] Corpus : 60 classeurs, dont **10 à 20 fichiers réels** fournis par
+      l'utilisateur et conservés hors dépôt (`fixtures/private/`). Le harnais, la
+      matrice et le tirage sont prêts ; le dossier privé se saute tant qu'il est
+      vide.
 - Sortie : zéro divergence sur la matrice N1, et un rapport de compatibilité
   affiché pour chaque fichier ouvert.
 
-## Phase 4 — Fidélité hybride (2 à 3 semaines)
+Ce que le harnais a trouvé avant même d'avoir un corpus réel — **six** pertes
+silencieuses, dont quatre en comparant le modèle construit à celui qui revient
+(les trois tours partent d'un fichier, donc ils ne peuvent pas voir ce que
+l'écriture oublie) :
 
-Réécriture du zip qui **recopie à l'octet près** les parties inconnues
-(`charts/`, `media/`, `pivotCache/`, `drawings/`) au lieu de les abandonner ; seules
-les parties maîtrisées (`workbook.xml`, `sheetN.xml`, `styles.xml`,
-`sharedStrings.xml`, `docProps`) sont régénérées.
+1. la ligne insérée pour une ligne groupée vide était auto-fermante, et un
+   lecteur qui découpe `sheetData` sur `</row>` lisait la ligne suivante comme la
+   sienne : sa hauteur disparaissait ;
+2. un nom défini scopé à une feuille revenait scopé au classeur, parce que
+   l'indice de feuille du fichier était relu comme un nom de feuille ;
+3. une feuille masquée redevenait visible — le drapeau était dans le fichier,
+   le lecteur ne le lisait pas, et l'enregistrement suivant le détruisait ;
+4. la feuille active n'était ni écrite ni lue : un classeur rouvert s'ouvrait
+   toujours sur le premier onglet ;
+5. les dimensions par défaut d'une feuille étaient ignorées dans les deux sens,
+   alors que l'interface permet de les changer ;
+6. le drapeau de tableau dynamique était perdu à la lecture, alors que le
+   fichier écrit était correct : la formule revenait ordinaire et
+   l'enregistrement suivant la dégradait pour de bon ;
+7. une cible de relation **absolue** (`/xl/comments/comment1.xml`, ce qu'openpyxl
+   écrit) était résolue comme si elle était relative, si bien que la relation
+   n'était jamais restaurée et que l'élément qui la nomme était supprimé — le
+   commentaire restait dans le paquet, nommé par rien. Trouvé en faisant passer un
+   fichier étranger par **notre** enregistrement, ce qu'aucun harnais ne faisait ;
+8. `<sheetPr>` était conservé tel quel puis sa couleur d'onglet resérialisée à
+   l'identique, pour un octet de différence et aucune raison.
 
-C'est la phase la plus risquée du projet : chaque partie préservée doit être
-validée par une ouverture dans le vrai Excel. Repli assumé : mode propre plus
-avertissement.
+Et une réduction qui n'était pas signalée l'est maintenant : une **couleur de
+thème** utilisée par une cellule, sans faire crier l'avertissement sur
+`theme="1"`, que presque tous les classeurs portent.
 
-## Phase 5 — Desktop et distribution (1 semaine)
+Et un avertissement qui n'avait pas lieu d'être : les erreurs modernes
+(`#SPILL!`) étaient annoncées comme dégradées alors qu'elles s'écrivent et se
+relisent exactement — Excel les stocke lui aussi en texte dans une cellule de
+type `e`. Un avertissement qui se déclenche sur un fichier intact apprend à
+ignorer les avertissements.
 
-- Autosave et journal de récupération après plantage.
-- Raccourcis clavier documentés (`docs/SHORTCUTS.md`), fichiers récents.
-- Installeurs : NSIS + portable (Windows), dmg (macOS), AppImage + deb (Linux),
-  produits par une matrice CI sur les trois systèmes.
-- Signature : Windows Authenticode et notarisation macOS demandent un certificat
-  et un compte Apple Developer. Sans eux, les installeurs se construisent et
-  fonctionnent, mais SmartScreen et Gatekeeper avertissent.
+## Phase 4 — Fidélité hybride ✅
+
+Réécriture du zip qui **recopie à l'octet près** les parties inconnues au lieu de
+les abandonner ; seules les parties maîtrisées (`workbook.xml`, `sheetN.xml`,
+`styles.xml`, `sharedStrings.xml`, `docProps`) sont régénérées.
+
+- [x] **Recopie des parties inconnues** : tout ce que l'écrivain ne produit pas —
+      graphiques, images, dessins, tableaux structurés, commentaires, caches de
+      TCD, liaisons externes — est copié octet pour octet.
+- [x] **Types de contenu fusionnés** : une partie recopiée n'est atteignable que
+      si le paquet déclare son type ; les `Default` et `Override` du fichier
+      d'origine sont ajoutés à ceux de l'écrivain, sans doublon.
+- [x] **Références de feuille restaurées** : un dessin est nommé par une
+      *relation*, pas par un nom. Les éléments qui portent la référence
+      (`<drawing>`, `<legacyDrawing>`, `<tableParts>`, `<hyperlinks>`, …) sont
+      conservés tels quels, et les relations correspondantes réécrites sous un
+      identifiant propre (`cfp1`, `cfp2`, …).
+- [x] **Références de classeur restaurées** : `<pivotCaches>` et
+      `<externalReferences>` vivent dans `workbook.xml`, la seule partie que
+      l'écrivain régénère et qui les nomme. Ils y sont replacés, dans l'ordre que
+      `CT_Workbook` déclare, avec leurs relations (`cfw1`, `cfw2`, …).
+- [x] **Référence pendante supprimée plutôt qu'écrite** : si la partie nommée
+      n'est pas transportée, l'élément qui la nomme disparaît aussi. Un fichier
+      qui nomme ce qui n'existe pas est un fichier qu'un lecteur peut refuser.
+- [x] **Thème du fichier conservé** au lieu du thème synthétique de la
+      bibliothèque : c'est celui contre lequel ses couleurs ont été écrites.
+- [x] **Exclusions assumées et documentées** : `calcChain.xml` (cache que toute
+      édition invalide), `metadata.xml` (réécrit par la bibliothèque, qui le
+      nomme), et `vbaProject.bin` (un projet de macros n'a de sens que dans un
+      classeur déclaré « macro-enabled », ce que cette version n'écrit pas).
+
+Sortie : un classeur de référence écrit par Excel, contenant un graphique, une
+image et un tableau structuré, survit à trois aller-retours et se rouvre sans
+réparation. La condition est tenue pour un graphique, une image, un tableau
+croisé dynamique et une liaison externe, à chaque fois avec la chaîne complète —
+partie présente, type déclaré, relation résolue — vérifiée indépendamment. Elle
+reste à établir dans le vrai Excel, absent de ce poste.
+
+Un coût assumé : les parties transportées vivent en mémoire tant que le document
+est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
+
+## Phase 5 — Desktop et distribution (en cours)
+
+- [x] **Autosave et journal de récupération après plantage** : tant que le
+      document a des modifications non enregistrées, une copie est écrite toutes
+      les 20 secondes dans le dossier de l'application ; au lancement suivant,
+      elle est restaurée comme travail non enregistré, avec un message qui le
+      dit. Enregistrer ou renoncer efface la copie. Le journal s'écrit en deux
+      temps — les octets, puis le manifeste qui les nomme — jamais l'inverse :
+      un plantage entre les deux laisse au pire un fichier non référencé, jamais
+      un manifeste qui décrit un fichier inexistant.
+- [x] **Fichiers récents** : ils étaient déjà mémorisés par les préférences mais
+      n'apparaissaient nulle part. Ils sont maintenant dans Fichier ▸ Ouvrir un
+      fichier récent, avec le chemin complet en infobulle (deux classeurs peuvent
+      partager un nom), et le menu est reconstruit chaque fois que la liste
+      change — un menu est un instantané.
+- [x] **Raccourcis clavier documentés** : `docs/SHORTCUTS.md`, qui distingue ce
+      que déclare l'application de ce que fournit la grille.
+- [x] **Le trajet complet vérifié** : `smoke:roundtrip` fait construire un
+      document par l'interface, l'enregistre par le pont et le processus
+      principal, le relit, et vérifie ce qui revient. C'est le seul test qui
+      exerce la fenêtre, le pont, le disque et l'écrivain ensemble. Il exige
+      aussi d'échouer quand le chemin est impossible — un contrôle qui ne peut pas
+      échouer ne certifie rien.
+- [x] **Le plantage joué en entier** : `smoke:recovery` était deux moitiés
+      vérifiées séparément — le module de journal d'un côté, la relecture d'un
+      journal posé à la main de l'autre — et deux moitiés ne disent rien de la
+      promesse qu'elles composent. Le premier lancement modifie son document,
+      exige que la grille le **signale** comme modifié (c'est ce signal qui
+      décide si le minuteur copie jamais quelque chose), demande la copie, et le
+      journal doit exister sur le disque avec son manifeste et la date qu'il
+      porte ; le second lancement, sur le même profil, doit retrouver ces octets
+      et annoncer le même nombre de feuilles et de cellules que celui mesuré à
+      l'écriture. Trois mutations — le minuteur qui ne copie jamais, une
+      modification que la grille ne signale pas, une copie qui ne contient pas le
+      document mesuré — montrent que le harnais échoue, et nomment la différence.
+      Une leçon est venue du harnais lui-même : un échec laissait l'application
+      vivante, ses sorties héritées gardaient le tuyau ouvert, et l'appelant
+      attendait dix minutes. Un harnais qui échoue doit rendre la main.
+- [x] **Rechercher dans le classeur** : la commande de menu existait depuis la
+      phase 1 et se contentait d'annoncer qu'elle arriverait. Elle ouvre
+      maintenant un champ de recherche (`Ctrl+F`), cherche onglet par onglet dans
+      le **texte affiché** — donc le résultat d'une formule, pas la formule — et
+      amène la sélection sur chaque trouvaille, en repartant du début après la
+      dernière et en le disant. La feuille masquée est laissée de côté : y amener
+      la sélection ne montrerait rien. La recherche est un module pur
+      (`packages/grid-ui/src/search.ts`, 19 tests) et la moitié qui a besoin d'une
+      grille est vérifiée par `smoke:find`, qui exige que la **cellule active**
+      contienne la trouvaille après chaque pas.
+- [x] **Ce que la grille appelle une édition** (défaut trouvé par `smoke:find`) :
+      Univer signale toutes ses commandes, y compris celles qui ne déplacent que
+      le point de vue. Elles étaient toutes comptées comme des éditions, donc un
+      document devenait « modifié » dès qu'on le **cliquait**, qu'on y cherchait
+      — et même dès qu'on l'**ouvrait** : la commande de sélection part au
+      chargement. Le point du titre, le minuteur d'autosave et la question à la
+      fermeture mentaient donc ensemble, et une copie de secours d'un document
+      jamais touché s'écrivait toutes les vingt secondes. La liste des commandes
+      sans effet est maintenant explicite (`packages/grid-ui/src/commands.ts`,
+      5 tests) et tout ce qui n'y figure pas compte comme une édition — demander
+      d'enregistrer un document inchangé est un moindre mal que d'en perdre un
+      qui a changé. Le contrôle du minuteur y a gagné d'être à double sens : il
+      exige maintenant qu'un document fraîchement chargé **ne soit pas** modifié,
+      sans quoi il passait sans rien prouver.
+- [x] **Ce qui touche aux documents est testé sans fenêtre** : le processus
+      principal était le parent pauvre — `files.ts`, qui écrit les classeurs de
+      l'utilisateur, n'avait **aucun** test, alors que c'est le seul endroit du
+      projet où une erreur détruit du travail au lieu de l'afficher de travers.
+      16 tests couvrent maintenant l'écriture atomique (jamais de fichier à
+      moitié écrit, y compris sous deux écritures simultanées ; le document
+      précédent survit à une écriture impossible), la lecture (un petit fichier ne
+      ramène pas les octets voisins du tampon) et l'encodage du CSV (marque
+      UTF-8, repli code page). 7 tests couvrent la description du menu, qui est ce
+      que `SHORTCUTS.md` promet : chaque accélérateur documenté est déclaré et
+      envoie la commande annoncée. Ce découpage a aussi montré qu'une ligne de
+      `readTextFile` — celle qui retirait la marque UTF-8 — **ne servait à rien**,
+      le décodeur la retirant déjà : elle est supprimée, et un test épingle
+      désormais le comportement qu'elle prétendait fournir.
+
+- [x] **La comparaison de corpus resserrée, et ce qu'elle a trouvé** : le harnais
+      qui compare le modèle **construit** à celui qui revient excusait d'avance
+      toute différence de style, ainsi que les propriétés du document et les
+      parties conservées. Autrement dit, une perte dans ces trois familles était
+      invisible par construction. La comparaison normalise maintenant ce que le
+      format rend explicite (police par défaut, couleur de texte, `General`) et ne
+      compare les parties que dans le sens de la perte ; il ne reste qu'une
+      asymétrie excusée, un lien hypertexte promu du XML brut au modèle — un gain.
+      Le resserrage a immédiatement nommé deux choses : un `<sheetPr>` redondant
+      que le lecteur conservait alors que la couleur d'onglet est un champ du
+      modèle, et **une perte silencieuse réelle** — `creator`, `description` et
+      `lastModifiedBy` étaient écrits par le modèle, jamais par le fichier, et le
+      rapport n'en disait rien. Ils sont maintenant écrits dans
+      `docProps/core.xml` (dans l'ordre du schéma, valeurs échappées, champs
+      inconnus intacts) et relus, vérifiés par 7 tests et par openpyxl dans les
+      deux sens. La leçon est écrite dans `ARCHITECTURE.md` : **une excuse large
+      est un angle mort**, et deux mutations le prouvent — un gras perdu et une
+      partie de graphique disparue sont désormais nommés, là où ils passaient.
+
+- [x] **Le tirage au hasard comparé dans les deux sens** : les quatre-vingts
+      classeurs tirés d'une graine n'étaient comparés que de relecture à
+      relecture, ce qui ne peut pas voir ce que l'**écriture** oublie. La
+      comparaison exacte du tour précédent leur est maintenant appliquée, et elle
+      a trouvé trois défauts d'un coup — dont deux pertes silencieuses réelles :
+      le **format de nombre de la cellule** (`z`) perdu quand son style en
+      énonçait un autre, la bibliothèque faisant gagner le style (le format de la
+      cellule est maintenant écrit en patchant le format qu'elle désigne, avec un
+      identifiant au-dessus des 164 réservés) ; la **bordure diagonale sans
+      direction**, qu'Excel ne dessine pas mais qu'un modèle peut porter et que la
+      bibliothèque abandonnait ; et un **onglet actif désignant une feuille
+      masquée**, état impossible qu'aucun lecteur ne peut montrer — l'écrivain
+      écrit désormais la première feuille visible, et l'invariant est écrit dans
+      le modèle. Vérifié par `number-format-precedence.test.ts` (6 tests),
+      `active-sheet.test.ts` (3 tests), un test de bordure, et surtout par le
+      harnais lui-même : remettre l'un des deux correctifs fait échouer le tirage
+      au hasard en nommant la graine et la cellule.
+
+- [x] **Ce que la grille fait d'un style** : la couche fichier transportait tout
+      ce que le modèle porte, mais la **grille** ne l'affichait pas — et un
+      enregistrement repart de ce qu'elle rend. Mesure : un motif de remplissage
+      et sa couleur de fond, une bordure **diagonale**, et six propriétés
+      d'alignement (retrait, ordre de lecture, ajustement, rotation, texte
+      empilé, justification) étaient aplatis dès qu'une valeur était tapée dans la
+      cellule. Correction en deux règles : ce qu'Univer sait afficher est
+      transporté dans les deux sens (diagonale nommée `tl_br`/`bl_tr`, ajustement
+      `stf`, rotation du quart de tour), et ce qu'il ignore garde
+      l'enregistrement **du modèle** quand la grille rend le style qu'elle a
+      reçu — ré-interné dans la table en cours de construction, jamais désigné par
+      son ancien index. Un style que l'utilisateur change réellement gagne.
+      Vérifié par `style-round-trip.test.ts` (11 tests) dans les deux directions,
+      et par quatre mutations : retirer la diagonale, retirer la conservation,
+      conserver même quand l'utilisateur change, réutiliser l'ancien index — les
+      quatre échouent. Le surcoût de la comparaison est mesuré et écrit
+      (≈ un cinquième sur cinq mille cellules stylées).
+
+- [x] **Chaque champ du modèle, à travers la grille** : le tour précédent avait
+      corrigé les styles ; restait à savoir ce que la grille fait du **reste**.
+      Un test systématique — un classeur qui énonce chaque champ de la feuille et
+      du classeur, comparé champ par champ avant et après la grille — a été écrit
+      plutôt qu'un test par champ, et la liste des champs est vérifiée **à la
+      compilation** : ajouter un champ au modèle sans dire ce que la grille en
+      fait fait échouer le typecheck (vérifié en ajoutant un champ imaginaire).
+      Il a trouvé deux pertes silencieuses : les **relations conservées** — la
+      référence restaurée qui rend un dessin ou un graphique atteignable, sans
+      laquelle l'écrivain abandonne l'élément et le dessin disparaît du fichier —
+      et le **filtre automatique**, que l'interface ne montre pas. Les dimensions
+      passent par les pixels et sont comparées dans l'arrondi documenté, pas au
+      pixel près — une borne d'abord écrite « à 0,5 près », remplacée depuis par
+      la moitié de pixel mesurée contre les conversions (voir plus bas). Vérifié
+      par 47 tests et quatre mutations.
+
+- [x] **La comparaison de corpus couvre-t-elle tous les champs ?** Le harnais de
+      corpus n'est jamais meilleur que sa comparaison, et ses tests cassaient un
+      *axe* à la fois — ce qui ne dit rien des champs oubliés. Un test casse
+      maintenant **un champ à la fois** (43 tests) dans un classeur qui les énonce
+      tous, et la liste est typée : `Record<Exclude<keyof SheetModel, …>, …>`, si
+      bien qu'un champ ajouté au modèle sans être ni cassable ni listé comme non
+      comparé **échoue au typecheck**. Trois champs manquaient, tous au niveau du
+      classeur et tous de la préservation hybride : les **éléments conservés**
+      (`<pivotCaches>`, `<externalReferences>` — ce qui rend un cache ou un lien
+      externe atteignable), leurs **relations**, et les **déclarations de type**
+      dont une partie recopiée a besoin pour exister. Ils sont comparés
+      maintenant, et en **perte seule** : un modèle construit ne porte rien de
+      tout cela tandis que le fichier qu'il produit contient ce que l'écrivain
+      copie de lui-même, et exiger l'égalité dans les deux sens rapportait un gain
+      comme une différence. Les déclarations se comparent par attributs, pas au
+      texte : deux écrivains ne les espacent pas pareil, et la version littérale
+      criait sur chaque fichier écrit par openpyxl. Trois mutations vérifient que
+      les nouvelles comparaisons mordent.
+
+- [x] **Menu localisé** : les libellés du menu étaient français quels que soient
+      la locale et la langue de l'interface — un utilisateur anglophone avait une
+      fenêtre en anglais et un menu en français. Les libellés vivent maintenant
+      dans deux dictionnaires (`fr`, `en`), la locale est lue **une fois** au
+      démarrage par `app.getLocale()` — l'équivalent système de ce que la fenêtre
+      lit dans `navigator.languages`, avec le même défaut de français — et le menu
+      est reconstruit avec elle. L'invariante qui compte est testée : **les deux
+      menus ne diffèrent que par leurs mots** — même forme, mêmes commandes, mêmes
+      accélérateurs, mêmes rôles — et un dictionnaire non traduit échoue (les deux
+      langues doivent dire des choses différentes). 10 tests, trois mutations, et
+      un démarrage vérifié en `--lang=en-US`.
+
+- [x] **Dialogues natifs localisés** : le menu l'était depuis le tour précédent,
+      mais les boîtes système — « Ouvrir un classeur », « Enregistrer le
+      classeur », l'import et l'export CSV, et la confirmation des modifications
+      non enregistrées — restaient en français quels que soient la locale et la
+      langue de l'interface : mêmes titres, mêmes filtres, mêmes **boutons**. Les
+      chaînes vivent maintenant dans un dictionnaire par locale
+      (`dialog-copy.ts`, sans Electron, donc testable), et l'ordre des boutons est
+      traité comme le contrat qu'il est : Electron répond par l'**index** du bouton
+      pressé, donc les libellés et la lecture de la réponse viennent de la même
+      liste (`DISCARD_CHOICES`), au lieu d'être écrits deux fois. Une réponse hors
+      liste — la boîte fermée, `-1` — garde le document au lieu de le jeter. 5
+      tests, trois mutations : un libellé non traduit, des boutons réordonnés, une
+      réponse hors liste non traitée. Deux démarrages vérifiés, en français et en
+      `--lang=en-US`.
+
+- [x] **Le rapport de compatibilité parle la langue de la fenêtre** : ses phrases
+      étaient écrites dans la couche fichier, en français, et affichées telles
+      quelles — un lecteur anglophone était averti **en français** de ce qu'un
+      enregistrement allait perdre. Le rapport est maintenant de la **donnée** : il
+      nomme les fonctions (`ReportFeature`, une union de 25 identifiants), et
+      l'interface les dit dans sa langue (`app-copy.ts`, dictionnaires fr/en). Le
+      type `Record<ReportFeature, string>` fait qu'une fonction signalée sans
+      phrase à dire **ne compile pas** — c'est la même garantie que pour le menu et
+      les dialogues, appliquée à ce que l'utilisateur lit vraiment. Deux
+      `window.alert` en français qui traînaient dans l'interface ont été remplacés
+      par l'avis de l'application, localisé. Et un test **balaie les sources du
+      produit** pour refuser toute phrase accentuée hors dictionnaire : c'est lui
+      qui a trouvé le rapport, et il attrapera la prochaine (vérifié par mutation).
+      10 tests ajoutés, dont la couverture des fonctions réellement produites par
+      un rapport construit sur un vrai fichier.
+
+- [x] **Volets fractionnés** : la dernière perte de vue mesurée. Une feuille se
+      divise de deux façons — un volet **figé** garde des lignes ou des colonnes à
+      l'écran, un volet **fractionné** place une barre là où l'utilisateur l'a
+      tirée — et la bibliothèque ne connaît que la première : un fractionnement
+      disparaissait à l'enregistrement, sans que le modèle sache même que le
+      fichier en avait eu un. Il est lu dans `<pane state="split">`, porté par le
+      modèle (position en vingtièmes de point, cellule de départ, volet actif),
+      réécrit **à la place** du volet de la bibliothèque — une feuille n'a qu'un
+      volet, et les deux se distinguent par un seul attribut — et gardé tel quel
+      par la grille, qui n'en dessine aucun. Vérifié par `split-panes.test.ts`
+      (7 tests), 184 attentes d'openpyxl dans les deux sens, le tirage au hasard
+      qui en produit désormais, et trois mutations. Un bogue de ma part au
+      passage : la première version retirait le volet de la bibliothèque **même
+      quand le modèle n'énonçait pas de fractionnement**, ce qui dégelait des
+      lignes sans que personne le demande — c'est la matrice qui l'a dit.
+
+- [x] **Le format par défaut d'une ligne ou d'une colonne, signalé** : c'était le
+      dernier silence mesuré. Le transporter proprement demande d'apparier les
+      formats **par contenu** entre la table du modèle et celle du fichier — la
+      mesure du tour 20 a montré que la seconde est réordonnée et dédupliquée par
+      la bibliothèque, si bien qu'un index recopié désignerait un autre format —
+      et ce travail reste à faire. Mais le **taire** n'était pas une option : le
+      rapport le dit maintenant à la lecture (`defaultFormats`), et la fenêtre
+      garde l'avertissement tant que le document est ouvert, sans quoi il
+      disparaîtrait au premier enregistrement, c'est-à-dire au moment où la perte
+      devient réelle. Le test qui décrit la perte la décrit *vraiment* : le jour
+      où quelqu'un transporte ces index, il échoue et l'avertissement doit partir
+      avec. 5 tests, deux mutations, et un faux positif de ma part attrapé par le
+      harnais : je lisais les attributs de l'élément `<row>` **entier**, donc le
+      `s` des cellules qu'il contient.
+
+- [x] **L'application empaquetée ne contient que ce dont elle a besoin** (défaut
+      trouvé en mesurant l'artefact) : l'archive de l'application pesait **182 Mo**
+      et **4 657 fichiers** — l'arbre de dépendances entier (115 Mo d'Univer,
+      react-dom, protobufjs…), les **sources** de nos propres paquets, et
+      **37 Mo de cartes sources** qui portent en plus les sources d'origine —,
+      alors que la configuration affirmait qu'aucun arbre de dépendances n'était
+      livré. Deux causes : les paquets de l'espace de travail étaient déclarés en
+      `dependencies` d'un paquet dont l'interface est assemblée par Vite et le
+      processus principal par esbuild (donc aucune dépendance à l'exécution), et
+      electron-builder embarque `node_modules` **par défaut**, quoi que dise
+      `dependencies`. Les deux sont corrigés, et l'empaquetage **audite** désormais
+      l'archive : cartes sources, sources TypeScript et `node_modules` le font
+      échouer. Résultat mesuré : **11,9 Mo et 90 fichiers** au lieu de 182 Mo et
+      4 657, une image de **230,6 Mo** au lieu de 263,6, et l'application
+      empaquetée vérifiée après coup — elle démarre, elle cherche, elle écrit un
+      classeur et le relit. Cet audit a d'ailleurs refusé la première
+      reconstruction : retirer `dependencies` n'avait rien changé.
+
+- [x] **L'artefact est ce qu'on dit qu'il est** : l'audit de l'archive a révélé
+      qu'elle pesait 182 Mo, puis la version de l'application était écrite **deux
+      fois** — dans le manifeste qui nomme l'installeur et dans l'interface qui
+      l'affiche — donc libre de diverger. Elle est maintenant **injectée à la
+      construction** depuis le manifeste (`__CELLFORGE_VERSION__`), et deux tests
+      refusent qu'on la réécrive à la main, d'un côté ou de l'autre. Vérifié aussi
+      sur l'artefact : l'image disque se monte, contient l'application et le lien
+      vers `/Applications`, et son archive a **le même SHA-256** que celle qui
+      vient d'être construite ; le `Info.plist` déclare le nom, l'identifiant, la
+      version du manifeste, la catégorie et la version minimale de macOS. Ce qui
+      reste absent est une **décision**, pas un oubli : les icônes (l'application
+      porte celle d'Electron) et la signature.
+
+- [x] **Un document riche à travers la vraie grille** : les tests de conversion
+      tournent sur l'adaptateur seul, **sans Univer** — rapides, et aveugles à ce
+      que la grille fait de ce qu'on lui remet. Les règles du tour 24 (« ce que la
+      grille ne peut pas montrer, elle ne doit pas l'effacer ») reposent pourtant
+      sur une affirmation qui porte sur Univer : qu'il rende le style qu'il a reçu.
+      Un nouveau contrôle de fumée (`smoke:model`) monte donc un document qui
+      contient une de chaque chose dans une vraie grille, le relit, et compare
+      **40 champs** avant/après en nommant le premier qui a bougé — 50 depuis que
+      les tailles y sont entrées (voir plus bas). Il a trouvé un
+      défaut du premier coup : l'**onglet actif** était perdu — `activeSheet : 1 → 0`
+      — parce que l'instantané dont Univer crée un classeur n'a pas de champ pour
+      lui, si bien qu'un fichier ouvert sur le troisième onglet revenait sur le
+      premier, et que l'enregistrement suivant inscrivait celui-là. La grille active
+      maintenant la feuille du document au montage, et la commande qui la montre ne
+      compte pas comme une édition (règle du tour 17). Le contrôle va plus loin
+      qu'un chargement : il **modifie** ensuite une cellule qui porte un style que
+      la grille ne sait pas montrer en entier — le cas ordinaire, et celui pour
+      lequel la règle de conservation existe — et exige que tout le reste survive.
+      Il vérifie au passage que monter un document ne le marque pas comme modifié,
+      et cette assertion a été **prouvée capable d'échouer** (en rendant toute
+      commande « éditrice »). Quatre mutations, dont trois attrapées : la
+      conservation du style, l'onglet actif, et la règle d'édition. La quatrième —
+      retirer la commande d'activation de la liste des commandes sans effet — ne
+      fait rien échouer, et c'est un résultat : cette liste est plus large que ce
+      chemin n'en a besoin, pas plus étroite.
+
+- [x] **Un guide de distribution** : `docs/DISTRIBUTION.md` rassemble ce qui était
+      dispersé — ce qui se construit et sur quelle plateforme, ce que le paquet
+      contient (et l'audit qui le vérifie), ce que l'utilisateur reçoit, où
+      l'application écrit, et comment rejouer les vérifications. Il distingue
+      **ce qui a été mesuré** de **ce qui est seulement configuré** : macOS est
+      construit et vérifié ici, Windows et Linux sont déclarés et rien de plus, et
+      le workflow CI n'a jamais tourné. Les deux points qui restent — icônes et
+      signature — y sont écrits comme des décisions, avec ce qu'elles demandent.
+
+- [x] **Les chiffres des documents, vérifiés** : le tableau « comment c'est
+      mesuré » annonçait un compte de tests par harnais, et **sept** de ces comptes
+      avaient dérivé — vingt pour vingt-et-un, vingt-trois pour dix-huit,
+      trente-deux pour vingt-trois, sept pour dix — sans que rien ne le signale.
+      Les chiffres de la couche hybride du tirage au hasard avaient dérivé aussi
+      (209 parties annoncées, 201 mesurées ; 258 relations, 257 ; 191 références
+      `r:id`, 195). C'est exactement ce que la doctrine du dépôt prédit : **une
+      affirmation que rien ne vérifie dérive**. Le tableau cite maintenant le
+      **fichier** qui porte la vérification — le fichier ne ment pas — et les
+      comptes par harnais ont disparu ; ceux qui restent sont la **sortie des
+      outils** (les attentes d'openpyxl), pas une transcription à la main.
+
+- [x] **Les tailles comparées, et l'angle mort qu'elles cachaient** : le contrôle
+      `smoke:model` annonçait « une de chaque chose », mais ses deux documents
+      n'énonçaient aucune hauteur de ligne ni largeur de colonne — et la
+      comparaison les laissait de côté, au motif que la grille les compte en
+      pixels entiers. Deux affirmations non vérifiées, donc : le document n'était
+      pas complet, et rien ne mesurait l'arrondi que le commentaire invoquait.
+      Le document porte maintenant des tailles choisies pour que l'arrondi morde,
+      et la comparaison les vérifie **dans la moitié de pixel** que la conversion
+      coûte au plus : 50 champs comparés au lieu de 40. La borne est **mesurée**
+      contre les conversions elles-mêmes, sur une plage de valeurs, et non
+      réaffirmée depuis le commentaire qui la définit — c'est ce test qui a montré
+      qu'un caractère pile à la moitié d'un pixel atteint exactement la borne, à
+      un cheveu près d'arithmétique flottante, d'où la marge relative minuscule
+      qui distingue une égalité d'une perte. La même borne remplace le
+      `toBeCloseTo(x, 0)` du test des champs, qui tolérait 0,5 **caractère** —
+      trois pixels et demi : une largeur de 12,5 pouvait revenir à 12,1 sans que
+      rien ne proteste. Le contrôle échoue désormais sur une hauteur de
+      ligne perdue et sur une largeur de colonne perdue — deux mutations le
+      prouvent, chacune nommant les trois champs disparus — là où il ne voyait
+      rien auparavant. L'occasion a servi d'audit : les sept comptes de tests par
+      fichier tenus à la main dans ce document ont été mesurés contre la sortie
+      du lanceur, et **un seul** avait dérivé (les champs du modèle à travers la
+      grille, 46 annoncés pour 47 mesurés) — corrigé ici. Le total du `README`,
+      lui, n'était vérifié par rien et dérivait de douze : il n'y est plus, la
+      commande le dit.
+
+- [x] **L'artefact livré, vérifié** : `DISTRIBUTION.md` affirmait que
+      l'application **empaquetée** démarre, cherche, et écrit un classeur qu'elle
+      relit. C'était vrai — cela avait été fait à la main, une fois — et rien ne
+      le vérifiait plus : les cinq contrôles de fumée rebâtissent les sources
+      avant de lancer, donc aucun ne dit quoi que ce soit du binaire qui part chez
+      l'utilisateur. Un contrôle les rejoue maintenant contre l'application
+      empaquetée (`smoke:packaged`), sans réécrire une seule assertion : les
+      scripts lisent `CELLFORGE_SMOKE_APP` et lancent ce binaire au lieu
+      d'Electron, ce qui a demandé d'extraire la construction et le lancement dans
+      `scripts/application.mjs` plutôt que de les recopier une sixième fois. Le
+      contrôle refuse deux situations qui rendraient son vert mensonger : pas
+      d'artefact du tout, et un artefact **plus vieux que les sources** qu'il
+      certifierait. Quatre mutations le prouvent : un exécutable nommé qui
+      n'existe pas (échec immédiat, **sans repli sur les sources** — ce repli
+      serait le pire des verts, un contrôle d'artefact qui teste autre chose), un
+      paquet absent, un paquet périmé après un `touch` d'un fichier source, et une
+      archive `app.asar` retirée de l'application — les cinq contrôles échouent
+      alors, ce qui prouve qu'ils lancent bien l'artefact. Le paquet a été
+      reconstruit pour l'occasion (édition universelle, `app.asar` inchangé à
+      90 fichiers et 11,9 Mo, l'audit de l'archive toujours vert), et le workflow
+      de CI lance le contrôle après la construction, sur le tag ; sur Windows et
+      Linux, cette étape est configurée, pas mesurée.
+
+- [x] **Le premier fichier réel, et ce qu'il a trouvé** : le corpus privé n'était
+      pas vide d'arguments mais de fichiers, et c'est le harnais lui-même qui
+      l'annonçait à chaque exécution. Un classeur réel — quatre feuilles, 14
+      parties, 1 084 cellules, des styles, des largeurs de colonne, deux
+      sélections, un thème, des propriétés de document — a été déposé dans
+      `fixtures/private/`. Premier verdict : **refusé**, une relation vers
+      `xl/calcChain.xml` revenait absente sans qu'aucun avertissement ne
+      l'explique. C'est le neuvième défaut trouvé par ce harnais, et le seul
+      qu'aucune fixture ne pouvait montrer, aucune n'étant écrite par Excel :
+      `calcChain.xml` est abandonné à dessein — cache que toute édition invalide
+      et qu'Excel reconstruit — mais la **relation** qui le nomme partait avec lui
+      en silence, alors que la table des exclusions de `COMPATIBILITY.md`
+      annonçait déjà cette partie comme signalée. Le rapport la signale donc
+      désormais (`ReportFeature: calcChain`, copie fr/en), et l'écart entre la
+      documentation et le code est fermé dans le sens que la documentation
+      promettait. Le jugement du harnais a été resserré au même moment : une
+      partie manquante était excusée par une liste plate de warnings — `macros`
+      excusait n'importe quelle partie disparue, si bien qu'un graphique perdu
+      aurait pu se cacher derrière un avertissement sur les macros — elle ne l'est
+      plus que par **le nom de la partie que le warning abandonne**. Le fichier
+      passe maintenant les trois tours avec **une** différence, annoncée : la
+      chaîne de calcul. Ce que la mesure dit de lui est écrit dans le compte rendu
+      du tour ; ce qu'elle ne dit pas encore, c'est ce qu'un corpus d'un seul
+      fichier ne peut pas dire.
+
+- [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
+      (Linux). Le `.dmg` **se construit** sur ce poste
+      (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne
+      soit vidée de ce dont elle n'a pas besoin, voir plus bas — x64 + arm64) et l'application
+      **empaquetée démarre** : c'est elle, et non celle des sources, qui a été
+      lancée pour vérifier la récupération.
+- [x] **Matrice CI** : `.github/workflows/ci.yml` rejoue sur les trois systèmes
+      les commandes vérifiées ici — typecheck, tests, démarrage, récupération,
+      lecteur indépendant — et construit les trois installeurs sur un tag. Deux
+      précautions y sont écrites : `xvfb-run` sous Linux, où Electron a besoin
+      d'un affichage, et le lecteur Python sauté sous Windows, où l'environnement
+      privé vit ailleurs.
+      **Ce workflow n'a pas encore tourné** : le dépôt n'a pas de remote GitHub
+      (`gh` n'est pas authentifié). Ses commandes sont celles qui tournent ici,
+      une par une, mais « la CI le vérifie » reste pour l'instant un plan.
+- [ ] **Signature** : Windows Authenticode et notarisation macOS demandent un
+      certificat et un compte Apple Developer. Sans eux, les installeurs se
+      construisent et fonctionnent, mais SmartScreen et Gatekeeper avertissent.
+      La décision appartient au propriétaire du produit.
+
+Une correction de fond trouvée en chemin : **« Nouveau » ne demandait rien**. Il
+remplaçait le document en cours sans confirmation, alors qu'« Ouvrir » la
+demandait depuis toujours. Les deux passent désormais par la même question, et
+la copie de secours suit la réponse.
 
 ## Décisions en attente de l'utilisateur
+
+Ce que chacune demande, et ce qui est déjà vérifié, est rassemblé dans
+[`docs/DISTRIBUTION.md`](DISTRIBUTION.md).
 
 1. **Le nom** : le projet s'appelle `cellforge` ; le renommer ne coûte qu'une
    commande tant que rien n'est publié.
@@ -91,3 +670,7 @@ avertissement.
 4. **La CI** : `gh` n'est pas authentifié sur ce poste. Sans dépôt GitHub, seuls
    les installeurs Windows peuvent être produits localement ; macOS et Linux
    exigent une machine ou un runner.
+5. **L'icône** : l'application porte aujourd'hui celle d'Electron, dans le Dock
+   comme dans l'image disque. Une icône est une décision de produit ;
+   `docs/DISTRIBUTION.md` dit où la déposer (`build/icon.icns`, `build/icon.ico`,
+   `build/icon.png`) et ce qu'electron-builder en fait.
