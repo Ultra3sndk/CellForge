@@ -85,7 +85,12 @@ describe.skipIf(!fixtureAvailable)('exchange with Excel', () => {
     expect(styleOf(model, 'A5').font).toMatchObject({ italic: true });
     expect(styleOf(model, 'C6').font).toMatchObject({ underline: true });
     expect(styleOf(model, 'D6').font).toMatchObject({ strike: true });
-    expect(sheet.cells.get('B2')?.z).toMatch(/[#0-9., ]+0[.,]00/);
+    // The invariant code, which is what the format stores whatever the interface
+    // language is. The macOS fixture states it in that form because Excel for
+    // Mac's AppleScript property takes it; the Windows script states the French
+    // form through `NumberFormatLocal` and relies on Excel normalising it —
+    // unverified, and this assertion is what would say so.
+    expect(sheet.cells.get('B2')?.z).toBe('#,##0.00');
   });
 
   it('reads the layout Excel wrote', async () => {
