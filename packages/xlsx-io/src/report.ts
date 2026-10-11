@@ -59,7 +59,8 @@ export type ReportFeature =
   | 'tabColor'
   | 'defaultFormats'
   | 'calcChain'
-  | 'richText';
+  | 'richText'
+  | 'strictNamespaces';
 
 export interface CompatibilityReport {
   /** Features that survive a load and a save unchanged. */
@@ -80,6 +81,24 @@ export interface InventoryOptions {
    * over the sheet XML.
    */
   scanSheetXml?: boolean;
+}
+
+/**
+ * Reports whether a file is written in the strict OOXML namespaces.
+ *
+ * Read from the workbook part rather than from every part: a strict package is
+ * strict throughout, and one part is enough to say so.
+ *
+ * @param bytes Content of the file.
+ * @returns True when the workbook part states the ISO namespaces.
+ */
+function holdsStrictNamespaces(bytes: Uint8Array): boolean {
+  try {
+    const part = unzipSync(bytes, { filter: (file) => file.name === 'xl/workbook.xml' })['xl/workbook.xml'];
+    return part !== undefined && strFromU8(part).includes('purl.oclc.org');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -177,6 +196,13 @@ export function inventoryWorkbook(bytes: Uint8Array, options: InventoryOptions =
 
   report.parts = parts.sort();
   classifyParts(report.parts, report);
+  if (holdsStrictNamespaces(bytes)) {
+    // The strict flavour of the format (ISO 29500) states every namespace with a
+    // `purl.oclc.org` URI; this writer produces the transitional one. Both are
+    // Excel formats and every reader accepts both, but the file comes back a
+    // different flavour — which is a change the reader has to be told about.
+    report.degraded.push({ feature: 'strictNamespaces' });
+  }
   if (options.scanSheetXml === true) classifySheetXml(archive, report);
 
   report.preserved.push(

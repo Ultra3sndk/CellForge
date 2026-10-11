@@ -59,6 +59,8 @@ export interface ArchivePatches {
   preserved?: WorkbookPreserved;
   /** Tab colours to write, from {@link tabColorPlan}. */
   tabColors?: WorkbookTabColors;
+  /** Namespace declarations to state on the worksheet roots, from the model. */
+  sheetNamespaces?: WorkbookSheetNamespaces;
   /** Style parts to restore, from {@link preservedStylesPlan}. */
   preservedStyles?: WorkbookPreservedStyles;
   /** Archive entries to copy back, from `WorkbookModel.preservedParts`. */
@@ -1645,6 +1647,17 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     if (RICH_RUN_OPENING.test(strFromU8(archive[name]!))) findings.richText = true;
   }
 
+  // The workbook root's namespace declarations travel in the model: the root is
+  // regenerated on save, and a preserved attribute can use a prefix only the file
+  // declared — Excel writes `xr2:uid` on `<workbookView>` for its own revision
+  // tracking. Not carrying them wrote an undeclared prefix, which is not a
+  // reduction but an invalid document.
+  const workbookRootPart = archive['xl/workbook.xml'];
+  if (workbookRootPart !== undefined) {
+    const namespaces = readWorkbookNamespaces(strFromU8(workbookRootPart));
+    if (Object.keys(namespaces).length > 0) model.preservedWorkbookNamespaces = namespaces;
+  }
+
   const stylesPart = archive['xl/styles.xml'];
   const raw: RawStyleParts =
     stylesPart === undefined
@@ -1740,6 +1753,14 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
       const max = Number(attributeOf(column, 'max') ?? '0');
       for (let index = Math.max(0, min - 1); index < max; index += 1) sheet.colLevels.set(index, level);
     }
+
+    // The root's namespace declarations, kept for the fragments below: the root
+    // is regenerated on save, and a preserved form control uses `xdr:`, a
+    // revision identifier `xr2:` — prefixes only the file declared. Without them
+    // the written part is not valid XML at all, which the independent audit found
+    // by having openpyxl read what we wrote.
+    const namespaces = readPartNamespaces(xml);
+    if (Object.keys(namespaces).length > 0) sheet.preservedSheetNamespaces = namespaces;
 
     // The tab colour is a field of the model, not of the library.
     const sheetPr = findElement(xml, 'sheetPr');
@@ -2562,6 +2583,9 @@ function insertPreservedElements(
 /** Tab colours to write, per worksheet index; `undefined` removes one. */
 export type WorkbookTabColors = Map<number, string | undefined>;
 
+/** Namespace declarations to state on each worksheet root, by sheet index. */
+export type WorkbookSheetNamespaces = Map<number, Record<string, string>>;
+
 /**
  * Collects the tab colour of every worksheet.
  *
@@ -2572,6 +2596,21 @@ export type WorkbookTabColors = Map<number, string | undefined>;
  * @param model Workbook about to be written.
  * @returns The plan.
  */
+/**
+ * Collects the namespace declarations each worksheet root has to carry.
+ *
+ * @param model Workbook to plan for.
+ * @returns Declarations by sheet index, empty sheets left out.
+ */
+export function sheetNamespacePlan(model: WorkbookModel): WorkbookSheetNamespaces {
+  const plan: WorkbookSheetNamespaces = new Map();
+  model.sheets.forEach((sheet, index) => {
+    const namespaces = sheet.preservedSheetNamespaces;
+    if (namespaces !== undefined && Object.keys(namespaces).length > 0) plan.set(index, namespaces);
+  });
+  return plan;
+}
+
 export function tabColorPlan(model: WorkbookModel): WorkbookTabColors {
   const plan: WorkbookTabColors = new Map();
   model.sheets.forEach((sheet, index) => {
@@ -2593,6 +2632,49 @@ export function tabColorPlan(model: WorkbookModel): WorkbookTabColors {
  * @param partPaths Worksheet part of each sheet, in workbook order.
  * @returns `true` when the archive was changed.
  */
+/**
+ * States, on each worksheet root, the namespaces its kept content uses.
+ *
+ * Only prefixes the root does not already declare, and only declarations the
+ * file stated: this restores what the file carried, it does not invent a
+ * namespace. Without it a preserved form control's `xdr:col` refers to a prefix
+ * declared nowhere — the written part is not XML, and openpyxl refuses the whole
+ * workbook.
+ *
+ * @param archive Decompressed archive, edited in place.
+ * @param plan Declarations by sheet index.
+ * @param partPaths Worksheet part of each sheet.
+ * @returns `true` when a part was changed.
+ */
+function applySheetNamespaces(
+  archive: Record<string, Uint8Array>,
+  plan: WorkbookSheetNamespaces,
+  partPaths: readonly (string | undefined)[],
+): boolean {
+  let patched = false;
+  for (const [sheetIndex, namespaces] of plan) {
+    const partName = partPaths[sheetIndex];
+    if (partName === undefined) continue;
+    const part = archive[partName];
+    if (part === undefined) continue;
+
+    const xml = strFromU8(part);
+    const root = findElement(xml, 'worksheet');
+    if (root === undefined) continue;
+    const missing = Object.entries(namespaces).filter(
+      ([prefix]) => !root.attributes.includes(`xmlns:${prefix}=`),
+    );
+    if (missing.length === 0) continue;
+
+    const declarations = missing.map(([prefix, uri]) => ` xmlns:${prefix}="${escapeAttribute(uri)}"`).join('');
+    archive[partName] = strToU8(
+      replaceElement(xml, root, `<worksheet${root.attributes}${declarations}>${root.body}</worksheet>`),
+    );
+    patched = true;
+  }
+  return patched;
+}
+
 function applyTabColors(
   archive: Record<string, Uint8Array>,
   plan: WorkbookTabColors,
@@ -2764,9 +2846,15 @@ function isRegeneratedPart(name: string): boolean {
  * @param written Content types the writer produced.
  * @param original Content types the file declared.
  * @param copied Names of the parts the writer did not produce.
+ * @param present Names of every part in the package being written.
  * @returns The merged document.
  */
-function mergeContentTypes(written: string, original: string, copied: ReadonlySet<string>): string {
+function mergeContentTypes(
+  written: string,
+  original: string,
+  copied: ReadonlySet<string>,
+  present: ReadonlySet<string>,
+): string {
   const element = findElement(written, 'Types');
   if (element === undefined) return written;
 
@@ -2805,10 +2893,14 @@ function mergeContentTypes(written: string, original: string, copied: ReadonlySe
     }
     keptDefaults.push(entry);
   }
-  const keptOverrides = childElements(element.body, 'Override').filter((entry) => {
-    const partName = attributeOf(entry, 'PartName');
-    return partName === undefined || !copiedNames.has(partName);
-  });
+  /** Whether a declaration names a part the package actually holds. */
+  const declaresAPart = (entry: string): boolean => {
+    const partName = attributeOf(entry, 'PartName')?.replace(/^\/+/, '');
+    return partName === undefined || present.has(partName);
+  };
+  const keptOverrides = childElements(element.body, 'Override').filter(
+    (entry) => declaresAPart(entry) && !copiedNames.has(attributeOf(entry, 'PartName') ?? ''),
+  );
 
   const declaredExtensions = new Set(
     [...keptDefaults, ...replacements]
@@ -2830,7 +2922,11 @@ function mergeContentTypes(written: string, original: string, copied: ReadonlySe
   }
   for (const entry of childElements(original, 'Override')) {
     const partName = attributeOf(entry, 'PartName');
-    if (partName === undefined || declaredParts.has(partName)) continue;
+    // A declaration for a part this package does not hold is a package
+    // contradicting itself — and it is what dropping the calculation chain left
+    // behind: the part and its relationship went, its declaration stayed, and the
+    // independent audit found it on four files.
+    if (partName === undefined || declaredParts.has(partName) || !declaresAPart(entry)) continue;
     declaredParts.add(partName);
     added.push(entry);
   }
@@ -2878,7 +2974,7 @@ function applyPreservedParts(
   const written = archive['[Content_Types].xml'];
   if (contentTypes !== undefined && written !== undefined) {
     const current = strFromU8(written);
-    const merged = mergeContentTypes(current, contentTypes, copied);
+    const merged = mergeContentTypes(current, contentTypes, copied, new Set(Object.keys(archive)));
     if (merged !== current) {
       archive['[Content_Types].xml'] = strToU8(merged);
       changed = true;
@@ -3037,6 +3133,8 @@ export interface WorkbookParts {
   bookViews?: string;
   /** Index of the worksheet the workbook should open on. */
   activeSheet: number;
+  /** Namespace declarations the workbook root has to carry, by prefix. */
+  namespaces?: Record<string, string>;
 }
 
 /**
@@ -3075,12 +3173,15 @@ export function workbookPartsPlan(model: WorkbookModel): WorkbookParts | undefin
   const relationships = planRelationships(model.preservedWorkbookRelationships, model.preservedParts, 'cfw');
   const bookViews = (model.preservedWorkbookElements.get('bookViews') ?? []).find((fragment) => fragment.trim() !== '');
   const activeSheet = openableSheet(model);
+  const namespaces = model.preservedWorkbookNamespaces;
+  const hasNamespaces = namespaces !== undefined && Object.keys(namespaces).length > 0;
   if (
     elements.size === 0 &&
     relationships === undefined &&
     bookViews === undefined &&
     activeSheet === 0 &&
-    model.activeSheet === 0
+    model.activeSheet === 0 &&
+    !hasNamespaces
   ) {
     return undefined;
   }
@@ -3089,6 +3190,7 @@ export function workbookPartsPlan(model: WorkbookModel): WorkbookParts | undefin
     activeSheet,
     ...(relationships === undefined ? {} : { relationships }),
     ...(bookViews === undefined ? {} : { bookViews }),
+    ...(hasNamespaces ? { namespaces } : {}),
   };
 }
 
@@ -3117,6 +3219,12 @@ function applyWorkbookParts(archive: Record<string, Uint8Array>, plan: WorkbookP
   );
   if (updated !== undefined) {
     archive['xl/workbook.xml'] = strToU8(updated);
+    changed = true;
+  }
+
+  const declared = applyWorkbookNamespaces(strFromU8(archive['xl/workbook.xml']!), plan.namespaces);
+  if (declared !== undefined) {
+    archive['xl/workbook.xml'] = strToU8(declared);
     changed = true;
   }
 
@@ -3152,6 +3260,82 @@ function applyWorkbookParts(archive: Record<string, Uint8Array>, plan: WorkbookP
  * @param plan Views to write, from {@link workbookPartsPlan}.
  * @returns The edited part, or `undefined` when nothing changed.
  */
+/**
+ * Declares on the workbook root the namespaces the preserved content uses.
+ *
+ * The root is a part this writer regenerates, and the library writes it with the
+ * two namespaces it needs of its own. Anything kept verbatim that uses another
+ * prefix — Excel's `xr2:uid` on `<workbookView>`, a vendor extension in a
+ * preserved element — then refers to a prefix that is declared nowhere, which is
+ * not a reduction but invalid XML: openpyxl refuses the whole file, and Excel has
+ * every reason to.
+ *
+ * Only missing prefixes are added, and only for declarations the file stated:
+ * what this restores is what the file said, not a namespace invented here.
+ *
+ * @param xml Content of `xl/workbook.xml`.
+ * @param namespaces Declarations the file carried, by prefix.
+ * @returns The updated part, or `undefined` when nothing was missing.
+ */
+function applyWorkbookNamespaces(
+  xml: string,
+  namespaces: Record<string, string> | undefined,
+): string | undefined {
+  if (namespaces === undefined) return undefined;
+  const root = findElement(xml, 'workbook');
+  if (root === undefined) return undefined;
+
+  // A prefix, not a declaration: an element cannot state the same prefix twice,
+  // and a file written in the strict OOXML namespace declares `r` with another
+  // URI than the one the library writes. Adding ours beside it produced
+  // `xmlns:r` twice — a duplicate attribute, which is not XML. The library's
+  // declaration is the one in force; a strict workbook is a flavour this writer
+  // does not claim to produce.
+  const missing = Object.entries(namespaces).filter(
+    ([prefix]) => !root.attributes.includes(`xmlns:${prefix}=`),
+  );
+  if (missing.length === 0) return undefined;
+
+  const declarations = missing.map(([prefix, uri]) => ` xmlns:${prefix}="${escapeAttribute(uri)}"`).join('');
+  return replaceElement(xml, root, `<workbook${root.attributes}${declarations}>${root.body}</workbook>`);
+}
+
+/**
+ * Reads the namespace declarations a part's root element carried.
+ *
+ * @param xml Content of the part.
+ * @returns Declarations by prefix, the default namespace excluded.
+ */
+function readPartNamespaces(xml: string): Record<string, string> {
+  // The declaration comes first in a part written by a spreadsheet program, and
+  // a pattern anchored at the start of the string matched `<?xml` and gave up:
+  // the declarations were then never found, and the fragments stayed unbound.
+  const content = xml.replace(/^<\?xml[^>]*\?>\s*/, '');
+  const opening = /^<([\w:.-]+)([^>]*)>/.exec(content);
+  if (opening === null) return {};
+  const found: Record<string, string> = {};
+  for (const match of opening[2]!.matchAll(/xmlns:([\w.-]+)="([^"]*)"/g)) {
+    found[match[1]!] = match[2]!;
+  }
+  return found;
+}
+
+/**
+ * Reads the namespace declarations a workbook root carried.
+ *
+ * @param xml Content of `xl/workbook.xml`.
+ * @returns Declarations by prefix, the default namespace excluded.
+ */
+function readWorkbookNamespaces(xml: string): Record<string, string> {
+  const root = findElement(xml, 'workbook');
+  if (root === undefined) return {};
+  const found: Record<string, string> = {};
+  for (const match of root.attributes.matchAll(/xmlns:([\w.-]+)="([^"]*)"/g)) {
+    found[match[1]!] = match[2]!;
+  }
+  return found;
+}
+
 function applyBookViews(xml: string, plan: WorkbookParts): string | undefined {
   const existing = findElement(xml, 'bookViews');
   const source = plan.bookViews ?? (existing === undefined ? undefined : xml.slice(existing.start, existing.end));
@@ -3357,6 +3541,7 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
   const hasPreserved = preserved !== undefined && preserved.size > 0;
   const tabColors = patches.tabColors;
   const hasTabColors = tabColors !== undefined && tabColors.size > 0;
+  const sheetNamespaces = patches.sheetNamespaces;
   const preservedStyles = patches.preservedStyles;
   const hasPreservedStyles = preservedStyles !== undefined && preservedStyles.size > 0;
   const preservedParts = patches.preservedParts;
@@ -3373,6 +3558,7 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
     !hasTabColors &&
     !hasPreservedStyles &&
     !hasPreservedParts &&
+    !(sheetNamespaces !== undefined && sheetNamespaces.size > 0) &&
     !hasRelationships &&
     !hasWorkbookParts &&
     patches.fullRecalculation !== true
@@ -3402,6 +3588,9 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
   if (hasPreserved) changed = applyPreserved(archive, preserved, partPaths, relationships) || changed;
   if (hasRelationships) changed = applyRelationships(archive, relationships, partPaths) || changed;
   if (hasTabColors) changed = applyTabColors(archive, tabColors, partPaths) || changed;
+  if (sheetNamespaces !== undefined && sheetNamespaces.size > 0) {
+    changed = applySheetNamespaces(archive, sheetNamespaces, partPaths) || changed;
+  }
   // Styles and parts run last: the patches above append to `styles.xml` and the
   // writer produced the whole package, so both have to be complete by now.
   if (hasPreservedStyles) changed = applyPreservedStyles(archive, preservedStyles) || changed;

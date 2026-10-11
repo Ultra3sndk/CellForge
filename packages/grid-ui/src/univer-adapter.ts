@@ -655,6 +655,12 @@ export function fromUniverWorkbook(
       ? {}
       : { preservedContentTypes: previous.preservedContentTypes }),
     preservedWorkbookElements: new Map(previous?.preservedWorkbookElements ?? []),
+    // The root's namespace declarations: the grid shows nothing of them, and a
+    // preserved attribute that uses one of their prefixes would be invalid
+    // without them.
+    ...(previous?.preservedWorkbookNamespaces === undefined
+      ? {}
+      : { preservedWorkbookNamespaces: { ...previous.preservedWorkbookNamespaces } }),
     ...(previous?.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships }),
@@ -704,6 +710,12 @@ function sheetFromUniver(
     // but the relationship is what makes the part reachable — and the writer
     // drops a reference nothing answers, so losing these loses the drawing
     // itself. The grid shows neither, so neither may be erased by it.
+    // The root's namespace declarations: the grid shows nothing of them, and the
+    // preserved content that uses their prefixes would be invalid XML without
+    // them.
+    ...(previousSheet?.preservedSheetNamespaces === undefined
+      ? {}
+      : { preservedSheetNamespaces: { ...previousSheet.preservedSheetNamespaces } }),
     ...(previousSheet?.preservedRelationships === undefined
       ? {}
       : { preservedRelationships: previousSheet.preservedRelationships.map((entry) => ({ ...entry })) }),

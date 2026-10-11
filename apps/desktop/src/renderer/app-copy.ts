@@ -74,6 +74,8 @@ const FRENCH: AppCopy = {
       'Le format par défaut d’une ligne ou d’une colonne n’est pas conservé : les cellules qui n’ont pas de format à elles s’afficheront sans lui après un enregistrement.',
     calcChain:
       'La chaîne de calcul n’est pas recopiée : c’est un cache qui devient faux dès qu’une cellule change, et qu’Excel reconstruit à l’ouverture.',
+    strictNamespaces:
+      'Ce classeur est écrit dans le format strict (ISO 29500) : l’enregistrement écrit le format de transition, que tous les lecteurs acceptent, et les espaces de noms changent avec lui.',
     richText:
       'La mise en forme à l’intérieur d’une cellule (un mot en gras dans une phrase, par exemple) est ramenée à du texte : le modèle ne porte qu’une chaîne par cellule.',
   },
@@ -114,6 +116,8 @@ const ENGLISH: AppCopy = {
       'The default format of a row or a column is not kept: cells without a format of their own are shown without it after a save.',
     calcChain:
       'The calculation chain is not copied: it is a cache that any cell change makes wrong, and Excel rebuilds it on load.',
+    strictNamespaces:
+      'This workbook is written in the strict format (ISO 29500): saving writes the transitional one, which every reader accepts, and the namespaces change with it.',
     richText:
       'Formatting inside a cell — one bold word in a sentence, say — is reduced to text: the model holds a single string per cell.',
   },

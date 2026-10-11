@@ -127,7 +127,12 @@ const DROPPED_PART_FEATURES: ReadonlyArray<readonly [string, ReportFeature]> = [
 function namedPart(difference: Difference): string | undefined {
   const named =
     /^relationship to (\S+) came back absent$/.exec(difference.detail)?.[1] ??
-    /^(\S+) \(\d+ bytes\) became /.exec(difference.detail)?.[1];
+    /^(\S+) \(\d+ bytes\) became /.exec(difference.detail)?.[1] ??
+    // A declaration that went with the part it named: the content types are
+    // compared as declarations, and dropping the calculation chain drops its
+    // `Override` too — otherwise the package would announce a part it does not
+    // hold, which is what the independent audit checks.
+    /PartName=(\S+)/.exec(difference.detail)?.[1];
   return named?.startsWith('/') === true ? named.slice(1) : named;
 }
 
@@ -159,9 +164,19 @@ function isExcusable(difference: Difference, predicted: ReadonlySet<string>): bo
   // The number format needs no excuse of its own any more: it is compared on the
   // cell, where the format's own default is read as no statement, so a format the
   // model held in its style and the file wrote on the cell compares equal.
+  // A strict workbook comes back transitional: every namespace URI differs, and
+  // the report says the flavour changed. No other difference is excused by it.
+  if (
+    (difference.where.includes('(preservedWorkbookNamespaces)')
+      || difference.where.includes('(preservedSheetNamespaces)'))
+    && predicted.has('strictNamespaces')
+  ) {
+    return true;
+  }
   if (
     difference.where.includes('(preservedParts)') ||
-    difference.where.includes('(preservedWorkbookRelationships)')
+    difference.where.includes('(preservedWorkbookRelationships)') ||
+    difference.where.includes('(preservedContentTypes)')
   ) {
     return explainsPart(difference, predicted);
   }

@@ -46,6 +46,7 @@ const SHEET_FIELDS = [
   'rowLevels',
   'colLevels',
   'preservedElements',
+  'preservedSheetNamespaces',
   'preservedRelationships',
   'autoFilter',
   'tabColor',
@@ -82,6 +83,7 @@ const WORKBOOK_FIELDS = [
   'preservedContentTypes',
   'preservedWorkbookElements',
   'preservedWorkbookRelationships',
+  'preservedWorkbookNamespaces',
 ] as const;
 
 /**
@@ -113,6 +115,9 @@ function completeWorkbook(): WorkbookModel {
   first.rowLevels.set(5, 2);
   first.colLevels.set(6, 1);
   first.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
+  first.preservedSheetNamespaces = {
+    xdr: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+  };
   first.preservedRelationships = [{ element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/drawing1.xml', external: false }];
   first.autoFilter = parseRange('A1:D4')!;
   first.tabColor = 'FFFF0000';
@@ -146,6 +151,9 @@ function completeWorkbook(): WorkbookModel {
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
   workbook.preservedContentTypes = '<Types/>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
+  workbook.preservedWorkbookNamespaces = {
+    xr2: 'http://schemas.microsoft.com/office/spreadsheetml/2015/revision2',
+  };
   workbook.preservedWorkbookRelationships = [
     { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
   ];

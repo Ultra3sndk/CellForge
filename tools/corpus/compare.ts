@@ -308,6 +308,20 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('preservedElements'), detail: 'elements kept verbatim differ' });
   }
 
+  // The worksheet root's namespace declarations. Losses only, like the workbook's
+  // and for the same reason: the writer states the namespaces it needs itself, so
+  // comparing both ways would report a gain on every file. What matters is that a
+  // prefix a preserved element uses is still declared.
+  const sheetNamespaces = left.preservedSheetNamespaces ?? {};
+  const returnedNamespaces = right.preservedSheetNamespaces ?? {};
+  for (const [prefix, uri] of Object.entries(sheetNamespaces)) {
+    if (returnedNamespaces[prefix] === uri) continue;
+    into.push({
+      where: where('preservedSheetNamespaces'),
+      detail: `xmlns:${prefix}="${uri}" came back ${returnedNamespaces[prefix] === undefined ? 'absent' : `as "${returnedNamespaces[prefix]}"`}`,
+    });
+  }
+
   const relationships = (sheet: SheetModel): string =>
     JSON.stringify((sheet.preservedRelationships ?? []).map((entry) => entry.partName ?? 'external').sort());
   if (relationships(left) !== relationships(right)) {
@@ -432,6 +446,21 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   // states by itself — the theme — so a comparison both ways reports a gain on
   // every workbook, and an excuse wide enough to allow that would allow a lost
   // reference too.
+  // Namespace declarations the workbook root carried. Losses only, for the same
+  // reason as the relationships above: the writer states the two it needs by
+  // itself, so comparing both ways would report a gain on every file. What
+  // matters is that a prefix a preserved attribute uses is still declared —
+  // without it the document is not valid XML at all.
+  const declaredNamespaces = left.preservedWorkbookNamespaces ?? {};
+  const returnedNamespaces = right.preservedWorkbookNamespaces ?? {};
+  for (const [prefix, uri] of Object.entries(declaredNamespaces)) {
+    if (returnedNamespaces[prefix] === uri) continue;
+    into.push({
+      where: 'workbook (preservedWorkbookNamespaces)',
+      detail: `xmlns:${prefix}="${uri}" came back ${returnedNamespaces[prefix] === undefined ? 'absent' : `as "${returnedNamespaces[prefix]}"`}`,
+    });
+  }
+
   const beforeRelationships = new Set((left.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   const afterRelationships = new Set((right.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   for (const target of beforeRelationships) {

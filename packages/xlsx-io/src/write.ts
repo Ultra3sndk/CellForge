@@ -31,6 +31,7 @@ import {
   preservedStylesPlan,
   relationshipsPlan,
   styleExtrasPlan,
+  sheetNamespacePlan,
   tabColorPlan,
   workbookPartsPlan,
 } from './ooxml.js';
@@ -102,6 +103,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   const structure = structurePlan(model);
   const preserved = preservedPlan(model);
   const tabColors = tabColorPlan(model);
+  const sheetNamespaces = sheetNamespacePlan(model);
   const preservedStyles = preservedStylesPlan(model);
   const relationships = relationshipsPlan(model);
   const workbookParts = workbookPartsPlan(model);
@@ -111,6 +113,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     structure,
     preserved,
     tabColors,
+    ...(sheetNamespaces.size === 0 ? {} : { sheetNamespaces }),
     preservedStyles,
     preservedParts: model.preservedParts,
     relationships,

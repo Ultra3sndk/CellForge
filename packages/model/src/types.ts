@@ -227,6 +227,14 @@ export interface SheetModel {
    */
   preservedElements: Map<string, string[]>;
   /**
+   * Namespace declarations the sheet's root carried, by prefix.
+   *
+   * The same reason as the workbook's: the root is regenerated on save, and a
+   * preserved element can use a prefix only the file declared — a form control
+   * uses `xdr:`, and without the declaration the written part is not valid XML.
+   */
+  preservedSheetNamespaces?: Record<string, string>;
+  /**
    * Relationships the file declared for this worksheet.
    *
    * A drawing is not referenced from the sheet by name but by relationship id,
@@ -421,6 +429,17 @@ export interface WorkbookModel {
    * every reader ignores.
    */
   preservedWorkbookElements: Map<string, string[]>;
+  /**
+   * Namespace declarations the file's `<workbook>` root carried, by prefix.
+   *
+   * They are not decoration. A preserved element or attribute can use a prefix
+   * the writer knows nothing about — Excel writes `xr2:uid` on `<workbookView>`
+   * for its revision tracking — and the declaration lives on the root, which this
+   * writer regenerates. Not copying them produced a `xl/workbook.xml` with an
+   * **undeclared prefix**: not a loss of detail, an invalid document, which the
+   * independent audit found by having openpyxl read what we wrote.
+   */
+  preservedWorkbookNamespaces?: Record<string, string>;
   /** Relationships the workbook part declared, for the same reason. */
   preservedWorkbookRelationships?: PreservedRelationshipModel[];
 }

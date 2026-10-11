@@ -721,6 +721,31 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       (`WiZ_Performance.tabColor: "FFFFFF00" → absent`), ce qui est la seule
       preuve qui compte pour un harnais.
 
+- [x] **Le paquet, audité de l'extérieur — quatre défauts de plus** : la
+      comparaison du corpus compare deux **documents** ; le paquet autour n'en est
+      pas un, et rien ne le regardait. Un audit indépendant
+      (`tools/xlsx-verify/verify_corpus.py`, avec `zipfile`, `ElementTree` et
+      `openpyxl`) prend les vingt et un classeurs réels, les écrit, et exige de
+      chaque paquet qu'il soit bien formé : partie déclarée, déclaration nommant
+      une partie présente, relation résolue, fichier lisible. Il a trouvé
+      **quatre défauts** en une exécution, dont un grave — `xl/workbook.xml`
+      écrivait `xr2:uid` **sans déclarer le préfixe**, ce qui n'est pas une
+      perte de détail mais un fichier qui n'est plus du XML. Les autres : une
+      déclaration orpheline laissée par la chaîne de calcul abandonnée, le même
+      préfixe non déclaré dans un contrôle de formulaire conservé, et un
+      `xmlns:r` en double sur un classeur au format **strict**. Les quatre sont
+      corrigés — les déclarations des racines de classeur et de feuille voyagent
+      maintenant dans le modèle, une déclaration dont la partie n'existe plus est
+      retirée, et un classeur strict est **signalé** : il revient au format de
+      transition, ce qui est une conversion et se dit.
+
+      Au passage, deux filets qui ne servaient à rien : le typecheck ne couvrait
+      **pas `tools/`**, donc le filet de compilation du corpus ne s'exécutait
+      nulle part — il tourne maintenant, et il a immédiatement exigé une décision
+      pour chaque champ ajouté ; et l'audit lui-même a d'abord signalé trois
+      fichiers pour un `..` non normalisé et deux refus d'openpyxl qui venaient
+      d'openpyxl, pas de nous — il compare désormais avec l'original.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

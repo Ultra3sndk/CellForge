@@ -206,4 +206,5 @@ pnpm verify:xlsx              # le lecteur indépendant relit un classeur écrit
 pnpm package:mac              # construit l'image disque, puis audite le paquet
 pnpm --filter @cellforge/desktop smoke:packaged   # les cinq contrôles contre le binaire livré
 pnpm --filter @cellforge/desktop smoke:corpus     # les classeurs réels, ouverts dans la grille et relus
+.cache/venv/bin/python tools/xlsx-verify/verify_corpus.py .cache/verify/corpus fixtures/private --self-test   # le paquet, audité de l'extérieur
 ```

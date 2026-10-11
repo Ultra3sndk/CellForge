@@ -77,6 +77,9 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   colLevels: (sheet) => {
     sheet.colLevels.set(14, 3);
   },
+  preservedSheetNamespaces: (sheet) => {
+    sheet.preservedSheetNamespaces = undefined;
+  },
   preservedElements: (sheet) => {
     sheet.preservedElements.set('sortState', ['<sortState/>']);
   },
@@ -174,6 +177,9 @@ const BREAK_WORKBOOK: Record<
   preservedWorkbookElements: (workbook) => {
     workbook.preservedWorkbookElements.clear();
   },
+  preservedWorkbookNamespaces: (workbook) => {
+    workbook.preservedWorkbookNamespaces = undefined;
+  },
   preservedWorkbookRelationships: (workbook) => {
     workbook.preservedWorkbookRelationships = undefined;
   },
@@ -198,6 +204,9 @@ function completeWorkbook(): WorkbookModel {
   first.rowLevels.set(5, 2);
   first.colLevels.set(6, 1);
   first.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
+  first.preservedSheetNamespaces = {
+    xdr: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+  };
   first.preservedRelationships = [
     { element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/drawing1.xml', external: false },
   ];
@@ -236,6 +245,9 @@ function completeWorkbook(): WorkbookModel {
     '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
     '</Types>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
+  workbook.preservedWorkbookNamespaces = {
+    xr2: 'http://schemas.microsoft.com/office/spreadsheetml/2015/revision2',
+  };
   workbook.preservedWorkbookRelationships = [
     { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
   ];

@@ -96,12 +96,70 @@ function flagged(report: CompatibilityReport): string[] {
   return [...report.degraded, ...report.dropped].map((finding) => finding.feature);
 }
 
+describe('a kept element whose prefixes the root declared', () => {
+  it('finds them declared on the worksheet it goes back into', async () => {
+    // A form control uses `xdr:col`, `xdr:row`… and Excel declares the prefix
+    // once, on the worksheet root — a root this writer regenerates. Without the
+    // declaration the written part is not XML at all, and openpyxl refuses the
+    // whole workbook: the independent audit found it on a real file.
+    const uri = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+    const base = await writeWorkbook(plainWorkbook());
+    const controls = '<controls><control shapeId="1" name="Bouton"><controlPr macro="[0]!Bouton_Click">'
+      + '<anchor><from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></from></anchor></controlPr>'
+      + '</control></controls>';
+    const source = withPart(base, 'xl/worksheets/sheet1.xml', (xml) =>
+      xml
+        .replace(/(<worksheet\b[^>]*?)(>)/, `$1 xmlns:xdr="${uri}"$2`)
+        .replace('</worksheet>', `${controls}</worksheet>`),
+    );
+
+    const { model } = await readWorkbook(source);
+    expect(model.sheets[0]!.preservedSheetNamespaces).toMatchObject({ xdr: uri });
+
+    const written = partOf(await writeWorkbook(model), 'xl/worksheets/sheet1.xml');
+
+    expect(written).toContain(`xmlns:xdr="${uri}"`);
+    expect(written.match(/xmlns:xdr=/g)).toHaveLength(1);
+  });
+});
+
 describe('workbook-level references', () => {
   it('reads the elements that name the parts', async () => {
     const { model } = await readWorkbook(await linkedWorkbook());
 
     expect(model.preservedWorkbookElements.get('externalReferences')).toEqual([EXTERNAL_REFERENCES]);
     expect(model.preservedWorkbookElements.get('pivotCaches')).toEqual([PIVOT_CACHES]);
+  });
+
+  it('keeps the namespaces a preserved attribute needs', async () => {
+    // Excel writes `xr2:uid` on `<workbookView>` for its revision tracking and
+    // declares the prefix once, on the root — a root this writer regenerates.
+    // Without carrying the declaration, the written part uses a prefix that is
+    // declared nowhere: not a lost detail, an invalid document. The independent
+    // audit found it by having openpyxl read what we wrote.
+    const uri = 'http://schemas.microsoft.com/office/spreadsheetml/2015/revision2';
+    const base = await writeWorkbook(plainWorkbook());
+    const source = withPart(base, 'xl/workbook.xml', (xml) =>
+      xml
+        .replace(/(<workbook\b[^>]*?)(>)/, `$1 xmlns:xr2="${uri}"$2`)
+        // A `<bookViews>` the writer does not produce of its own: it is carried
+        // verbatim, which is exactly why the prefix has to be declared.
+        .replace(
+          '</workbook>',
+          '<bookViews><workbookView xr2:uid="{00000000-0000-0000-0000-000000000001}"/></bookViews></workbook>',
+        ),
+    );
+
+    const { model } = await readWorkbook(source);
+    expect(model.preservedWorkbookNamespaces).toMatchObject({ xr2: uri });
+
+    const written = partOf(await writeWorkbook(model), 'xl/workbook.xml');
+
+    expect(written).toContain(`xmlns:xr2="${uri}"`);
+    // Once is enough: a declaration repeated on the same element is a part
+    // contradicting itself.
+    expect(written.match(/xmlns:xr2=/g)).toHaveLength(1);
+    expect(written).toContain('xr2:uid=');
   });
 
   it('reads the relationships that resolve them', async () => {

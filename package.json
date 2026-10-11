@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "pnpm --filter @cellforge/desktop dev",
     "build": "pnpm --filter @cellforge/desktop build",
-    "typecheck": "pnpm -r --no-bail typecheck",
+    "typecheck": "pnpm -r --no-bail typecheck && tsc -p tools/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl",

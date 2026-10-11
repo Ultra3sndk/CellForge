@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2023"],
+    "paths": {
+      "@cellforge/model": ["../packages/model/src/index.ts"],
+      "@cellforge/xlsx-io": ["../packages/xlsx-io/src/index.ts"],
+      "@cellforge/engine": ["../packages/engine/src/index.ts"],
+      "@cellforge/grid-ui": ["../packages/grid-ui/src/index.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}
