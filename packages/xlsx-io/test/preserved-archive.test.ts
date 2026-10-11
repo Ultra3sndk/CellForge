@@ -189,6 +189,34 @@ describe('preserving the package', () => {
     expect(strFromU8(after['xl/_rels/workbook.xml.rels']!)).not.toContain('calcChain.xml');
   });
 
+  it('keeps the file’s own type for a part it copies', async () => {
+    // `xlsx-format` states `Default Extension="bin"` as the binary **workbook**
+    // type. Skipping the file's own declaration because the extension was
+    // already named left a copied printer settings part declared as a whole
+    // `.xlsb` workbook — a type Excel has every reason to refuse. Eleven of the
+    // corpus files failed on this at once.
+    const source = withEntries(
+      withPart(await writeWorkbook(plainWorkbook()), '[Content_Types].xml', (types) =>
+        types.replace(
+          '</Types>',
+          '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"/></Types>',
+        ),
+      ),
+      { 'xl/printerSettings/printerSettings1.bin': new Uint8Array([1, 2, 3, 4]) },
+    );
+
+    const { model } = await readWorkbook(source);
+    const written = await writeWorkbook(model);
+    const types = partOf(written, '[Content_Types].xml');
+
+    expect(types).toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings');
+    expect(types).not.toContain('sheet.binary.macroEnabled');
+    // One declaration per extension: two entries would leave the package
+    // contradicting itself.
+    expect(types.match(/Extension="bin"/g)).toHaveLength(1);
+    expect(unzipSync(written)['xl/printerSettings/printerSettings1.bin']).toBeDefined();
+  });
+
   it('plans nothing for a workbook that came from nowhere', async () => {
     const workbook = createEmptyWorkbook();
 

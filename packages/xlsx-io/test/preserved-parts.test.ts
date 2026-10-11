@@ -288,6 +288,47 @@ describe('worksheet parts the library does not carry', () => {
     expect(model.sheets[0]!.tabColor).toBe('FF0000FF');
   });
 
+  it('keeps a nested element with its parent, not twice', async () => {
+    // Excel nests an `<extLst>` inside a `<conditionalFormatting>` for data bars,
+    // and the sheet states another one of its own. The extraction scans by local
+    // name, so both were kept — and both were written, the nested one twice: once
+    // inside its parent and once at the worksheet level. Three corpus files failed
+    // on that, and this is the shape they have.
+    const inside = '<conditionalFormatting sqref="E4"><cfRule type="dataBar" priority="1"/>'
+      + '<extLst><ext uri="{B025F937}"><dataBar/></ext></extLst></conditionalFormatting>';
+    const own = '<extLst><ext uri="{78C0D931}"><x14:conditionalFormattings/></ext></extLst>';
+    const source = holding(await writeWorkbook(plainWorkbook()), [inside, own]);
+
+    const { model } = await readWorkbook(source);
+    const sheet = model.sheets[0]!;
+
+    expect(sheet.preservedElements.get('conditionalFormatting')).toEqual([inside]);
+    // The sheet's own list keeps only the element the sheet states: the nested one
+    // travels inside its parent.
+    expect(sheet.preservedElements.get('extLst')).toEqual([own]);
+
+    const written = partOf(await writeWorkbook(model), 'xl/worksheets/sheet1.xml');
+    expect(written.match(/<extLst>/g)).toHaveLength(2);
+  });
+
+  it('keeps a tab colour the model cannot hold', async () => {
+    // A theme index has no hexadecimal value in the file, so the model holds no
+    // tab colour for that sheet — and the writer used to read that silence as
+    // « no colour » and delete the file's `<tabColor>`. A coloured tab came back
+    // uncoloured, which the corpus harness found on three of its files.
+    const source = withPart(await writeWorkbook(plainWorkbook()), 'xl/worksheets/sheet1.xml', (xml) =>
+      // Where the schema declares it: `sheetPr` opens the worksheet.
+      xml.replace(/(<worksheet\b[^>]*>)/, '$1<sheetPr codeName="Feuille"><tabColor theme="9"/></sheetPr>'),
+    );
+
+    const { model } = await readWorkbook(source);
+    const sheet = model.sheets[0]!;
+
+    // The element is not a model field here, so it travels as a kept fragment.
+    expect(sheet.preservedElements.get('sheetPr')).toEqual(['<sheetPr codeName="Feuille"><tabColor theme="9"/></sheetPr>']);
+    expect(partOf(await writeWorkbook(model), 'xl/worksheets/sheet1.xml')).toContain('<tabColor theme="9"/>');
+  });
+
   it('keeps the tab colour of each sheet apart', async () => {
     const workbook = plainWorkbook();
     const second = addSheet(workbook, 'Seconde');

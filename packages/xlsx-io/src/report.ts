@@ -58,7 +58,8 @@ export type ReportFeature =
   | 'differentialStyles'
   | 'tabColor'
   | 'defaultFormats'
-  | 'calcChain';
+  | 'calcChain'
+  | 'richText';
 
 export interface CompatibilityReport {
   /** Features that survive a load and a save unchanged. */

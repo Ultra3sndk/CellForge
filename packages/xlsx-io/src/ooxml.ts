@@ -845,6 +845,14 @@ export interface RawArchiveFindings {
   gradientFill: boolean;
   /** A row or a column states the format its unstyled cells are shown with. */
   defaultFormats: boolean;
+  /**
+   * A cell's text is formatted in runs, which the model holds as plain text.
+   *
+   * Excel writes runs when part of a cell is bold and part is not. The value
+   * survives; the formatting inside the cell does not, and no model comparison
+   * can see it — which is exactly why the report has to say it.
+   */
+  richText: boolean;
 }
 
 /**
@@ -1516,6 +1524,74 @@ function readRawStyles(xml: string): RawStyleParts {
 }
 
 /**
+ * Repairs the two constructs the library cannot read and Excel tolerates.
+ *
+ * Both were found by the corpus harness on real workbooks, and both come from
+ * the library parsing XML with regular expressions rather than with a parser:
+ *
+ * - `parseSheetData` splits `<sheetData>` on `</row>`, so a **self-closing row**
+ *   (`<row r="4"/>`) is glued to the cells of the row that follows it, and the
+ *   parser compares them to the wrong row number. It reports that as
+ *   `row does not match containing row` and refuses the whole workbook. Excel
+ *   writes the long form; other programs write the short one.
+ * - the rich-text run parser knows `<family>` and `<scheme>` but not
+ *   `<charset>`, and throws `Unrecognized rich format` — on a file whose text
+ *   Excel itself wrote.
+ *
+ * Nothing is written back: this repairs the bytes handed to the library, not the
+ * document. A file with neither construct is returned untouched, and so is
+ * anything that is not a ZIP, whose error belongs to the reader.
+ *
+ * @param bytes Content of the file.
+ * @returns Content the library can read, or the original content.
+ */
+export function readableArchive(bytes: Uint8Array): Uint8Array {
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = unzipSync(bytes);
+  } catch {
+    return bytes;
+  }
+
+  let changed = false;
+  for (const [name, content] of Object.entries(archive)) {
+    if (!name.endsWith('.xml')) continue;
+    const xml = strFromU8(content);
+    let repaired = /^xl\/worksheets\/[^/]+\.xml$/.test(name)
+      ? xml.replace(SELF_CLOSING_ROW, '<$1$2></$1>')
+      : xml;
+    if (repaired.includes('charset')) {
+      repaired = repaired.replace(RICH_RUN_PROPERTIES, (block) => block.replace(CHARSET_ELEMENT, ''));
+    }
+    if (repaired !== xml) {
+      archive[name] = strToU8(repaired);
+      changed = true;
+    }
+  }
+
+  return changed ? zipSync(archive) : bytes;
+}
+
+/** A `<row>` element written in its short form. */
+const SELF_CLOSING_ROW = /<((?:\w+:)?row)\b([^>]*?)\/>/g;
+
+/** A rich-text run's properties, which is where a font is described inline. */
+const RICH_RUN_PROPERTIES = /<((?:\w+:)?rPr)\b[^>]*>[\s\S]*?<\/\1>/g;
+
+/** The one font child the library's rich-text parser does not know. */
+const CHARSET_ELEMENT = /<(?:\w+:)?charset\b[^>]*\/?>/g;
+
+/** Where a rich text run can live: shared strings, and inline strings. */
+function RICH_TEXT_PARTS(archive: Record<string, Uint8Array>): string[] {
+  return Object.keys(archive).filter(
+    (name) => name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/[^/]+\.xml$/.test(name),
+  );
+}
+
+/** The opening tag of a run's properties. */
+const RICH_RUN_OPENING = /<(?:\w+:)?rPr\b/;
+
+/**
  * Merges everything the raw parts of a file hold and the library let go.
  *
  * `xlsx-format` drops italic, underline, and strikethrough from its font
@@ -1538,6 +1614,7 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     themeColors: false,
     gradientFill: false,
     defaultFormats: false,
+    richText: false,
   };
 
   let archive: Record<string, Uint8Array>;
@@ -1559,6 +1636,13 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     }
     if (isRegeneratedPart(name) || DROPPED_PARTS.has(name)) continue;
     model.preservedParts.set(name, part);
+  }
+
+  // Runs are how a spreadsheet formats part of a cell. The model has one string
+  // per cell, so the runs are flattened into it: the text is kept, the
+  // formatting is not, and the report is the only place that can be said.
+  for (const name of RICH_TEXT_PARTS(archive)) {
+    if (RICH_RUN_OPENING.test(strFromU8(archive[name]!))) findings.richText = true;
   }
 
   const stylesPart = archive['xl/styles.xml'];
@@ -1666,9 +1750,25 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     // can only put back exactly what the file held. The tab colour is read first
     // because it decides whether a `<sheetPr>` says anything the model does not
     // already carry.
+    //
+    // An element nested inside another one this list keeps is **not** kept on its
+    // own: the extraction is a flat scan by local name, so the `<extLst>` inside
+    // a `<conditionalFormatting>` is found as well as the one the sheet states,
+    // and both were written back — the nested one twice, once inside its parent
+    // and once at the worksheet level. Excel does that on data bars, and the
+    // corpus harness found it on three files.
+    const carried: { name: string; fragment: string }[] = [];
     for (const name of PRESERVED_ELEMENTS) {
-      const fragments = childElements(xml, name).filter((fragment) => !repeatsTabColor(fragment, name, sheet.tabColor));
-      if (fragments.length > 0) sheet.preservedElements.set(name, fragments);
+      for (const fragment of childElements(xml, name)) {
+        if (!repeatsTabColor(fragment, name, sheet.tabColor)) carried.push({ name, fragment });
+      }
+    }
+    for (const { name, fragment } of carried) {
+      const nested = carried.some((other) => other.fragment !== fragment && other.fragment.includes(fragment));
+      if (nested) continue;
+      const fragments = sheet.preservedElements.get(name);
+      if (fragments === undefined) sheet.preservedElements.set(name, [fragment]);
+      else fragments.push(fragment);
     }
 
     // The dynamic-array marker lives in the cell metadata, not in the cell, and
@@ -2505,10 +2605,17 @@ function applyTabColors(
     const part = archive[partName];
     if (part === undefined) continue;
 
+    // A model that states no colour states nothing, it does not state « no
+    // colour »: a sheet can carry a colour this model cannot hold — a theme
+    // index has no hexadecimal value in the file — and clearing the element
+    // because the model is silent is how a coloured tab came back uncoloured.
+    // Removing a tab colour is not something the interface offers.
+    if (color === undefined) continue;
+
     const xml = strFromU8(part);
     const sheetPr = findElement(xml, 'sheetPr');
     const existing = sheetPr === undefined ? undefined : childElement(sheetPr.body, 'tabColor');
-    const tabColor = color === undefined ? '' : `<tabColor rgb="${escapeAttribute(color)}"/>`;
+    const tabColor = `<tabColor rgb="${escapeAttribute(color)}"/>`;
     if (existing === undefined && tabColor === '') continue;
     // Nothing to do when the file already states that colour: the element is
     // kept verbatim, and rewriting it to say the same thing would be a change
@@ -2646,41 +2753,100 @@ function isRegeneratedPart(name: string): boolean {
  * chart part needs its own: Excel refuses a package holding a part it cannot
  * type, so this is what makes the copy worth making.
  *
+ * The rule is per part: **for a part that is copied, the file's declaration
+ * wins; for a part the writer produces, the writer's does.** Skipping a
+ * declaration only because its extension was already named produced a real
+ * defect — `xlsx-format` states `Default Extension="bin"` as the *binary
+ * workbook* type, so a copied `printerSettings1.bin` came back declared as a
+ * whole `.xlsb` workbook, which is a type Excel has every reason to refuse. The
+ * corpus harness found it on eleven of its files at once.
+ *
  * @param written Content types the writer produced.
  * @param original Content types the file declared.
+ * @param copied Names of the parts the writer did not produce.
  * @returns The merged document.
  */
-function mergeContentTypes(written: string, original: string): string {
+function mergeContentTypes(written: string, original: string, copied: ReadonlySet<string>): string {
   const element = findElement(written, 'Types');
   if (element === undefined) return written;
 
-  const defaults = new Set(
-    childElements(element.body, 'Default')
+  const copiedNames = new Set([...copied].map((name) => `/${name.replace(/^\/+/, '')}`));
+  /**
+   * Whether a copied part is stated with that extension.
+   *
+   * @param extension Extension to look for, without its dot.
+   * @returns True when one of the copied parts ends with it.
+   */
+  const copiedExtension = (extension: string): boolean =>
+    [...copiedNames].some((name) => name.toLowerCase().endsWith(`.${extension}`));
+
+  const fileDefaults = childElements(original, 'Default');
+  const keptDefaults: string[] = [];
+  const replacements: string[] = [];
+  for (const entry of childElements(element.body, 'Default')) {
+    const extension = attributeOf(entry, 'Extension')?.toLowerCase();
+    const contentType = attributeOf(entry, 'ContentType');
+    if (extension === undefined) {
+      keptDefaults.push(entry);
+      continue;
+    }
+    // What the file states for that extension, when it states something else: a
+    // declaration is replaced only by one that disagrees with it, so an
+    // extension the file and the writer both call `application/xml` keeps the
+    // writer's entry and no second one is added.
+    const alternative = fileDefaults.find(
+      (candidate) =>
+        attributeOf(candidate, 'Extension')?.toLowerCase() === extension
+        && attributeOf(candidate, 'ContentType') !== contentType,
+    );
+    if (alternative !== undefined && copiedExtension(extension)) {
+      replacements.push(alternative);
+      continue;
+    }
+    keptDefaults.push(entry);
+  }
+  const keptOverrides = childElements(element.body, 'Override').filter((entry) => {
+    const partName = attributeOf(entry, 'PartName');
+    return partName === undefined || !copiedNames.has(partName);
+  });
+
+  const declaredExtensions = new Set(
+    [...keptDefaults, ...replacements]
       .map((entry) => attributeOf(entry, 'Extension')?.toLowerCase())
       .filter((extension): extension is string => extension !== undefined),
   );
-  const overrides = new Set(
-    childElements(element.body, 'Override')
+  const declaredParts = new Set(
+    keptOverrides
       .map((entry) => attributeOf(entry, 'PartName'))
       .filter((partName): partName is string => partName !== undefined),
   );
 
-  const added: string[] = [];
-  for (const entry of childElements(original, 'Default')) {
+  const added: string[] = [...replacements];
+  for (const entry of fileDefaults) {
     const extension = attributeOf(entry, 'Extension')?.toLowerCase();
-    if (extension === undefined || defaults.has(extension)) continue;
-    defaults.add(extension);
+    if (extension === undefined || declaredExtensions.has(extension)) continue;
+    declaredExtensions.add(extension);
     added.push(entry);
   }
   for (const entry of childElements(original, 'Override')) {
     const partName = attributeOf(entry, 'PartName');
-    if (partName === undefined || overrides.has(partName)) continue;
-    overrides.add(partName);
+    if (partName === undefined || declaredParts.has(partName)) continue;
+    declaredParts.add(partName);
     added.push(entry);
   }
-  if (added.length === 0) return written;
 
-  return replaceElement(written, element, `<Types${element.attributes}>${element.body}${added.join('')}</Types>`);
+  const replaced =
+    keptDefaults.length + replacements.length !== childElements(element.body, 'Default').length
+    || keptOverrides.length !== childElements(element.body, 'Override').length;
+  if (added.length === 0 && !replaced) return written;
+
+  // The declarations are written in full rather than appended: two entries for
+  // one extension would leave the package contradicting itself.
+  return replaceElement(
+    written,
+    element,
+    `<Types${element.attributes}>${keptDefaults.join('')}${added.join('')}${keptOverrides.join('')}</Types>`,
+  );
 }
 
 /**
@@ -2697,9 +2863,11 @@ function applyPreservedParts(
   contentTypes: string | undefined,
 ): boolean {
   let changed = false;
+  const copied = new Set<string>();
 
   for (const [name, bytes] of parts) {
     if (DROPPED_PARTS.has(name) || isRegeneratedPart(name)) continue;
+    copied.add(name);
     // A theme the writer also produces is overwritten on purpose: the file's own
     // theme is the one its colours were written against, and a synthetic one
     // resolves the same references to different colours.
@@ -2710,7 +2878,7 @@ function applyPreservedParts(
   const written = archive['[Content_Types].xml'];
   if (contentTypes !== undefined && written !== undefined) {
     const current = strFromU8(written);
-    const merged = mergeContentTypes(current, contentTypes);
+    const merged = mergeContentTypes(current, contentTypes, copied);
     if (merged !== current) {
       archive['[Content_Types].xml'] = strToU8(merged);
       changed = true;

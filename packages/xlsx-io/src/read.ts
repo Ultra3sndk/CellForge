@@ -25,7 +25,7 @@ import { read } from 'xlsx-format';
 
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
-import { mergeRawParts } from './ooxml.js';
+import { mergeRawParts, readableArchive } from './ooxml.js';
 import {
   isWorksheetMetadataKey,
   type XlsxCell,
@@ -67,7 +67,7 @@ export async function readWorkbook(
 
   let workbook: XlsxWorkbook;
   try {
-    workbook = (await read(bytes, {
+    workbook = (await read(readableArchive(bytes), {
       type: 'array',
       cellStyles: true,
       cellNF: true,
@@ -147,6 +147,11 @@ export async function readWorkbook(
   }
   if (findings.gradientFill) {
     reportDegradation(report, 'gradientFills');
+  }
+  if (findings.richText) {
+    // The value is kept and the formatting inside the cell is not, which no model
+    // comparison can see: the report is the only place it can be said.
+    reportDegradation(report, 'richText');
   }
 
   return { model, report };
