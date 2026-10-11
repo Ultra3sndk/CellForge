@@ -162,7 +162,37 @@ Huit défauts, avant même d'avoir un corpus réel :
    sur les macros. Elle n'est plus excusée que par **le nom de la partie que le
    warning abandonne**.
 
-Les neuf sont corrigés, et chacun a son test de régression.
+10. **Une partie recopiée déclarée avec le type d'un autre format.** La fusion
+    des types de contenu sautait une déclaration du fichier dès que son extension
+    était déjà nommée — or `xlsx-format` écrit `Default Extension="bin"` comme le
+    type du **classeur binaire** (`.xlsb`). Les réglages d'impression recopiés se
+    retrouvaient donc déclarés comme un classeur `.xlsb` entier. **Onze fichiers
+    sur vingt et un** échouaient là-dessus : c'est la correction la plus large du
+    corpus. La règle est maintenant par partie — recopiée, la déclaration du
+    fichier gagne ; produite par l'écrivain, la sienne gagne.
+
+11. **Deux constructions que la bibliothèque refuse de lire.** Le corpus a donné
+    deux fichiers **impossibles à ouvrir** : l'un à cause d'une ligne écrite sous
+    forme auto-fermante (`<row r="4"/>`), que le découpage de `<sheetData>` sur
+    `</row>` colle à la ligne suivante — d'où « row does not match containing
+    row » ; l'autre à cause d'un `<charset>` dans les propriétés d'un run de texte
+    enrichi, que le lecteur de la bibliothèque ne connaît pas. Excel tolère les
+    deux. Une passe de réparation, appliquée aux octets remis à la bibliothèque et
+    jamais au document, les ouvre.
+
+12. **Une couleur d'onglet effacée parce que le modèle se taisait.** Une couleur
+    prise dans le thème n'a pas de valeur hexadécimale : le modèle n'en porte
+    donc aucune, et l'écrivain lisait ce silence comme « pas de couleur » avant de
+    supprimer l'élément du fichier. Les onglets colorés revenaient sans couleur.
+    Un modèle qui ne dit rien ne dit pas « rien ».
+
+13. **Un élément imbriqué écrit deux fois.** L'extraction des éléments conservés
+    cherche par nom local, sur tout le document : l'`<extLst>` qu'Excel imbrique
+    dans un `<conditionalFormatting>` (barres de données) était donc conservé en
+    plus de celui de la feuille, et réécrit deux fois — une fois dans son parent,
+    une fois au niveau de la feuille.
+
+Les treize sont corrigés, et chacun a son test de régression.
 
 ## Fichiers
 

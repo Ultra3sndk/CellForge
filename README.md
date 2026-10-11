@@ -60,14 +60,22 @@ mkdir -p fixtures/private && cp ~/mes-classeurs/*.xlsx fixtures/private/
 pnpm test             # le corpus privé est mesuré ; sans lui, la suite se saute
 ```
 
-Le contrôle d'échange avec le vrai Excel demande Excel installé sur un poste
-Windows :
+Le contrôle d'échange avec le vrai Excel demande Excel installé. Les deux étapes
+sont les mêmes sur les deux plateformes :
 
 ```powershell
-powershell -File tools/excel/make-fixture.ps1 -Path .cache/e2e/source.xlsx
-pnpm vitest run tools/excel/test/exchange.test.ts     # lit, modifie, écrit
-powershell -File tools/excel/verify-roundtrip.ps1 -Path .cache/e2e/roundtrip.xlsx
+powershell -File tools/excel/make-fixture.ps1 -Path .cache/e2e/source.xlsx    # Windows
 ```
+```bash
+osascript tools/excel/make-fixture.applescript "$PWD/.cache/e2e/source.xlsx"  # macOS
+```
+```bash
+pnpm vitest run tools/excel/test/exchange.test.ts     # lit, modifie, écrit
+```
+
+Sur ce poste, Excel est installé et AppleScript l'atteint, mais les commandes qui
+touchent au document expirent (-1712) : les quatre attentes de ce contrôle n'ont
+donc **pas encore été exécutées**, et `docs/DISTRIBUTION.md` le dit.
 
 Si le téléchargement du binaire Electron est bloqué par une politique locale,
 place le cache dans le dépôt : `electron_config_cache=.cache/electron`.

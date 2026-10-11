@@ -631,6 +631,44 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       du tour ; ce qu'elle ne dit pas encore, c'est ce qu'un corpus d'un seul
       fichier ne peut pas dire.
 
+- [x] **Vingt classeurs réels, treize refus, cinq corrections** : le corpus privé
+      est passé de un à vingt et un fichiers — tableaux croisés (dont un OLAP),
+      MFC sous toutes ses formes, validation, protection, graphiques, images,
+      commentaires, formulaires, types de données, dessins, budgets. **Treize ont
+      été refusés** au premier passage, ce qu'aucune fixture n'avait jamais fait
+      voir, et les corrections sont toutes du même genre : une déclaration prise
+      pour une autre, une construction que la bibliothèque ne sait pas lire, un
+      silence du modèle pris pour une négation.
+
+      La plus large : la fusion des types de contenu sautait la déclaration d'un
+      fichier dès que l'extension était déjà nommée, et `xlsx-format` nomme
+      `bin` comme le type du classeur **binaire** — onze fichiers avaient donc
+      leurs réglages d'impression recopiés sous le type d'un `.xlsb`. La règle
+      est désormais par partie : recopiée, la déclaration du fichier gagne.
+      Ensuite : deux fichiers **impossibles à ouvrir** (une ligne auto-fermante,
+      que le découpage de `<sheetData>` sur `</row>` colle à la suivante ; un
+      `<charset>` dans un run de texte enrichi, que la bibliothèque refuse) —
+      ouverts par une passe de réparation appliquée aux octets remis à la
+      bibliothèque, jamais au document ; une couleur d'onglet prise dans le
+      thème, effacée parce que le modèle se taisait ; un `<extLst>` imbriqué
+      dans une MFC, conservé deux fois donc écrit deux fois ; et la mise en forme
+      **à l'intérieur** d'une cellule, qui n'était annoncée nulle part alors
+      qu'aucune comparaison de modèles ne peut la voir — un `ReportFeature` de
+      plus, dans les deux langues.
+
+      Les vingt et un fichiers passent maintenant les trois tours. Chacune des
+      cinq corrections a son test de régression, écrit à partir de la fixture la
+      plus petite qui reproduit le défaut.
+
+- [x] **L'icône, et la signature refusée** : le propriétaire a fourni un PNG
+      1024×1024 avec transparence ; `apps/desktop/build/` porte désormais
+      `icon.png` et l'`icon.icns` dérivé, que `electron-builder` utilise aussi
+      pour dériver l'`.ico` de Windows. L'audit de paquet vérifie en plus que
+      l'application **déclare une icône et la porte** — un bundle qui annonce une
+      icône absente retombe sur la marque générique d'Electron, ce que ce
+      contrôle existe pour remarquer. La signature, elle, est une décision prise :
+      **non** — les installeurs se construiront et avertiront, et c'est écrit.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

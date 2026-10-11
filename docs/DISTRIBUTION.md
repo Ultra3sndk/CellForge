@@ -74,10 +74,10 @@ Le paquet macOS déclare, dans son `Info.plist` :
 
 ## Ce qui reste à décider
 
-Deux entrées sont des **mesures qui n'ont pas eu lieu**, et non des réglages :
-sans elles, une partie de ce que ce dépôt affirme reste vraie « en principe ». Ce
-document les liste ici, avec les commandes, pour qu'elles ne se perdent pas dans
-un README.
+Une entrée est encore une **mesure qui n'a pas eu lieu**, et non un réglage :
+sans elle, une partie de ce que ce dépôt affirme reste vraie « en principe ». Ce
+document la liste ici, avec les commandes, pour qu'elle ne se perde pas dans un
+README. Le corpus, lui, est arrivé.
 
 **Le corpus réel.** Dix à vingt `.xlsx` représentatifs de ce que vous ouvrez
 vraiment — c'est l'entrée la plus déterminante du projet, parce que c'est elle qui
@@ -93,39 +93,61 @@ n'annonce aucune perte ne doit pas changer d'un octet. Tant que le dossier est
 vide, ces tests **se sautent** : `pnpm test` reste vert alors que la seule mesure
 qui porte sur vos fichiers n'a pas eu lieu.
 
-**Un premier fichier est arrivé** (quatre feuilles, 1 084 cellules) : il a fait
-refuser le harnais au premier essai — une relation vers `xl/calcChain.xml`
-revenait absente sans avertissement — ce qui est corrigé, et il passe désormais
-les trois tours avec une différence annoncée. Un fichier ne définit pas
-« compatible » : la mesure qui compte sera celle des dix à vingt.
+**Vingt et un fichiers sont arrivés** — tableaux croisés, MFC, validation,
+protection, graphiques, images, commentaires, types de données, dessins. Treize
+ont fait **refuser** le harnais au premier essai, et les cinq corrections qu'ils
+ont produites sont décrites dans `tools/corpus/README.md` : le corpus a fait en
+une heure ce qu'aucune fixture n'avait fait en trente tours. Les vingt et un
+passent maintenant les trois tours.
 
 **Le contrôle avec le vrai Excel.** openpyxl n'est pas Excel. Le harnais existe
-(`tools/excel/`) et attend un poste Windows avec Excel installé :
+(`tools/excel/`) avec deux scripts jumeaux — PowerShell/COM pour Windows,
+AppleScript pour macOS :
 
 ```powershell
 powershell -File tools/excel/make-fixture.ps1 -Path .cache/e2e/source.xlsx
-pnpm vitest run tools/excel/test/exchange.test.ts
-powershell -File tools/excel/verify-roundtrip.ps1 -Path .cache/e2e/roundtrip.xlsx
 ```
 
-Sans le fichier que produit la première commande, les quatre tests s'ignorent.
+```bash
+osascript tools/excel/make-fixture.applescript "$PWD/.cache/e2e/source.xlsx"
+```
+
+```bash
+pnpm vitest run tools/excel/test/exchange.test.ts     # lit, modifie, écrit
+```
+
+Ce poste a Excel (16.113.4) et AppleScript l'atteint : `get version` répond. Mais
+toute commande qui touche au **document** y expire (-1712) — `name of active
+sheet`, `count of worksheets`, la valeur d'une cellule — alors que le classeur
+s'ouvre normalement à l'écran. C'est un état d'Excel que je ne peux ni voir ni
+cliquer ; le script AppleScript est écrit et **pas encore exécuté**, et il est
+annoncé comme tel. Sans le fichier que produit la première commande, les quatre
+tests s'ignorent.
 C'est le sens des `4 skipped` que `pnpm test` annonce aujourd'hui — le corpus
 privé n'est plus l'un des endroits où la suite est verte **par absence**, puisque
 son premier fichier est arrivé ; celui-ci l'est encore, et c'est écrit ici pour
 que ce vert ne soit pas pris pour une preuve.
 
-**Les icônes.** L'application porte celle d'Electron (`CFBundleIconFile` →
-`electron.icns`) : il n'y a pas de dossier `build/`, où `electron-builder` les
-chercherait (`build/icon.icns`, `build/icon.ico`, `build/icon.png`). Une icône
-est une décision de produit, pas un réglage technique.
+**Les icônes — décidé et fait.** `apps/desktop/build/` porte `icon.png`
+(1024×1024, avec transparence) et l'`icon.icns` dérivé ; `electron-builder` en
+dérive l'`.ico` de Windows. Le paquet macOS déclare `icon.icns` et le porte :
+`scripts/package.mjs` le vérifie après chaque empaquetage. L'image fournie est
+une **icône de dossier bleue** générique — elle fonctionne, elle n'évoque pas un
+tableur, et la remplacer ne demande que de déposer un autre PNG au même endroit.
 
-**La signature.** macOS demande un compte Apple Developer et une notarisation ;
-Windows, un certificat Authenticode. Sans eux, les installeurs se construisent et
-fonctionnent, mais Gatekeeper et SmartScreen avertissent au premier lancement. La
-configuration n'en invente aucun.
+**La signature — décision prise : non.** macOS demande un compte Apple Developer
+et une notarisation, Windows un certificat Authenticode. Le propriétaire a
+répondu non : les installeurs se construisent et fonctionnent, mais Gatekeeper et
+SmartScreen avertissent au premier lancement. La configuration n'invente aucune
+identité, et c'est un choix écrit plutôt qu'un oubli.
 
-**La CI.** `.github/workflows/ci.yml` rejoue sur les trois systèmes exactement les
-commandes vérifiées ici — typage, suite entière (qui relit déjà la matrice avec
+**La CI — décision prise : tout reste local.** Aucun dépôt distant ne sera créé,
+donc `.github/workflows/ci.yml` ne tournera jamais et les installeurs Windows et
+Linux ne seront pas construits par lui. Ce qui reste vrai est ce qui a été
+mesuré ici, sur macOS, et ce document ne prétend rien d'autre. Le workflow est
+conservé comme la liste ordonnée des commandes à rejouer si un dépôt distant
+existait un jour. Il rejoue sur les trois systèmes exactement les commandes
+vérifiées ici — typage, suite entière (qui relit déjà la matrice avec
 openpyxl et les fichiers écrits ailleurs), les cinq contrôles de fumée, puis
 `pnpm verify:xlsx` — et, sur un tag, construit les trois installeurs,
 **rejoue `smoke:packaged` contre l'installeur qui vient d'être produit**, puis
