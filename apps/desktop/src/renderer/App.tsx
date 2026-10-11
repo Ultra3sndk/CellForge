@@ -6,23 +6,64 @@
  * main process; this module never touches the file system.
  */
 
-import { createEmptyWorkbook, type WorkbookModel } from '@cellforge/model';
-import { AppShell, copyFor, localeFromLanguages, type GridHandle } from '@cellforge/grid-ui';
+import {
+  addSheet,
+  createEmptyWorkbook,
+  internStyle,
+  parseRange,
+  resolveStyle,
+  setCellValue,
+  styleKey,
+  type SheetModel,
+  type WorkbookModel,
+} from '@cellforge/model';
+import {
+  AppShell,
+  copyFor,
+  differences,
+  digestOf,
+  localeFromLanguages,
+  type FindPosition,
+  type GridHandle,
+} from '@cellforge/grid-ui';
+
+import { appCopyFor } from './app-copy.js';
 import {
   csvToWorkbook,
+  lossFeatures,
   readWorkbook,
   sheetNameFrom,
-  summarizeLosses,
   workbookToCsv,
   writeWorkbook,
   type CompatibilityReport,
+  type ReportFeature,
 } from '@cellforge/xlsx-io';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import type { CellForgeBridge, MenuCommand, OpenedFile } from '../shared/ipc.cjs';
+import type { CellForgeBridge, CommandMessage, OpenedFile } from '../shared/ipc.cjs';
 
-/** Version stamped on documents the application creates. */
-const APP_VERSION = '0.1.0';
+/**
+ * Version stamped on documents the application creates.
+ *
+ * Replaced at build time by the version in the manifest the installer was built
+ * from; stating it here as well would be a second place to change, and the two
+ * would drift.
+ */
+const APP_VERSION = __CELLFORGE_VERSION__;
+
+/**
+ * How often a modified document is copied to the recovery journal.
+ *
+ * Frequent enough that a crash costs seconds of work, rare enough that writing a
+ * whole workbook does not compete with the editing it protects.
+ */
+const AUTOSAVE_INTERVAL_MS = 20_000;
+
+/** How long a smoke check waits for the interface to report a state change. */
+const CHECK_TIMEOUT_MS = 5_000;
+
+/** How long a smoke check lets the grid settle after loading a document. */
+const CHECK_SETTLE_MS = 100;
 
 /**
  * Stand-in used when the page runs outside Electron, such as the bundler's own
@@ -30,20 +71,21 @@ const APP_VERSION = '0.1.0';
  * capability visible instead of silent.
  */
 const DETACHED_BRIDGE: CellForgeBridge = {
-  openFile: async () => {
-    window.alert("L'accès aux fichiers n'est disponible que dans l'application.");
-    return null;
-  },
+  // The window says why nothing can be opened, in the language it is read in; this
+  // only keeps the shape of the bridge so that the interface stays renderable. It
+  // used to raise a French `window.alert`, which was both uninterruptible and
+  // untranslated.
+  openFile: async () => null,
   openPath: async (path) => {
     throw new Error(`Cannot open ${path} outside the desktop application`);
   },
   saveFile: async () => ({ canceled: true }),
-  importCsv: async () => {
-    window.alert("L'accès aux fichiers n'est disponible que dans l'application.");
-    return null;
-  },
+  importCsv: async () => null,
   exportCsv: async () => ({ canceled: true }),
   recentFiles: async () => [],
+  autosave: async () => undefined,
+  recoverDocument: async () => null,
+  discardRecovery: async () => undefined,
   confirmDiscard: async () => 'cancel',
   setDocumentState: () => undefined,
   closeWindow: () => undefined,
@@ -71,6 +113,26 @@ export function App(): ReactElement {
   const bridge = useBridge();
   const locale = useMemo(() => localeFromLanguages(navigator.languages ?? [navigator.language]), []);
   const copy = useMemo(() => copyFor(locale), [locale]);
+  const appCopy = useMemo(() => appCopyFor(locale), [locale]);
+  /**
+   * Losses the document carries because of the file it came from.
+   *
+   * The write report describes a save, and a save cannot mention what the model
+   * never held — a default format for a row or a column is such a thing. What the
+   * file said when it was read is therefore remembered for as long as it is open,
+   * so that the warning does not vanish the moment the loss becomes real.
+   */
+  const documentLossesRef = useRef<ReportFeature[]>([]);
+
+  const showLosses = useCallback(
+    (report: CompatibilityReport | undefined, replacesTheDocument: boolean): void => {
+      const features = report === undefined ? [] : lossFeatures(report);
+      if (replacesTheDocument) documentLossesRef.current = features;
+      const shown = [...new Set([...documentLossesRef.current, ...features])];
+      setWarning(shown.map((feature) => appCopy.reportLosses[feature]));
+    },
+    [appCopy],
+  );
 
   const [documentPath, setDocumentPath] = useState<string | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
@@ -79,6 +141,11 @@ export function App(): ReactElement {
 
   const handleRef = useRef<GridHandle | undefined>(undefined);
   const dirtyRef = useRef(false);
+  // Only the smoke check changes this; a person gets the twenty seconds below.
+  const [autosaveIntervalMs, setAutosaveIntervalMs] = useState(AUTOSAVE_INTERVAL_MS);
+  // Incremented by the menu's search command; the shell turns it into an open
+  // search field, which is a matter of chrome rather than of documents.
+  const [findRequest, setFindRequest] = useState(0);
   const pathRef = useRef<string | undefined>(undefined);
 
   const documentName = documentPath === undefined ? copy.untitled : baseName(documentPath);
@@ -95,7 +162,9 @@ export function App(): ReactElement {
       setDocumentPath(path);
       dirtyRef.current = false;
       setDirty(false);
-      setWarning(report === undefined ? [] : summarizeLosses(report));
+      // The report names features; the sentences belong to the interface, in the
+      // language this window is read in.
+      showLosses(report, true);
       setNotice(undefined);
     },
     [],
@@ -120,9 +189,15 @@ export function App(): ReactElement {
     [bridge, copy, loadFile],
   );
 
-  const newWorkbook = useCallback(() => {
-    applyModel(createEmptyWorkbook({ firstSheetName: copy.defaultSheetName }), undefined, undefined);
-  }, [applyModel, copy.defaultSheetName]);
+  // A recovery copy exists for unsaved work only: once the bytes are on disk, or
+  // once the user has chosen to lose them, it has no reason to stay.
+  const discardRecovery = useCallback(async () => {
+    try {
+      await bridge.discardRecovery();
+    } catch {
+      // A journal that cannot be removed must not interrupt anything.
+    }
+  }, [bridge]);
 
   const save = useCallback(
     async (saveAs: boolean): Promise<boolean> => {
@@ -143,49 +218,70 @@ export function App(): ReactElement {
         handleRef.current?.markSaved();
         dirtyRef.current = false;
         setDirty(false);
-        setWarning(summarizeLosses(report));
+        // What the writer could not keep, added to what the document already
+        // carried when it was opened.
+        showLosses(report, false);
         setNotice(undefined);
+        await discardRecovery();
         return true;
       } catch (error) {
         setNotice(`${copy.saveFailed} : ${messageOf(error)}`);
         return false;
       }
     },
-    [bridge, copy.saveFailed, documentName],
+    [bridge, copy.saveFailed, discardRecovery, documentName],
   );
 
-  const closeRequested = useCallback(async () => {
-    if (!dirtyRef.current) {
-      bridge.closeWindow();
-      return;
-    }
+  /**
+   * Asks what to do about unsaved changes before the document is replaced.
+   *
+   * @returns `true` when the caller may go on, `false` when the user cancelled
+   *   or when saving failed.
+   */
+  const confirmLosingChanges = useCallback(async (): Promise<boolean> => {
+    if (!dirtyRef.current) return true;
     const choice = await bridge.confirmDiscard(documentName);
-    if (choice === 'cancel') return;
-    if (choice === 'save' && !(await save(false))) return;
+    if (choice === 'cancel') return false;
+    if (choice === 'save' && !(await save(false))) return false;
+    // Saved above, or deliberately discarded: either way nothing is left for a
+    // recovery copy to hold.
+    if (choice !== 'save') await discardRecovery();
     dirtyRef.current = false;
+    return true;
+  }, [bridge, discardRecovery, documentName, save]);
+
+  const closeRequested = useCallback(async () => {
+    if (!(await confirmLosingChanges())) return;
     bridge.closeWindow();
-  }, [bridge, documentName, save]);
+  }, [bridge, confirmLosingChanges]);
+
+  const newWorkbook = useCallback(async () => {
+    // Creating a document replaces the one being edited, so it asks the same
+    // question that opening one does.
+    if (!(await confirmLosingChanges())) return;
+    applyModel(createEmptyWorkbook({ firstSheetName: copy.defaultSheetName }), undefined, undefined);
+  }, [applyModel, confirmLosingChanges, copy.defaultSheetName]);
 
   const open = useCallback(async () => {
-    if (dirtyRef.current) {
-      const choice = await bridge.confirmDiscard(documentName);
-      if (choice === 'cancel') return;
-      if (choice === 'save' && !(await save(false))) return;
+    if (window.cellforge === undefined) {
+      setNotice(appCopy.noFileAccess);
+      return;
     }
+    if (!(await confirmLosingChanges())) return;
     try {
       const file = await bridge.openFile();
       if (file !== null) await loadFile(file);
     } catch (error) {
       setNotice(`${copy.openFailed} : ${messageOf(error)}`);
     }
-  }, [bridge, copy.openFailed, documentName, loadFile, save]);
+  }, [appCopy.noFileAccess, bridge, confirmLosingChanges, copy.openFailed, loadFile]);
 
   const importCsv = useCallback(async () => {
-    if (dirtyRef.current) {
-      const choice = await bridge.confirmDiscard(documentName);
-      if (choice === 'cancel') return;
-      if (choice === 'save' && !(await save(false))) return;
+    if (window.cellforge === undefined) {
+      setNotice(appCopy.noFileAccess);
+      return;
     }
+    if (!(await confirmLosingChanges())) return;
     try {
       const file = await bridge.importCsv();
       if (file === null) return;
@@ -200,7 +296,7 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(`${copy.csvImportFailed} : ${messageOf(error)}`);
     }
-  }, [applyModel, bridge, copy, documentName, save]);
+  }, [appCopy.noFileAccess, applyModel, bridge, confirmLosingChanges, copy]);
 
   const exportCsv = useCallback(async () => {
     const model = handleRef.current?.readWorkbook();
@@ -223,14 +319,236 @@ export function App(): ReactElement {
     }
   }, [bridge, copy, documentName]);
 
+  // The recovery copy is written from here because the renderer owns the
+  // document: the main process can only store bytes it is handed. The name comes
+  // from the path ref rather than from state, so renaming the document does not
+  // disturb the writer.
+  const saveRecoveryCopy = useCallback(async (): Promise<void> => {
+    const model = handleRef.current?.readWorkbook();
+    if (model === undefined) return;
+    const path = pathRef.current;
+    const name = path === undefined ? copy.untitled : baseName(path);
+    try {
+      const bytes = await writeWorkbook(model);
+      await bridge.autosave({ ...(path === undefined ? {} : { documentPath: path }), name, bytes });
+    } catch {
+      // A copy that cannot be written must not interrupt the editing it exists
+      // to protect: the user finds out when the application closes, not now.
+    }
+  }, [bridge, copy.untitled]);
+
+  // The round-trip smoke test drives the whole file path from here: the renderer
+  // owns the writer, the bridge owns the disk, and the check reports through the
+  // console, which the main process records. Nothing else calls it.
+  const checkRoundTrip = useCallback(
+    async (path: string | undefined) => {
+      if (path === undefined) return;
+      try {
+        const workbook = createEmptyWorkbook({ firstSheetName: 'Aller-retour' });
+        const sheet = workbook.sheets[0]!;
+        setCellValue(sheet, 'A1', 'aller-retour');
+        setCellValue(sheet, 'A2', 1250.5);
+        // View settings travel with the document too, and a save that reset them
+        // would be as visible to the person who set them as a lost value.
+        sheet.showGridLines = false;
+        sheet.zoomScale = 150;
+        sheet.rightToLeft = true;
+        sheet.showZeros = false;
+        sheet.viewMode = 'pageLayout';
+        // An attribute the model has no name for: the round trip has to carry it
+        // as a name and a value rather than as a field.
+        sheet.preservedViewAttributes = new Map([['showRuler', '0']]);
+        sheet.selections = [{ pane: 'bottomRight', activeCell: 'C7', sqref: 'C7 D9:E11' }];
+        const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
+        const bytes = await writeWorkbook(workbook, { report });
+
+        const saved = await bridge.saveFile({ path, suggestedName: 'aller-retour.xlsx', bytes });
+        if (saved.canceled || saved.path === undefined) throw new Error('the save was cancelled');
+
+        const file = await bridge.openPath(saved.path);
+        const { model } = await readWorkbook(file.bytes);
+        const back = model.sheets[0]!;
+        const intact =
+          back.cells.get('A1')?.v === 'aller-retour' &&
+          back.cells.get('A2')?.v === 1250.5 &&
+          back.showGridLines === false &&
+          back.zoomScale === 150 &&
+          back.rightToLeft === true &&
+          back.showZeros === false &&
+          back.viewMode === 'pageLayout' &&
+          back.preservedViewAttributes?.get('showRuler') === '0' &&
+          back.selections?.[0]?.activeCell === 'C7' &&
+          back.selections?.[0]?.sqref === 'C7 D9:E11';
+        console.info(intact ? 'CELLFORGE_SMOKE_ROUNDTRIP_OK' : 'CELLFORGE_SMOKE_ROUNDTRIP_LOST');
+      } catch (error) {
+        console.error(`CELLFORGE_SMOKE_ROUNDTRIP_FAILED: ${messageOf(error)}`);
+      }
+    },
+    [bridge],
+  );
+
+  // The recovery smoke test plays the crash out in full: this half modifies the
+  // document and arms the timer, and the next launch has to find the copy.
+  //
+  // The copy is deliberately *not* written here. The timer is the feature — a
+  // check that writes the copy itself would prove the writer and the journal
+  // work while leaving the part that decides whether a copy is ever written
+  // untested, which is the half that loses work in silence.
+  const checkAutosave = useCallback(
+    async (intervalMs: number | undefined) => {
+      try {
+        setAutosaveIntervalMs(intervalMs ?? AUTOSAVE_INTERVAL_MS);
+        const workbook = createEmptyWorkbook({ firstSheetName: 'Secours' });
+        setCellValue(workbook.sheets[0]!, 'A1', 'marqueur de secours');
+        handleRef.current?.loadWorkbook(workbook);
+
+        // Both halves of the gate matter. Loading is not editing: a document that
+        // counted as modified the moment it appeared would have the timer writing
+        // copies of untouched work, and would let the check below pass without
+        // proving that the edit is what opened the gate.
+        await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+        if (dirtyRef.current) throw new Error('the loaded document was already marked as modified');
+
+        handleRef.current?.setActiveCellValue('marqueur de secours');
+
+        // The interesting failure is a modification the interface never reports:
+        // the timer only copies documents it has been told are modified, so a
+        // silent edit would mean work that no recovery copy ever protects.
+        const deadline = Date.now() + CHECK_TIMEOUT_MS;
+        while (!dirtyRef.current && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (!dirtyRef.current) throw new Error('the grid never reported the document as modified');
+
+        const model = handleRef.current?.readWorkbook();
+        if (model === undefined) throw new Error('the grid holds no document to copy');
+        // What the timer is now expected to write, so the next launch can require
+        // that the same work came back rather than merely that something did.
+        // Nothing touches the document between this line and the next tick.
+        console.info(`CELLFORGE_SMOKE_AUTOSAVE_ARMED: ${describeSize(sizeOf(model))}`);
+      } catch (error) {
+        console.error(`CELLFORGE_SMOKE_AUTOSAVE_FAILED: ${messageOf(error)}`);
+      }
+    },
+    [],
+  );
+
+  // The find smoke test drives the search exactly as the shell does: through the
+  // same handle, with the same anchor bookkeeping. What it adds is the one thing
+  // the pure search function cannot prove — that the grid actually moved its
+  // selection onto each match, which is asked of the active cell afterwards.
+  const checkFind = useCallback(async () => {
+    try {
+      const workbook = createEmptyWorkbook({ firstSheetName: 'Recherche' });
+      const sheet = workbook.sheets[0]!;
+      setCellValue(sheet, 'A1', 'alpha');
+      setCellValue(sheet, 'C3', 'cible');
+      setCellValue(sheet, 'D3', 'CIBLE aussi');
+      handleRef.current?.loadWorkbook(workbook);
+      await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+
+      const handle = handleRef.current;
+      if (handle === undefined) throw new Error('the grid is not ready');
+
+      const visited: string[] = [];
+      let anchor: FindPosition | undefined;
+      for (let step = 0; step < 4; step += 1) {
+        const found = handle.findNext('cible', {}, anchor);
+        if (found === undefined) throw new Error(`step ${String(step + 1)} found nothing`);
+        // The active cell is what makes this a check of the grid rather than of
+        // the search: the search can be right while the selection stays put.
+        // The active cell has to *hold* the query, the way the search matched
+        // it; a cell selected for any other reason would not.
+        const active = handle.getActiveCellText();
+        if (!active.toLowerCase().includes('cible')) {
+          throw new Error(`step ${String(step + 1)} selected "${active}" instead of the match`);
+        }
+        visited.push(`${found.match.a1}${found.wrapped ? '*' : ''}`);
+        anchor = { sheetId: found.match.sheetId, row: found.match.row, col: found.match.col };
+      }
+
+      const exact = handle.findNext('cible', { matchCase: true });
+      if (exact?.total !== 1) throw new Error(`case-sensitive search found ${String(exact?.total)} cells`);
+      if (handle.findNext('introuvable') !== undefined) throw new Error('a search for nothing found something');
+
+      console.info(`CELLFORGE_SMOKE_FIND_OK: ${visited.join(', ')}`);
+      // Reported separately, because a selection is not an edit: if searching
+      // marks the document as modified, every search asks the user to save a
+      // document nobody changed.
+      if (dirtyRef.current) console.info('CELLFORGE_SMOKE_FIND_DIRTY');
+    } catch (error) {
+      console.error(`CELLFORGE_SMOKE_FIND_FAILED: ${messageOf(error)}`);
+    }
+  }, []);
+
+  // The model smoke test puts a rich document through the **real** grid. Every
+  // other check of that conversion runs on the adapter alone, with no Univer
+  // running — and what the grid does with what it is handed is exactly what an
+  // ordinary save depends on.
+  const checkModel = useCallback(async () => {
+    try {
+      const reported = (stage: string, problems: string[]): void => {
+        const first = problems.slice(0, 3).map((field) => `${field}`);
+        console.error(`CELLFORGE_SMOKE_MODEL_LOST: ${stage} | ${String(problems.length)} field(s) | ${first.join(' | ')}`);
+      };
+
+      const workbook = richWorkbook();
+      handleRef.current?.loadWorkbook(workbook);
+      await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+
+      // Mounting is not editing: a rich document would otherwise arm the autosave
+      // timer the moment it is opened.
+      if (dirtyRef.current) throw new Error('mounting a document marked it as modified');
+
+      const mounted = handleRef.current?.readWorkbook();
+      if (mounted === undefined) throw new Error('the grid gave no document back');
+      const onMount = differences(digestOf(workbook), digestOf(mounted));
+      if (onMount.length > 0) {
+        reported('loaded', onMount);
+        return;
+      }
+
+      // Then an ordinary edit — typing in a cell that carries a style the grid
+      // cannot show in full. This is what the retention rule exists for: the grid
+      // reports back a style it rebuilt, and the model's own record has to survive
+      // it, which is a claim about Univer rather than about the adapter.
+      // A value, not a sentence: the test that keeps user-facing copy in
+      // dictionaries looks for accented words, and this is data — an accented
+      // value here would be reported as a sentence to translate.
+      handleRef.current?.setActiveCellValue('valeur saisie');
+      await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+      const expected = richWorkbook();
+      // What typing a string into a cell means: the value and the type change, the
+      // style does not. `setCellValue` would replace the whole record, which is
+      // how the first version of this check reported a loss of its own making.
+      const typedIn = expected.sheets[expected.activeSheet]!.cells.get('A1')!;
+      typedIn.v = 'valeur saisie';
+      typedIn.t = 's';
+      const edited = handleRef.current?.readWorkbook();
+      if (edited === undefined) throw new Error('the grid gave no document back after an edit');
+      const onEdit = differences(digestOf(expected), digestOf(edited));
+      if (onEdit.length > 0) {
+        reported('edited', onEdit);
+        return;
+      }
+
+      console.info(`CELLFORGE_SMOKE_MODEL_OK: ${String(Object.keys(digestOf(workbook)).length)} field(s), loaded then edited`);
+    } catch (error) {
+      console.error(`CELLFORGE_SMOKE_MODEL_FAILED: ${messageOf(error)}`);
+    }
+  }, []);
+
   const runCommand = useCallback(
-    (command: MenuCommand) => {
-      switch (command) {
+    (message: CommandMessage) => {
+      switch (message.command) {
         case 'new':
-          newWorkbook();
+          void newWorkbook();
           return;
         case 'open':
           void open();
+          return;
+        case 'open-recent':
+          if (message.path !== undefined) void openByPath(message.path);
           return;
         case 'save':
           void save(false);
@@ -253,14 +571,38 @@ export function App(): ReactElement {
         case 'export-csv':
           void exportCsv();
           return;
+        case 'check-roundtrip':
+          void checkRoundTrip(message.path);
+          return;
+        case 'check-autosave':
+          void checkAutosave(message.intervalMs);
+          return;
+        case 'check-find':
+          void checkFind();
+          return;
+        case 'check-model':
+          void checkModel();
+          return;
         case 'find':
-          setNotice('La recherche arrive avec la prochaine étape.');
+          setFindRequest((request) => request + 1);
           return;
         default:
           return;
       }
     },
-    [closeRequested, exportCsv, importCsv, newWorkbook, open, save],
+    [
+      checkAutosave,
+      checkFind,
+      checkModel,
+      checkRoundTrip,
+      closeRequested,
+      exportCsv,
+      importCsv,
+      newWorkbook,
+      open,
+      openByPath,
+      save,
+    ],
   );
 
   useEffect(() => bridge.onCommand(runCommand), [bridge, runCommand]);
@@ -275,12 +617,54 @@ export function App(): ReactElement {
     setDirty(next);
   }, []);
 
+  // Twenty seconds is the balance between losing work and copying a document
+  // nobody is touching: the check on `dirtyRef` is what keeps an idle
+  // application from rewriting the same file all afternoon. The interval is held
+  // in state rather than read from a constant so that the smoke check can ask for
+  // a shorter one — waiting twenty seconds for a tick would make the crash
+  // scenario a minute long.
+  useEffect(() => {
+    if (window.cellforge === undefined) return undefined;
+    const timer = setInterval(() => {
+      if (!dirtyRef.current) return;
+      void saveRecoveryCopy();
+    }, autosaveIntervalMs);
+    return () => clearInterval(timer);
+  }, [autosaveIntervalMs, saveRecoveryCopy]);
+
+  // A copy left behind by a previous run is unsaved work by definition, so it is
+  // loaded as a modified document: the user is told where it came from, and
+  // saving or discarding it goes through the paths that already exist.
+  useEffect(() => {
+    if (window.cellforge === undefined) return;
+    void (async () => {
+      try {
+        const recovered = await bridge.recoverDocument();
+        if (recovered === null) return;
+        const { model, report } = await readWorkbook(recovered.bytes, { id: 'workbook-recovered' });
+        handleRef.current?.loadWorkbook(model);
+        pathRef.current = recovered.documentPath;
+        setDocumentPath(recovered.documentPath);
+        dirtyRef.current = true;
+        setDirty(true);
+        showLosses(report, true);
+        setNotice(`${copy.recoveryRestored} — ${recovered.name} (${recovered.savedAt})`);
+        // Counts rather than contents: a recovery smoke test needs to know the
+        // work came back, and this log may end up in a bug report.
+        console.info(`CELLFORGE_RECOVERY_RESTORED: ${describeSize(sizeOf(model))}`);
+      } catch (error) {
+        setNotice(`${copy.openFailed} : ${messageOf(error)}`);
+      }
+    })();
+  }, [appCopy, bridge, copy.openFailed, copy.recoveryRestored]);
+
   return (
     <AppShell
       locale={locale}
       appVersion={APP_VERSION}
       documentName={documentName}
       dirty={dirty}
+      findRequest={findRequest}
       {...(warning.length === 0 ? {} : { warning })}
       {...(notice === undefined ? {} : { notice })}
       onDismissNotice={() => setNotice(undefined)}
@@ -288,7 +672,7 @@ export function App(): ReactElement {
       onOpen={() => void open()}
       onSave={() => void save(false)}
       onSaveAs={() => void save(true)}
-      onNew={newWorkbook}
+      onNew={() => void newWorkbook()}
       onImportCsv={() => void importCsv()}
       onExportCsv={() => void exportCsv()}
       onDirtyChange={onDirtyChange}
@@ -313,6 +697,123 @@ function baseName(path: string): string {
  * @param error Value thrown by a failed operation.
  * @returns A message suitable for the user.
  */
+/**
+ * Builds the document the model check puts through the grid.
+ *
+ * One of everything the model carries, and the two things the grid cannot show
+ * (a pattern fill, a diagonal edge, an indent) among them: this is what an
+ * ordinary save is made of, seen through the interface rather than through the
+ * conversion alone.
+ *
+ * @returns The workbook.
+ */
+function richWorkbook(): WorkbookModel {
+  const workbook = createEmptyWorkbook({ firstSheetName: 'Une' });
+  const sheet = workbook.sheets[0]!;
+  setCellValue(sheet, 'A1', 'texte');
+  setCellValue(sheet, 'A2', 1250.5);
+  setCellValue(sheet, 'B2', true);
+  setCellValue(sheet, 'C2', '=A2*2');
+  const richStyle = internStyle(workbook.styles, {
+    font: { name: 'Arial', size: 12, bold: true, italic: true, color: 'FF102030' },
+    fill: { pattern: 'darkGray', fgColor: 'FF808080', bgColor: 'FFFFFFFF' },
+    border: { top: { style: 'dashed' }, diagonal: { style: 'thin' }, diagonalUp: true },
+    alignment: {
+      horizontal: 'center',
+      vertical: 'middle',
+      wrapText: true,
+      textRotation: 45,
+      indent: 2,
+      shrinkToFit: true,
+    },
+    numFmt: '#,##0.00',
+  });
+  sheet.merges.push(parseRange('C1:D1')!);
+  sheet.panes = { frozenRows: 1, frozenCols: 1 };
+  sheet.hiddenRows.add(3);
+  sheet.hiddenCols.add(4);
+  sheet.rowLevels.set(5, 1);
+  sheet.colLevels.set(2, 2);
+  // Sizes the grid can only state in whole pixels: an awkward height next to a
+  // round one, and the same for widths, so that the comparison exercises its
+  // rounding tolerance rather than stepping over it. The hidden row and column
+  // carry a size too: hiding one is not a reason to forget how tall it was.
+  sheet.rowHeights.set(3, 30);
+  sheet.rowHeights.set(6, 17.25);
+  sheet.colWidths.set(1, 9.43);
+  sheet.colWidths.set(4, 22.5);
+  sheet.defaultRowHeight = 18.5;
+  sheet.defaultColWidth = 9.14;
+  sheet.autoFilter = parseRange('A1:D4')!;
+  sheet.tabColor = 'FFFF0000';
+  sheet.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
+  sheet.preservedViewAttributes = new Map([['showRuler', '0']]);
+  sheet.selections = [{ activeCell: 'C7', sqref: 'C7' }];
+  sheet.showGridLines = false;
+  sheet.zoomScale = 150;
+  sheet.rightToLeft = true;
+  sheet.showZeros = false;
+  sheet.showFormulas = false;
+  sheet.showRowColHeaders = true;
+  sheet.viewMode = 'pageLayout';
+  sheet.zoomScaleNormal = 120;
+  sheet.zeroHeight = false;
+  sheet.baseColWidth = 10;
+  sheet.customHeight = true;
+  sheet.thickTop = true;
+  sheet.thickBottom = false;
+
+  // The second sheet is the one the workbook opens on, and its first cell carries
+  // the rich style: the edit below lands there, which is what the retention rule
+  // exists for — a cell the grid cannot show in full being typed into.
+  const second = addSheet(workbook, 'Deux');
+  setCellValue(second, 'A1', 1);
+  second.cells.get('A1')!.s = richStyle;
+  second.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4', activePane: 'bottomRight' };
+  second.rowHeights.set(2, 24);
+  second.colWidths.set(0, 14.5);
+
+  workbook.dateSystem = '1904';
+  workbook.activeSheet = 1;
+  workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$A$2" });
+  workbook.props = { creator: 'CellForge' };
+  workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
+  workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
+  workbook.preservedWorkbookRelationships = [
+    { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
+  ];
+  return workbook;
+}
+
+/** How much of a document there is, which is all a smoke test needs to know. */
+interface DocumentSize {
+  readonly sheets: number;
+  readonly cells: number;
+}
+
+/**
+ * Measures a document without describing its contents.
+ *
+ * @param model Workbook to measure.
+ * @returns The number of sheets and of filled cells.
+ */
+function sizeOf(model: WorkbookModel): DocumentSize {
+  return {
+    sheets: model.sheets.length,
+    cells: model.sheets.reduce((total, sheet) => total + sheet.cells.size, 0),
+  };
+}
+
+/**
+ * Renders a document size the way both smoke checks report it.
+ *
+ * @param size Measurement to render.
+ * @returns A line the smoke script parses, and compares across two launches.
+ */
+function describeSize(size: DocumentSize): string {
+  return `${size.sheets} sheet(s), ${size.cells} cell(s)`;
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

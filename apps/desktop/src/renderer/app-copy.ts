@@ -1,0 +1,120 @@
+/**
+ * What the application says, in the language its reader reads.
+ *
+ * The main process has its own dictionaries for what the system draws — the menu
+ * and the native dialogs. This one is for what the window says: the compatibility
+ * report, whose sentences used to be written inside the file layer, in French,
+ * whichever language the interface was in.
+ *
+ * The report itself is data now (a list of feature identifiers). Rendering it
+ * here is what makes the sentence translatable, and typing the dictionary as
+ * `Record<ReportFeature, string>` is what stops a feature from being reported
+ * without anything to say about it.
+ */
+
+import type { ReportFeature } from '@cellforge/xlsx-io';
+
+/**
+ * Locales the application ships.
+ *
+ * The interface package states the same two, as `GridLocale`, and this file
+ * deliberately does not import it: a dictionary needs the two names, not the
+ * whole component library, and the entry point of that library is a set of `.tsx`
+ * files a plain Node test cannot read.
+ */
+export type AppLocale = 'fr' | 'en';
+
+/** Every sentence the window says that is not part of the shell's copy. */
+export interface AppCopy {
+  /** One sentence per feature a compatibility report can name. */
+  reportLosses: Record<ReportFeature, string>;
+  /** Shown when the interface runs outside the application, with no file access. */
+  noFileAccess: string;
+}
+
+const FRENCH: AppCopy = {
+  reportLosses: {
+    charts: 'Les graphiques ne sont pas réécrits : ils sont conservés tels quels, et non éditables ici.',
+    pivotTables:
+      'Les tableaux croisés dynamiques ne sont pas réécrits : la table et son cache sont conservés et nommés par le fichier.',
+    images: 'Les images sont conservées telles quelles.',
+    macros:
+      'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
+    tables: 'Les tableaux structurés sont conservés tels quels.',
+    comments: 'Les commentaires sont conservés tels quels.',
+    externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
+    drawings: 'Les formes et les zones de texte sont conservées telles quelles.',
+    conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
+    dataValidation: 'Les listes déroulantes et les règles de saisie sont conservées telles quelles, non éditables ici.',
+    sheetProtection: 'La protection de feuille est conservée telle quelle, non éditable ici.',
+    cells: 'Valeurs, textes, booléens et erreurs.',
+    formulas: 'Formules et formules matricielles.',
+    numberFormats: 'Formats numériques standards et personnalisés.',
+    cellStyles: 'Polices, gras, italique, souligné, barré, remplissages unis et alignements courants.',
+    layout: 'Fusions, largeurs, hauteurs, lignes et colonnes masquées, volets figés.',
+    definedNames: 'Noms définis et visibilité des feuilles.',
+    fontAttributes: 'Un soulignement autre que simple, un exposant ou un indice est ramené à ce que le modèle porte.',
+    themeColors: 'Une couleur prise dans le thème est ramenée à la couleur par défaut : le fichier n’en porte pas la valeur.',
+    gradientFills: 'Les remplissages dégradés sont ramenés à un aplat.',
+    fontDecoration: 'L’italique, le souligné et le barré n’ont pas pu être réécrits dans ce fichier.',
+    sheetStructure:
+      'Les colonnes, les regroupements ou les dimensions par défaut n’ont pas pu être réécrits dans ce fichier.',
+    preservedParts:
+      'La mise en forme conditionnelle, la validation de données ou la protection n’ont pas pu être réécrites dans ce fichier.',
+    differentialStyles: 'Les formats qu’une règle de mise en forme conditionnelle nomme n’ont pas pu être réécrits.',
+    tabColor: 'La couleur d’onglet n’a pas pu être réécrite dans ce fichier.',
+    defaultFormats:
+      'Le format par défaut d’une ligne ou d’une colonne n’est pas conservé : les cellules qui n’ont pas de format à elles s’afficheront sans lui après un enregistrement.',
+    calcChain:
+      'La chaîne de calcul n’est pas recopiée : c’est un cache qui devient faux dès qu’une cellule change, et qu’Excel reconstruit à l’ouverture.',
+  },
+  noFileAccess: "L’accès aux fichiers n’est disponible que dans l’application.",
+};
+
+const ENGLISH: AppCopy = {
+  reportLosses: {
+    charts: 'Charts are not rewritten: they are kept as they are, and cannot be edited here.',
+    pivotTables: 'Pivot tables are not rewritten: the table and its cache are kept and named by the file.',
+    images: 'Images are kept as they are.',
+    macros:
+      'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',
+    tables: 'Structured tables are kept as they are.',
+    comments: 'Comments are kept as they are.',
+    externalLinks: 'Links to other workbooks are kept as they are.',
+    drawings: 'Shapes and text boxes are kept as they are.',
+    conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',
+    dataValidation: 'Drop-down lists and input rules are kept as they are, and cannot be edited here.',
+    sheetProtection: 'Sheet protection is kept as it is, and cannot be edited here.',
+    cells: 'Values, text, booleans, and errors.',
+    formulas: 'Formulas and array formulas.',
+    numberFormats: 'Standard and custom number formats.',
+    cellStyles: 'Fonts, bold, italic, underline, strike, solid fills, and common alignments.',
+    layout: 'Merges, widths, heights, hidden rows and columns, and frozen panes.',
+    definedNames: 'Defined names and sheet visibility.',
+    fontAttributes: 'An underline other than single, a superscript, or a subscript is reduced to what the model holds.',
+    themeColors: 'A colour taken from the theme is reduced to the default colour: the file carries no value for it.',
+    gradientFills: 'Gradient fills are reduced to a flat colour.',
+    fontDecoration: 'Italic, underline, and strike could not be rewritten in this file.',
+    sheetStructure: 'Columns, grouping, or default dimensions could not be rewritten in this file.',
+    preservedParts: 'Conditional formatting, data validation, or protection could not be rewritten in this file.',
+    differentialStyles: 'The formats a conditional formatting rule names could not be rewritten.',
+    tabColor: 'The tab colour could not be rewritten in this file.',
+    defaultFormats:
+      'The default format of a row or a column is not kept: cells without a format of their own are shown without it after a save.',
+    calcChain:
+      'The calculation chain is not copied: it is a cache that any cell change makes wrong, and Excel rebuilds it on load.',
+  },
+  noFileAccess: 'File access is only available in the application.',
+};
+
+const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };
+
+/**
+ * Returns the copy for a locale.
+ *
+ * @param locale Locale of the interface.
+ * @returns Its dictionary.
+ */
+export function appCopyFor(locale: AppLocale): AppCopy {
+  return DICTIONARIES[locale];
+}
