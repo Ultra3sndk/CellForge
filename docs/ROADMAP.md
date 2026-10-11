@@ -746,6 +746,25 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       fichiers pour un `..` non normalisé et deux refus d'openpyxl qui venaient
       d'openpyxl, pas de nous — il compare désormais avec l'original.
 
+- [x] **Le calcul, mesuré au lieu d'être supposé** : à la question « comment on
+      additionne les chiffres ? », la réponse écrite dans les documents était
+      fausse — « l'application n'a pas de moteur de formules ». Elle en a un :
+      Univer embarque `engine-formula`, et la mesure le montre. Avec 1, 2, 3 en
+      A1:A3 et `=SUM(A1:A3)` en A4, une formule **tapée** ici est calculée
+      (`=1+1` donne 2 après un instant), et **modifier une entrée recalcule la
+      somme** : A4 passe de 999 (valeur en cache du fichier) à 15 quand A1 passe
+      à 10. Ce qui reste vrai : l'**ouverture** ne recalcule rien, elle affiche
+      les valeurs en cache et demande à Excel un recalcul complet.
+
+      Le contrôle `smoke:model` le vérifie désormais à chaque exécution : une
+      feuille portant `SUM(A1:A3)` sans valeur en cache doit donner 5 (le texte
+      est ignoré), puis 15 après écriture — et il **attend que la somme bouge**,
+      parce qu'attendre « un nombre » rendait la main sur la valeur périmée et
+      déclarait un recalcul qui n'avait pas eu lieu. Deux fixtures mentaient au
+      passage : `setCellValue(sheet, 'C2', '=A2*2')` écrit une **chaîne**, pas une
+      formule — le document riche du contrôle prétendait donc couvrir une formule
+      qu'il ne contenait pas.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

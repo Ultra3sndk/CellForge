@@ -38,6 +38,7 @@ phrase accentuée hors dictionnaire.
 | **Alignements exotiques** (`justify`, `distributed`, `centerContinuous`, `fill`) | `style-extras.test.ts` + relecture par openpyxl |
 | **`textRotation`, `indent`, `shrinkToFit`, `readingOrder`** | `style-extras.test.ts` + relecture par openpyxl |
 | **Cellule vide portant l'un de ces styles** | Conservée : le style survit même sans contenu |
+| **Le calcul des formules** | Il se fait **dans la grille**, pas à l'ouverture : Univer embarque un moteur de formules, une formule tapée ou chargée sans valeur en cache est calculée, et modifier une entrée **recalcule les formules qui en dépendent** — mesuré, et vérifié à chaque `smoke:model` : `SUM(A1:A3)` vaut 5 (le texte est ignoré), puis 15 après avoir écrit 10 dans la plage. À l'ouverture, en revanche, les valeurs en cache du fichier sont affichées telles quelles et le classeur demande à Excel un recalcul complet |
 | **Erreurs modernes (`#SPILL!`, `#CALC!`, `#FIELD!`…)** | Écrites comme Excel les écrit — le texte, dans une cellule de type `e` — et relues à l'identique : notre lecteur **et** openpyxl les voient en erreur. Le contrôle dans le vrai Excel reste à faire |
 | **Périmètre des noms définis** (classeur ou feuille) | `round-trip.test.ts` — le périmètre était silencieusement perdu |
 | **Visibilité des feuilles** (`hidden`, `veryHidden`) | Le fichier la déclare, le lecteur l'ignorait : une feuille masquée revenait visible, et l'enregistrement suivant le rendait vrai |

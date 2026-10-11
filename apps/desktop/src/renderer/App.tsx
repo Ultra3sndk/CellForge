@@ -13,6 +13,7 @@ import {
   parseRange,
   resolveStyle,
   setCellValue,
+  setFormula,
   styleKey,
   type SheetModel,
   type WorkbookModel,
@@ -65,6 +66,16 @@ const CHECK_TIMEOUT_MS = 5_000;
 
 /** How long a smoke check lets the grid settle after loading a document. */
 const CHECK_SETTLE_MS = 100;
+
+/**
+ * How long a formula is given to be computed.
+ *
+ * The calculation is asynchronous: a value typed here is absent for a moment and
+ * arrives on its own. Measured on this machine, a trivial sum takes under three
+ * seconds, and the wait is generous on purpose — a check that is flaky is a check
+ * nobody reads.
+ */
+const CHECK_FORMULA_TIMEOUT_MS = 10_000;
 
 /**
  * Stand-in used when the page runs outside Electron, such as the bundler's own
@@ -539,6 +550,58 @@ export function App(): ReactElement {
         return;
       }
 
+      // What a spreadsheet is for, and what a document comparison cannot prove:
+      // a formula typed here is computed, and changing an input recomputes it.
+      // The engine is the grid's, and the calculation is asynchronous — the value
+      // is simply absent for the first moment — so the check waits for it rather
+      // than looking once.
+      const computed = async (): Promise<string> => {
+        const sum = createEmptyWorkbook({ firstSheetName: 'Somme' });
+        const target = sum.sheets[0]!;
+        // A text in the range on purpose: it is what the sum ignores, and it is
+        // the marker the check will search for to put the cursor on the input it
+        // means to change — where the cursor is after a load is the grid's
+        // business, and this check is not about that.
+        setCellValue(target, 'A1', 'marqueur');
+        setCellValue(target, 'A2', 2);
+        setCellValue(target, 'A3', 3);
+        setFormula(target, 'A4', 'SUM(A1:A3)');
+        // No cached value: what a file holds before Excel has ever computed it.
+        handleRef.current?.loadWorkbook(sum);
+        await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+
+        const currentSum = (): number | undefined => {
+          const current = handleRef.current?.readWorkbook();
+          const value = current?.sheets[current.activeSheet]?.cells.get('A4')?.v;
+          return typeof value === 'number' ? value : undefined;
+        };
+
+        // Waits for the sum to be something in particular, or at least to have
+        // moved: waiting for "a number" returns at once on the stale value and
+        // would report a recalculation that never happened.
+        const waitForSum = async (satisfied: (value: number) => boolean): Promise<number | undefined> => {
+          const deadline = Date.now() + CHECK_FORMULA_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            const value = currentSum();
+            if (value !== undefined && satisfied(value)) return value;
+            await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+          }
+          return currentSum();
+        };
+
+        const typed = await waitForSum(() => true);
+        if (handleRef.current?.findNext('marqueur') === undefined) return `no input to change, sum ${String(typed)}`;
+        handleRef.current?.setActiveCellValue('10');
+        const afterEdit = await waitForSum((value) => value !== typed);
+        return `${String(typed)} then ${String(afterEdit)}`;
+      };
+
+      const formula = await computed();
+      if (formula !== '5 then 15') {
+        reported('formula', [`a sum typed here gave ${formula}, expected 5 then 15`]);
+        return;
+      }
+
       console.info(`CELLFORGE_SMOKE_MODEL_OK: ${String(Object.keys(digestOf(workbook)).length)} field(s), loaded then edited`);
     } catch (error) {
       console.error(`CELLFORGE_SMOKE_MODEL_FAILED: ${messageOf(error)}`);
@@ -759,7 +822,11 @@ function richWorkbook(): WorkbookModel {
   setCellValue(sheet, 'A1', 'texte');
   setCellValue(sheet, 'A2', 1250.5);
   setCellValue(sheet, 'B2', true);
-  setCellValue(sheet, 'C2', '=A2*2');
+  // A real formula, with the value Excel would have cached beside it: typing a
+  // string that starts with `=` would make this a *text* cell, and the check
+  // would claim to cover a formula it never held.
+  setFormula(sheet, 'C2', 'A2*2');
+  sheet.cells.get('C2')!.v = 2501;
   const richStyle = internStyle(workbook.styles, {
     font: { name: 'Arial', size: 12, bold: true, italic: true, color: 'FF102030' },
     fill: { pattern: 'darkGray', fgColor: 'FF808080', bgColor: 'FFFFFFFF' },

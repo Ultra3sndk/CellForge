@@ -109,7 +109,15 @@
       <li>Formats numériques standards et personnalisés ; le format de la <em>cellule</em> l'emporte sur celui de son style, comme le format le prévoit.</li>
     </ul>
     <div class="note">
-      <strong>Le calcul appartient à Excel.</strong> L'application n'a pas de moteur de formules : elle conserve les valeurs en cache et écrit le drapeau « recalcul complet » pour qu'Excel recalcule à l'ouverture. Une formule modifiée ici n'est donc recalculée qu'à ce moment-là.
+      <strong>Le calcul se fait dans la grille, pas à l'ouverture.</strong> La grille embarque un moteur de formules
+      (celui d'Univer) : une formule que vous tapez est calculée, et <strong>modifier un nombre recalcule les formules qui
+      en dépendent</strong>. Mesuré : avec 1, 2, 3 en A1:A3 et <code>=SUM(A1:A3)</code> en A4, taper 10 en A1 fait passer
+      A4 de 999 (la valeur en cache du fichier) à <strong>15</strong>. Le résultat est enregistré avec la formule, donc le
+      fichier s'ouvre avec son nombre.
+      <br />
+      En revanche, <strong>l'ouverture ne recalcule rien</strong> : les valeurs en cache du fichier sont affichées telles
+      quelles, et le classeur demande à Excel un recalcul complet à l'ouverture — c'est Excel qui remet à jour un fichier
+      dont les caches seraient périmés.
     </div>
 
     <h2>3. Styles</h2>
