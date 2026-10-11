@@ -41,7 +41,7 @@ const child = spawn(
 );
 child.on('exit', (code) => {
   if (code !== 0) process.exit(code ?? 1);
-  const problems = auditArchives();
+  const problems = [...auditArchives(), ...auditBundles()];
   process.exit(problems.length === 0 ? 0 : 1);
 });
 
@@ -125,6 +125,50 @@ function auditArchives() {
           + ` for example ${found[0].path}`,
       );
     }
+  }
+
+  for (const problem of problems) console.error(`cellforge: ${problem}`);
+  return problems;
+}
+
+/**
+ * Checks that the application carries the icon it declares.
+ *
+ * An icon is a product decision, and the one thing worse than a missing icon is
+ * an application that announces one and does not hold it: the Dock falls back to
+ * the generic Electron mark, which is what this check exists to notice.
+ *
+ * @returns One message per bundle that declares an icon it does not carry.
+ */
+function auditBundles() {
+  const release = path.join(appDirectory, 'release');
+  if (!statSync(release, { throwIfNoEntry: false })?.isDirectory()) return [];
+  const problems = [];
+
+  // Only the application itself: the bundle carries helper applications of its
+  // own — a renderer, a GPU process — which declare no icon because nobody sees
+  // them, and auditing those reports two failures on every packaging.
+  const bundles = filesUnder(release).filter((file) => {
+    if (!file.endsWith('.app/Contents/Info.plist')) return false;
+    return path.relative(release, file).split(path.sep).length === 4;
+  });
+
+  for (const plist of bundles) {
+    const declared = /<key>CFBundleIconFile<\/key>\s*<string>([^<]+)<\/string>/.exec(readFileSync(plist, 'utf8'))?.[1];
+    if (declared === undefined) {
+      problems.push(`${path.relative(appDirectory, plist)} declares no icon`);
+      continue;
+    }
+    const icon = path.join(
+      path.dirname(plist),
+      'Resources',
+      declared.endsWith('.icns') ? declared : `${declared}.icns`,
+    );
+    if (!statSync(icon, { throwIfNoEntry: false })?.isFile()) {
+      problems.push(`${path.relative(appDirectory, plist)} declares ${declared}, which the bundle does not hold`);
+      continue;
+    }
+    console.log(`cellforge: ${path.relative(appDirectory, icon)} — ${(statSync(icon).size / 1024).toFixed(0)} Ko`);
   }
 
   for (const problem of problems) console.error(`cellforge: ${problem}`);

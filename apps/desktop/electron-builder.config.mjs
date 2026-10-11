@@ -12,10 +12,11 @@
  * a user installs. `scripts/package.mjs` audits the archive after building and
  * fails when either slips back in.
  *
- * Icons and signing identities are intentionally absent. Windows and macOS
- * require a certificate to avoid a SmartScreen or Gatekeeper warning, and that
- * decision belongs to the product owner; without them the installers still build
- * and run, they are simply unsigned.
+ * The icon is `build/icon.png` (1024×1024, with transparency) and the `.icns`
+ * built from it; electron-builder derives the Windows `.ico`. Signing is a
+ * decision that was taken and declined — the installers build and run, they are
+ * simply unsigned, so SmartScreen and Gatekeeper warn at the first launch, and
+ * `docs/DISTRIBUTION.md` says so rather than leaving it to be discovered.
  */
 
 export default {
@@ -32,6 +33,7 @@ export default {
   files: ['dist/**/*', '!dist/**/*.map', '!node_modules/**/*', 'package.json'],
   asar: true,
   win: {
+    icon: 'build/icon.png',
     target: [
       { target: 'nsis', arch: ['x64'] },
       { target: 'portable', arch: ['x64'] },
@@ -46,6 +48,7 @@ export default {
     shortcutName: 'CellForge',
   },
   mac: {
+    icon: 'build/icon.icns',
     target: [{ target: 'dmg', arch: ['universal'] }],
     category: 'public.app-category.productivity',
     artifactName: '${productName}-${version}-${arch}.${ext}',
@@ -54,6 +57,7 @@ export default {
     title: 'CellForge',
   },
   linux: {
+    icon: 'build/icon.png',
     target: [
       { target: 'AppImage', arch: ['x64'] },
       { target: 'deb', arch: ['x64'] },
