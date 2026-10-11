@@ -28,6 +28,7 @@ import {
 } from '@cellforge/grid-ui';
 
 import { appCopyFor } from './app-copy.js';
+import { holdsMacros, overwritesInPlace, suggestedWorkbookName } from './save-path.js';
 import {
   csvToWorkbook,
   lossFeatures,
@@ -204,11 +205,17 @@ export function App(): ReactElement {
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return false;
       const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
+      const opened = pathRef.current;
       try {
         const bytes = await writeWorkbook(model, { report });
+        // A macro workbook is never written over: this writer produces a plain
+        // `.xlsx`, so saving in place would destroy the macros and tell the user
+        // afterwards. The save becomes a copy under a name that says what it is.
+        const keepsOriginal = holdsMacros(opened);
+        if (keepsOriginal) setNotice(appCopy.macroWorkbookKept);
         const result = await bridge.saveFile({
-          ...(saveAs || pathRef.current === undefined ? {} : { path: pathRef.current }),
-          suggestedName: documentName.endsWith('.xlsx') ? documentName : `${documentName}.xlsx`,
+          ...(overwritesInPlace(opened, saveAs) ? { path: opened } : {}),
+          suggestedName: suggestedWorkbookName(documentName),
           bytes,
         });
         if (result.canceled || result.path === undefined) return false;
@@ -229,7 +236,7 @@ export function App(): ReactElement {
         return false;
       }
     },
-    [bridge, copy.saveFailed, discardRecovery, documentName],
+    [appCopy.macroWorkbookKept, bridge, copy.saveFailed, discardRecovery, documentName],
   );
 
   /**

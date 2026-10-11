@@ -695,6 +695,19 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       (seulement sur les formes et les graphiques), et sa propriété de format de
       nombre attend la forme invariante là où COM attend la forme localisée.
 
+- [x] **Le classeur macro n'est plus écrasé** : en relisant le chemin
+      d'enregistrement pour répondre à une question, un défaut est apparu —
+      ⌘S sur un `.xlsm` **remplaçait le fichier** par un `.xlsx`, donc les macros
+      disparaissaient pour de bon, et l'avertissement qui le disait arrivait
+      *après* l'écriture. L'enregistrement écrit maintenant une copie `.xlsx`,
+      laisse le fichier d'origine intact, et le dit avant. Le nom proposé par
+      « Enregistrer sous » ne double plus l'extension (`budget.xlsm` était offert
+      comme `budget.xlsm.xlsx`). Trois décisions pures extraites dans
+      `save-path.ts` — le fichier porte-t-il des macros, peut-on écrire dedans,
+      quel nom proposer — avec leurs tests ; le filet de typage a attrapé au
+      passage une phrase que j'avais rangée dans le dictionnaire du rapport au
+      lieu de celui de la fenêtre.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

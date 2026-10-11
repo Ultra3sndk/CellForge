@@ -30,6 +30,13 @@ export interface AppCopy {
   reportLosses: Record<ReportFeature, string>;
   /** Shown when the interface runs outside the application, with no file access. */
   noFileAccess: string;
+  /**
+   * Shown when a save leaves a macro workbook alone and writes a copy instead.
+   *
+   * The macros are announced as dropped either way; what this says is that the
+   * file they came from is still there.
+   */
+  macroWorkbookKept: string;
 }
 
 const FRENCH: AppCopy = {
@@ -71,6 +78,8 @@ const FRENCH: AppCopy = {
       'La mise en forme à l’intérieur d’une cellule (un mot en gras dans une phrase, par exemple) est ramenée à du texte : le modèle ne porte qu’une chaîne par cellule.',
   },
   noFileAccess: "L’accès aux fichiers n’est disponible que dans l’application.",
+  macroWorkbookKept:
+    'Ce classeur contient des macros, que cette version ne sait pas écrire : l’enregistrement écrit une copie .xlsx et laisse le fichier d’origine intact.',
 };
 
 const ENGLISH: AppCopy = {
@@ -109,6 +118,8 @@ const ENGLISH: AppCopy = {
       'Formatting inside a cell — one bold word in a sentence, say — is reduced to text: the model holds a single string per cell.',
   },
   noFileAccess: 'File access is only available in the application.',
+  macroWorkbookKept:
+    'This workbook holds macros, which this version cannot write: saving writes a .xlsx copy and leaves the original file untouched.',
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };

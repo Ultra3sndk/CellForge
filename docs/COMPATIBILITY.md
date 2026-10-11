@@ -56,6 +56,7 @@ phrase accentuée hors dictionnaire.
 | **Formats différentiels (`<dxfs>`) qu'une règle de MFC nomme** | Conservés : sans eux, une règle conservée pointerait vers un format inexistant, c'est-à-dire un fichier cassé |
 | **Couleur d'onglet** | Écrite dans `<sheetPr><tabColor/></sheetPr>`, relue (`preserved-parts.test.ts`) |
 | **Filtre automatique** | Écrit et relu — il était lu dans le modèle et jamais réécrit : perte silencieuse corrigée |
+| **Un classeur macro enregistré** (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`) | Les macros ne sont pas conservées, et l'enregistrement **n'écrase plus** le fichier d'origine : il écrit une copie `.xlsx` et le dit. Avant, ⌘S remplaçait le classeur et les macros disparaissaient — annoncé, mais après coup, et sans retour possible |
 | **Graphiques, images, formes, tableaux structurés, commentaires, liens hypertexte** | Les parties du zip sont recopiées **à l'octet près**, déclarées dans `[Content_Types].xml`, et la référence qui les nomme est restaurée (voir la phase 4) |
 | **Tableaux croisés dynamiques** | La table est nommée depuis la feuille, le cache depuis `workbook.xml` : les deux références sont restaurées |
 | **Liaisons vers d'autres classeurs** | Conservées telles quelles : `<externalReferences>` de `workbook.xml` est restauré avec sa relation |
