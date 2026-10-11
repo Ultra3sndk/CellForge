@@ -6,10 +6,11 @@
  * the chrome has no knowledge of Univer either.
  */
 
-import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { CellForgeGrid, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
 import { copyFor, type GridLocale } from './i18n.js';
+import type { FindPosition } from './search.js';
 
 /** Props of {@link AppShell}. */
 export interface AppShellProps {
@@ -43,6 +44,13 @@ export interface AppShellProps {
   notice?: string;
   /** Called when the user dismisses the notice. */
   onDismissNotice?(): void;
+  /**
+   * Counter the application increments to ask for the search field.
+   *
+   * A counter rather than a flag, so that asking twice — the menu again, or the
+   * shortcut again — brings the field back to the front instead of doing nothing.
+   */
+  findRequest?: number;
 }
 
 /**
@@ -57,6 +65,46 @@ export function AppShell(props: AppShellProps): ReactElement {
   const [summary, setSummary] = useState<SelectionSummary | undefined>(undefined);
   const [formulaText, setFormulaText] = useState('');
   const [status, setStatus] = useState<string | undefined>(undefined);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findMessage, setFindMessage] = useState<string | undefined>(undefined);
+  // Bumped on every request, and used as the field's key: remounting is what
+  // puts the cursor back in a field that is already on screen.
+  const [findEpoch, setFindEpoch] = useState(0);
+  // The match the search is standing on, so that "next" moves on rather than
+  // landing twice on the same cell.
+  const findAnchorRef = useRef<FindPosition | undefined>(undefined);
+  const lastFindRequest = useRef(props.findRequest);
+
+  useEffect(() => {
+    if (props.findRequest === undefined || props.findRequest === lastFindRequest.current) return;
+    lastFindRequest.current = props.findRequest;
+    setFindOpen(true);
+    setFindEpoch((epoch) => epoch + 1);
+  }, [props.findRequest]);
+
+  const changeFindQuery = useCallback((text: string) => {
+    setFindQuery(text);
+    // A new query is a new search: keeping the old position would skip every
+    // match before it, which is the one thing a search must not do.
+    findAnchorRef.current = undefined;
+    setFindMessage(undefined);
+  }, []);
+
+  const findNextMatch = useCallback(() => {
+    const handle = handleRef.current;
+    if (handle === undefined || findQuery === '') return;
+    const found = handle.findNext(findQuery, {}, findAnchorRef.current);
+    if (found === undefined) {
+      findAnchorRef.current = undefined;
+      setFindMessage(copy.searchNoResult);
+      return;
+    }
+    findAnchorRef.current = { sheetId: found.match.sheetId, row: found.match.row, col: found.match.col };
+    const where = `${found.match.sheetName}!${found.match.a1}`;
+    const rank = `${found.index}/${found.total}`;
+    setFindMessage(`${where} (${rank})${found.wrapped ? ` · ${copy.searchWrapped}` : ''}`);
+  }, [copy.searchNoResult, copy.searchWrapped, findQuery]);
 
   const onReady = useCallback(
     (handle: GridHandle) => {
@@ -111,6 +159,50 @@ export function AppShell(props: AppShellProps): ReactElement {
           </button>
         </nav>
       </header>
+
+      {findOpen ? (
+        <div className="cf-search" role="search" key={findEpoch}>
+          <input
+            className="cf-search-input"
+            type="search"
+            autoFocus
+            value={findQuery}
+            placeholder={copy.searchPlaceholder}
+            aria-label={copy.search}
+            spellCheck={false}
+            onChange={(event) => changeFindQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                findNextMatch();
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setFindOpen(false);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="cf-button"
+            onClick={findNextMatch}
+            disabled={findQuery === ''}
+          >
+            {copy.searchNext}
+          </button>
+          <span className="cf-search-status" role="status">
+            {findMessage ?? ''}
+          </span>
+          <button
+            type="button"
+            className="cf-strip-close"
+            onClick={() => setFindOpen(false)}
+            aria-label={copy.searchClose}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {props.notice === undefined ? null : (
         <div className="cf-strip cf-strip-notice" role="status">

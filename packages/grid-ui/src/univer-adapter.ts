@@ -29,7 +29,9 @@ import {
   isValidSheetName,
   MAX_COLUMN_INDEX,
   MAX_ROW_INDEX,
+  normalizeRange,
   parseCellKey,
+  resolveStyle,
   toCellKey,
   type BordersModel,
   type CellModel,
@@ -39,16 +41,18 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
+import {
+  charactersToPixels,
+  pixelsToCharacters,
+  pixelsToPoints,
+  pointsToPixels,
+} from './sizes.js';
+
 /** Letter case of the palette both sides use. */
 const HEX_COLOR_PATTERN = /^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
-/** Univer sizes rows and columns in pixels; Excel stores points and characters. */
-const POINTS_PER_INCH = 72;
-const SCREEN_DPI = 96;
-
-/** Excel derives a column width in characters from a pixel width with this offset. */
-const COLUMN_WIDTH_CHARACTER_PIXELS = 7;
-const COLUMN_WIDTH_PADDING_PIXELS = 5;
+/** Zoom percentage the spreadsheet format calls the default. */
+const DEFAULT_ZOOM_PERCENT = 100;
 
 /** Style identifiers handed to Univer for interning-cell styles. */
 function styleId(index: number): string {
@@ -81,46 +85,6 @@ export function hexToArgb(color: string | undefined): string | undefined {
   if (match === null) return undefined;
   const digits = match[1]!;
   return (digits.length === 8 ? digits : `FF${digits}`).toUpperCase();
-}
-
-/**
- * Converts a column width in characters to Univer's pixel unit.
- *
- * @param characters Width in Excel character units.
- * @returns Width in pixels.
- */
-export function charactersToPixels(characters: number): number {
-  return Math.round(characters * COLUMN_WIDTH_CHARACTER_PIXELS + COLUMN_WIDTH_PADDING_PIXELS);
-}
-
-/**
- * Converts a pixel width back to Excel character units.
- *
- * @param pixels Width in pixels.
- * @returns Width in characters.
- */
-export function pixelsToCharacters(pixels: number): number {
-  return Math.max(0, (pixels - COLUMN_WIDTH_PADDING_PIXELS) / COLUMN_WIDTH_CHARACTER_PIXELS);
-}
-
-/**
- * Converts a row height in points to Univer's pixel unit.
- *
- * @param points Height in points.
- * @returns Height in pixels.
- */
-export function pointsToPixels(points: number): number {
-  return Math.round((points * SCREEN_DPI) / POINTS_PER_INCH);
-}
-
-/**
- * Converts a row height in pixels back to points.
- *
- * @param pixels Height in pixels.
- * @returns Height in points.
- */
-export function pixelsToPoints(pixels: number): number {
-  return (pixels * POINTS_PER_INCH) / SCREEN_DPI;
 }
 
 /**
@@ -176,6 +140,17 @@ export function toUniverStyle(style: CellStyleModel): IStyleData | undefined {
     if (right !== undefined) border.r = right;
     if (bottom !== undefined) border.b = bottom;
     if (left !== undefined) border.l = left;
+    // A diagonal runs one way or the other, which is what the two flags say and
+    // what Univer's two diagonal edges name: top-left to bottom-right is Excel's
+    // `diagonalDown`, bottom-left to top-right is its `diagonalUp`.
+    if (style.border.diagonalDown === true) {
+      const edge = toUniverBorderEdge(style.border.diagonal);
+      if (edge !== undefined) border.tl_br = edge;
+    }
+    if (style.border.diagonalUp === true) {
+      const edge = toUniverBorderEdge(style.border.diagonal);
+      if (edge !== undefined) border.bl_tr = edge;
+    }
     if (Object.keys(border).length > 0) converted.bd = border;
   }
 
@@ -185,6 +160,19 @@ export function toUniverStyle(style: CellStyleModel): IStyleData | undefined {
     const vertical = verticalToUniver(style.alignment.vertical);
     if (vertical !== undefined) converted.vt = vertical;
     if (style.alignment.wrapText === true) converted.tb = WrapStrategy.WRAP;
+    if (style.alignment.shrinkToFit === true) converted.stf = BooleanNumber.TRUE;
+    // Rotations the two sides agree on: the counter-clockwise quarter turn, and
+    // the stacked text Excel calls 255. What Excel encodes between 90 and 180 —
+    // the same quarter turn the other way — is left to the model, which keeps it
+    // rather than having this conversion guess an encoding.
+    if (style.alignment.textRotation === 255) converted.tr = { a: 0, v: BooleanNumber.TRUE };
+    else if (
+      style.alignment.textRotation !== undefined &&
+      style.alignment.textRotation > 0 &&
+      style.alignment.textRotation <= 90
+    ) {
+      converted.tr = { a: style.alignment.textRotation };
+    }
   }
 
   if (style.numFmt !== undefined && style.numFmt !== '') converted.n = { pattern: style.numFmt };
@@ -229,6 +217,18 @@ export function fromUniverStyle(
     if (right !== undefined) border.right = right;
     if (bottom !== undefined) border.bottom = bottom;
     if (left !== undefined) border.left = left;
+    // The edge the user drew, and the direction it runs in: Univer keeps the
+    // direction in the name of the edge, Excel in a flag beside the edge.
+    const down = fromUniverBorderEdge(resolved.bd.tl_br);
+    const up = fromUniverBorderEdge(resolved.bd.bl_tr);
+    if (down !== undefined) {
+      border.diagonal = down;
+      border.diagonalDown = true;
+    }
+    if (up !== undefined) {
+      border.diagonal = up;
+      border.diagonalUp = true;
+    }
     if (Object.keys(border).length > 0) model.border = border;
   }
 
@@ -242,6 +242,10 @@ export function fromUniverStyle(
     if (vertical !== undefined) alignment.vertical = vertical;
   }
   if (resolved.tb === WrapStrategy.WRAP) alignment.wrapText = true;
+  if (resolved.stf === BooleanNumber.TRUE) alignment.shrinkToFit = true;
+  if (resolved.tr != null) {
+    alignment.textRotation = resolved.tr.v === BooleanNumber.TRUE ? 255 : resolved.tr.a;
+  }
   if (Object.keys(alignment).length > 0) model.alignment = alignment;
 
   if (resolved.n?.pattern != null) model.numFmt = resolved.n.pattern;
@@ -470,9 +474,9 @@ function toUniverSheet(sheet: SheetModel, styles: Record<string, IStyleData>): P
     cellData,
     rowData,
     columnData,
-    showGridlines: BooleanNumber.TRUE,
-    rightToLeft: BooleanNumber.FALSE,
-    zoomRatio: 1,
+    showGridlines: sheet.showGridLines === false ? BooleanNumber.FALSE : BooleanNumber.TRUE,
+    rightToLeft: sheet.rightToLeft === true ? BooleanNumber.TRUE : BooleanNumber.FALSE,
+    zoomRatio: (sheet.zoomScale ?? DEFAULT_ZOOM_PERCENT) / 100,
     scrollTop: 0,
     scrollLeft: 0,
     rowHeader: { width: 46 },
@@ -514,6 +518,100 @@ export function toUniverWorkbook(
 }
 
 /**
+ * Settings no grid shown by this application has a control for.
+ *
+ * Listed in one place rather than read one by one, so that adding a setting to
+ * the model and forgetting it here is a visible omission rather than a silent
+ * loss: the file harness compares the model it built with the model that came
+ * back, and this is where a missing name would show up as a difference.
+ */
+function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
+  if (source === undefined) return;
+  const carried = {
+    showZeros: source.showZeros,
+    showFormulas: source.showFormulas,
+    showRowColHeaders: source.showRowColHeaders,
+    viewMode: source.viewMode,
+    zoomScaleNormal: source.zoomScaleNormal,
+    zeroHeight: source.zeroHeight,
+    baseColWidth: source.baseColWidth,
+    customHeight: source.customHeight,
+    thickTop: source.thickTop,
+    thickBottom: source.thickBottom,
+  };
+  for (const [key, value] of Object.entries(carried)) {
+    if (value !== undefined) Object.assign(target, { [key]: value });
+  }
+  // Copied rather than shared: two models pointing at one map would mean a grid
+  // edit reaching back into the document it was loaded from.
+  if (source.preservedViewAttributes !== undefined) {
+    target.preservedViewAttributes = new Map(source.preservedViewAttributes);
+  }
+  if (source.selections !== undefined) {
+    target.selections = source.selections.map((selection) => ({ ...selection }));
+  }
+  // A split view is not a frozen pane — it is a divider the user dragged — and no
+  // grid shown by this application draws one. It is kept rather than dropped.
+  if (source.splitPanes !== undefined) target.splitPanes = { ...source.splitPanes };
+}
+
+/**
+ * Reports whether the grid hands back the style the model states.
+ *
+ * By content, and only when the two objects are not the same one: Univer rebuilds
+ * a style it was given when anything about the cell moved, so the reference
+ * comparison above answers the ordinary case and this answers the rest.
+ *
+ * @param previousModel Model the grid was handed.
+ * @param previousCell Cell in that model.
+ * @param gridStyle Style the snapshot states now.
+ * @returns `true` when nothing about the formatting changed.
+ */
+function unmovedByContent(
+  previousModel: WorkbookModel | undefined,
+  previousCell: CellModel,
+  gridStyle: IStyleData | undefined,
+): boolean {
+  if (previousModel === undefined) return false;
+  return (
+    univerStyleKey(toUniverStyle(resolveStyle(previousModel, previousCell.s))) === univerStyleKey(gridStyle)
+  );
+}
+
+/**
+ * Reads the style a snapshot cell states, as Univer describes one.
+ *
+ * @param cell Cell of a snapshot.
+ * @param styles Style table of that snapshot.
+ * @returns The style record, or `undefined` when the cell states none.
+ */
+function univerStyleFrom(cell: ICellData, styles: IWorkbookData['styles']): IStyleData | undefined {
+  const style = cell.s;
+  if (style === null || style === undefined) return undefined;
+  return typeof style === 'string' ? (styles[style] ?? undefined) : style;
+}
+
+/**
+ * Reads one view setting back out of the grid.
+ *
+ * The snapshot always states these fields, so their value alone cannot say
+ * whether the document ever mentioned them: `true` for the gridlines means
+ * either that the file said so or that nobody said anything. What separates the
+ * two is the model the grid was handed — a setting that did not move stays as it
+ * was stated, and one that moved is the user's doing and is recorded. The same
+ * rule as for the outline levels: a view that cannot express a property must not
+ * be able to erase it.
+ *
+ * @param sent Value the grid was given, the format default when nothing was stated.
+ * @param shown Value the grid reports now.
+ * @param stated What the previous model stated, `undefined` when it stated nothing.
+ * @returns What the model should state now, `undefined` for "nothing".
+ */
+function viewSetting<T>(sent: T, shown: T, stated: T | undefined): T | undefined {
+  return shown === sent ? stated : shown;
+}
+
+/**
  * Rebuilds a model from a Univer snapshot.
  *
  * Cells whose value and formula are unchanged keep the model's own record, which
@@ -535,7 +633,7 @@ export function fromUniverWorkbook(
     const source = snapshot.sheets[sheetId];
     if (source === undefined) continue;
     const previousSheet = previous?.sheets.find((sheet) => sheet.id === sheetId);
-    const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet);
+    const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet, previous);
     sheets.push(sheet);
   }
 
@@ -549,6 +647,17 @@ export function fromUniverWorkbook(
     activeSheet: Math.min(activeIndex, Math.max(0, sheets.length - 1)),
     definedNames: previous?.definedNames ?? [],
     props: previous?.props ?? {},
+    // The snapshot holds no archive entry, so the parts the grid cannot express
+    // are carried over rather than rebuilt — the same rule as for the outline
+    // levels and the preserved worksheet elements.
+    preservedParts: new Map(previous?.preservedParts ?? []),
+    ...(previous?.preservedContentTypes === undefined
+      ? {}
+      : { preservedContentTypes: previous.preservedContentTypes }),
+    preservedWorkbookElements: new Map(previous?.preservedWorkbookElements ?? []),
+    ...(previous?.preservedWorkbookRelationships === undefined
+      ? {}
+      : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships }),
   };
 }
 
@@ -566,6 +675,7 @@ function sheetFromUniver(
   snapshot: IWorkbookData,
   styleTable: ReturnType<typeof createStyleTable>,
   previousSheet: SheetModel | undefined,
+  previousModel: WorkbookModel | undefined,
 ): SheetModel {
   const sheet: SheetModel = {
     id: source.id ?? `sheet-${sheetsFallbackCounter()}`,
@@ -581,10 +691,62 @@ function sheetFromUniver(
     rowHeights: new Map(),
     hiddenCols: new Set(),
     hiddenRows: new Set(),
+    // Univer's snapshot carries no outline level, so grouping survives a grid
+    // round trip by being kept rather than by being read back: a view that
+    // cannot show a property must not be able to erase it.
+    rowLevels: new Map(previousSheet?.rowLevels ?? []),
+    colLevels: new Map(previousSheet?.colLevels ?? []),
+    // Same rule for the elements the model carries verbatim: the grid cannot
+    // edit conditional formatting or a validation rule, so it must not be able
+    // to erase them either.
+    preservedElements: new Map([...(previousSheet?.preservedElements ?? [])].map(([name, parts]) => [name, [...parts]])),
+    // A drawing, a chart, a comment: the element that names one is kept verbatim,
+    // but the relationship is what makes the part reachable — and the writer
+    // drops a reference nothing answers, so losing these loses the drawing
+    // itself. The grid shows neither, so neither may be erased by it.
+    ...(previousSheet?.preservedRelationships === undefined
+      ? {}
+      : { preservedRelationships: previousSheet.preservedRelationships.map((entry) => ({ ...entry })) }),
+    // The grid has no filter to show either: it is kept rather than rebuilt from
+    // a snapshot that never mentions it.
+    ...(previousSheet?.autoFilter === undefined ? {} : { autoFilter: normalizeRange(previousSheet.autoFilter) }),
     defaultColWidth: pixelsToCharacters(source.defaultColumnWidth ?? charactersToPixels(8.43)),
     defaultRowHeight: pixelsToPoints(source.defaultRowHeight ?? pointsToPixels(15)),
   };
   if (source.tabColor !== undefined && source.tabColor !== '') sheet.tabColor = source.tabColor;
+
+  // Settings the grid has no switch for are kept from the model rather than
+  // dropped. Univer shows the gridlines, the zoom, and the direction — the three
+  // above — and none of the rest, so a fresh sheet would silently put back what
+  // the file said. The rule is the one already used for the outline levels: what
+  // a view cannot show, it must not be able to erase.
+  copyUnshown(previousSheet, sheet);
+
+  // View settings, read back through the rule above: the snapshot states all
+  // three, so a value that did not move is kept as the model stated it (or left
+  // unstated), and a value that moved is the user's doing and is written down.
+  const statedGridLines = previousSheet?.showGridLines;
+  const shownGridLines =
+    source.showGridlines === undefined ? (statedGridLines ?? true) : Number(source.showGridlines) !== BooleanNumber.FALSE;
+  const gridLines = viewSetting(statedGridLines ?? true, shownGridLines, statedGridLines);
+  if (gridLines !== undefined) sheet.showGridLines = gridLines;
+
+  const statedRightToLeft = previousSheet?.rightToLeft;
+  const shownRightToLeft =
+    source.rightToLeft === undefined ? (statedRightToLeft ?? false) : Number(source.rightToLeft) === BooleanNumber.TRUE;
+  const rightToLeft = viewSetting(statedRightToLeft ?? false, shownRightToLeft, statedRightToLeft);
+  if (rightToLeft !== undefined) sheet.rightToLeft = rightToLeft;
+
+  const statedZoom = previousSheet?.zoomScale;
+  const shownZoom = source.zoomRatio === undefined ? (statedZoom ?? DEFAULT_ZOOM_PERCENT) : Math.round(source.zoomRatio * 100);
+  if (shownZoom > 0) {
+    const zoom = viewSetting(statedZoom ?? DEFAULT_ZOOM_PERCENT, shownZoom, statedZoom);
+    if (zoom !== undefined) sheet.zoomScale = zoom;
+  } else if (statedZoom !== undefined) {
+    // A zoom the grid cannot report is not a setting: what the model held stays,
+    // because erasing it would leave the file with a zoom nobody chose.
+    sheet.zoomScale = statedZoom;
+  }
 
   // The snapshot types index cells by row and column number; the model keys them
   // by A1 text, so the entries are read as strings.
@@ -595,7 +757,24 @@ function sheetFromUniver(
       const key = toCellKey({ row: Number(rowIndex), col: Number(columnIndex) });
       const styleOfCell = fromUniverStyle(rawCell.s, snapshot.styles);
       const styleIndex = styleOfCell === undefined ? undefined : internStyle(styleTable, styleOfCell);
-      const cell = cellFromUniver(key, rawCell, styleIndex, previousSheet?.cells.get(key));
+      const previousCell = previousSheet?.cells.get(key);
+      // The grid hands back, for a cell nobody formatted, the very object it was
+      // given: comparing the two by reference answers the question for nothing.
+      // Everything else — resolving the model's own style and comparing it by
+      // content — is left for the times that answer is no.
+      const sentStyle = previousCell?.s === undefined ? undefined : snapshot.styles[styleId(previousCell.s)];
+      const gridStyle = univerStyleFrom(rawCell, snapshot.styles);
+      const styleUnmoved =
+        previousCell !== undefined &&
+        (gridStyle === sentStyle || unmovedByContent(previousModel, previousCell, gridStyle));
+      // The model's own record is interned into the table being built rather than
+      // pointed at by its old index: the table is rebuilt on every read, and an
+      // index from the previous one means nothing here.
+      const keptStyle =
+        styleUnmoved && previousCell !== undefined && previousModel !== undefined
+          ? internStyle(styleTable, resolveStyle(previousModel, previousCell.s))
+          : undefined;
+      const cell = cellFromUniver(key, rawCell, styleIndex, previousCell, keptStyle);
       sheet.cells.set(key, cell);
     }
   }
@@ -642,6 +821,9 @@ function fallbackSheet(): SheetModel {
     rowHeights: new Map(),
     hiddenCols: new Set(),
     hiddenRows: new Set(),
+    rowLevels: new Map(),
+    colLevels: new Map(),
+    preservedElements: new Map(),
     defaultColWidth: 8.43,
     defaultRowHeight: 15,
   };
@@ -661,13 +843,20 @@ function cellFromUniver(
   source: ICellData,
   styleIndex: number | undefined,
   previous: CellModel | undefined,
+  keptStyle: number | undefined,
 ): CellModel {
   const formula = formulaFromUniver(source.f);
   const value = source.v ?? undefined;
+  // The grid hands back, for a style nobody touched, the style it was given —
+  // rebuilt from what it could show. Adopting it would flatten everything it
+  // cannot show: a pattern, a background colour, an indent. The model's own
+  // record is kept instead, which is the rule already used for the properties the
+  // grid has no control for at all.
+  const style = keptStyle ?? styleIndex;
 
   if (previous !== undefined && previous.v === value && previous.f === formula) {
     // The grid only reports what it changed; everything else keeps its record.
-    return styleIndex === previous.s ? previous : { ...previous, ...(styleIndex === undefined ? {} : { s: styleIndex }) };
+    return style === previous.s ? previous : { ...previous, ...(style === undefined ? {} : { s: style }) };
   }
 
   const type = valueTypeOf(value, source.t);
@@ -676,8 +865,38 @@ function cellFromUniver(
   if (formula !== undefined) cell.f = formula;
   if (source.fd === BooleanNumber.TRUE) cell.D = true;
   if (source.ref != null && source.ref !== '') cell.F = source.ref;
-  if (styleIndex !== undefined) cell.s = styleIndex;
+  if (style !== undefined) cell.s = style;
   return cell;
+}
+
+/**
+ * Renders a style so that two of them can be compared as text.
+ *
+ * Key order is the order the properties were set in, which says nothing about
+ * what a cell looks like: sorting it away is what makes the comparison speak
+ * about the style rather than about how it was built.
+ *
+ * @param style Style to render, when there is one.
+ * @returns A stable form, `''` for a style that states nothing.
+ */
+function univerStyleKey(style: IStyleData | null | undefined): string {
+  return style === null || style === undefined ? '' : JSON.stringify(withSortedKeys(style));
+}
+
+/**
+ * Renders a value with the keys of every object it holds in a fixed order.
+ *
+ * @param value Value to render.
+ * @returns The same value, with its objects rebuilt in order.
+ */
+function withSortedKeys(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(withSortedKeys);
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nested]) => [key, withSortedKeys(nested)]),
+  );
 }
 
 /**

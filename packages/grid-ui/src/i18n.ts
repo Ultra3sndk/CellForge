@@ -45,6 +45,15 @@ export interface GridCopy {
   csvExportFailed: string;
   csvEmptySheet: string;
   csvUnresolved: string;
+  /** Crash recovery. */
+  recoveryRestored: string;
+  /** Search. */
+  search: string;
+  searchPlaceholder: string;
+  searchNext: string;
+  searchClose: string;
+  searchNoResult: string;
+  searchWrapped: string;
 }
 
 const FRENCH: GridCopy = {
@@ -80,6 +89,14 @@ const FRENCH: GridCopy = {
   csvExportFailed: "Ce fichier CSV n'a pas pu être exporté",
   csvEmptySheet: 'Cette feuille est vide : il n’y a rien à exporter.',
   csvUnresolved: 'Formules sans résultat calculé, exportées vides',
+  recoveryRestored:
+    'Copie de secours restaurée après un arrêt brutal — enregistrez-la pour la conserver',
+  search: 'Rechercher',
+  searchPlaceholder: 'Rechercher dans le classeur',
+  searchNext: 'Suivant',
+  searchClose: 'Fermer la recherche',
+  searchNoResult: 'Aucun résultat',
+  searchWrapped: 'retour au début',
 };
 
 const ENGLISH: GridCopy = {
@@ -115,6 +132,13 @@ const ENGLISH: GridCopy = {
   csvExportFailed: 'That CSV file could not be exported',
   csvEmptySheet: 'This sheet is empty: there is nothing to export.',
   csvUnresolved: 'Formulas with no computed result, exported empty',
+  recoveryRestored: 'Recovery copy restored after an unexpected stop — save it to keep it',
+  search: 'Find',
+  searchPlaceholder: 'Find in the workbook',
+  searchNext: 'Next',
+  searchClose: 'Close the search field',
+  searchNoResult: 'No result',
+  searchWrapped: 'restarted from the top',
 };
 
 const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };

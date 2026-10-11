@@ -1,0 +1,194 @@
+/**
+ * Every axis of a cell style, through the grid.
+ *
+ * The file layer has its own tests, and it carries whatever the model holds. The
+ * grid sits between the model and that layer, rebuilding the document from a
+ * snapshot of what it can show — and Univer can show less than the model carries.
+ * A style property this conversion forgets is therefore lost by the most ordinary
+ * action there is: open a file, type in a cell that carries it, save.
+ *
+ * Two rules are pinned here. What Univer can express travels in both directions.
+ * What it cannot is kept from the model's own record when the grid reports the
+ * style it was given — and that rule must not freeze the formatting either: a
+ * style the user really changed wins.
+ */
+
+import { LocaleType, type ICellData, type IWorkbookData } from '@univerjs/core';
+import {
+  createEmptyWorkbook,
+  internStyle,
+  resolveStyle,
+  setCellValue,
+  type CellStyleModel,
+  type WorkbookModel,
+} from '@cellforge/model';
+import { describe, expect, it } from 'vitest';
+
+import { fromUniverWorkbook, toUniverStyle, toUniverWorkbook } from '../src/univer-adapter.js';
+
+/**
+ * Mounts a workbook holding one styled cell in a snapshot.
+ *
+ * @param style Style of cell `A1`.
+ * @returns The workbook and the snapshot the grid would hold.
+ */
+function mounted(style: CellStyleModel): { workbook: WorkbookModel; snapshot: IWorkbookData; sheetId: string } {
+  const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+  const sheet = workbook.sheets[0]!;
+  setCellValue(sheet, 'A1', 'valeur');
+  sheet.cells.get('A1')!.s = internStyle(workbook.styles, style);
+  const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+  return { workbook, snapshot, sheetId: sheet.id };
+}
+
+/**
+ * Reads the cell of a snapshot, since every test edits it.
+ *
+ * @param snapshot Snapshot to read.
+ * @param sheetId Sheet holding the cell.
+ * @returns The cell record.
+ */
+function cellOf(snapshot: IWorkbookData, sheetId: string): ICellData {
+  return snapshot.sheets[sheetId]!.cellData![0]![0]!;
+}
+
+/**
+ * Reads the style cell `A1` ends up with after the grid gave the document back.
+ *
+ * @param style Style before the grid.
+ * @param edit Change the grid made, standing in for what a user does.
+ * @returns The resolved style that came back.
+ */
+function styleAfterTheGrid(style: CellStyleModel, edit: (cell: ICellData) => void = () => undefined): CellStyleModel {
+  const { workbook, snapshot, sheetId } = mounted(style);
+  edit(cellOf(snapshot, sheetId));
+  const back = fromUniverWorkbook(snapshot, { previous: workbook });
+  const sheet = back.sheets[0]!;
+  return resolveStyle(back, sheet.cells.get('A1')?.s);
+}
+
+describe('what the grid is shown', () => {
+  it('names the diagonal edges the way the grid does', () => {
+    // The other direction of the same rule, and the one a user sees: a model can
+    // keep a diagonal without the grid ever drawing one, because the style that
+    // was not sent is also the style that never moved — which is why the
+    // conversion is asserted on what the grid is handed rather than only on what
+    // comes back.
+    const shown = toUniverStyle({
+      border: { diagonal: { style: 'thin', color: 'FF00FF00' }, diagonalUp: true, diagonalDown: true },
+    });
+
+    expect(shown?.bd?.tl_br).toMatchObject({ s: 1 });
+    expect(shown?.bd?.bl_tr).toMatchObject({ s: 1 });
+  });
+
+  it('states shrink to fit and a rotation the two sides encode the same way', () => {
+    expect(toUniverStyle({ alignment: { shrinkToFit: true } })?.stf).toBe(1);
+    expect(toUniverStyle({ alignment: { textRotation: 45 } })?.tr).toEqual({ a: 45 });
+    expect(toUniverStyle({ alignment: { textRotation: 255 } })?.tr).toEqual({ a: 0, v: 1 });
+    // What the two sides do not encode the same way is not guessed at, and is kept
+    // by the model instead.
+    expect(toUniverStyle({ alignment: { textRotation: 135 } })?.tr).toBeUndefined();
+  });
+});
+
+describe('what the grid can show travels both ways', () => {
+  it('carries the font, the number format, and the plain sides of a border', () => {
+    const style: CellStyleModel = {
+      font: { name: 'Arial', size: 14, bold: true, italic: true, underline: true, strike: true, color: 'FF123456' },
+      border: { top: { style: 'dashed', color: 'FF111111' }, left: { style: 'thick', color: 'FF444444' } },
+      numFmt: '#,##0.00',
+    };
+
+    expect(styleAfterTheGrid(style)).toMatchObject(style);
+  });
+
+  it('carries a diagonal border and the direction it runs in', () => {
+    // Univer names the direction in the edge (`tl_br`, `bl_tr`); Excel puts it in
+    // a flag beside the edge. Reading one as the other is what stops a diagonal
+    // from disappearing the first time someone types in the cell.
+    const style: CellStyleModel = {
+      border: { diagonal: { style: 'thin', color: 'FF00FF00' }, diagonalUp: true, diagonalDown: true },
+    };
+    const back = styleAfterTheGrid(style);
+
+    expect(back.border?.diagonal).toMatchObject({ style: 'thin', color: 'FF00FF00' });
+    expect(back.border?.diagonalUp).toBe(true);
+    expect(back.border?.diagonalDown).toBe(true);
+  });
+
+  it('keeps a diagonal while the user changes something else in the grid', () => {
+    // The ordinary edit: somebody makes the cell bold. The diagonal was not what
+    // they touched, so it has to come back — which it only can if the grid was
+    // handed it in the first place.
+    const style: CellStyleModel = {
+      border: { diagonal: { style: 'thin', color: 'FF00FF00' }, diagonalUp: true },
+    };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.s = { ...(cell.s as Record<string, unknown>), bl: 1 } as ICellData['s'];
+    });
+
+    expect(back.font?.bold).toBe(true);
+    expect(back.border?.diagonal?.style).toBe('thin');
+    expect(back.border?.diagonalUp).toBe(true);
+  });
+
+  it('carries shrink to fit, a rotation, and stacked text', () => {
+    expect(styleAfterTheGrid({ alignment: { shrinkToFit: true } }).alignment?.shrinkToFit).toBe(true);
+    expect(styleAfterTheGrid({ alignment: { textRotation: 45 } }).alignment?.textRotation).toBe(45);
+    expect(styleAfterTheGrid({ alignment: { textRotation: 255 } }).alignment?.textRotation).toBe(255);
+  });
+});
+
+describe('what the grid cannot show is kept from the model', () => {
+  it('keeps a pattern fill and its background colour when a value is typed', () => {
+    // Univer states one background colour and no pattern: adopting the style it
+    // hands back would flatten the fill of every cell anyone edits.
+    const style: CellStyleModel = { fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' } };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.v = 'modifié';
+    });
+
+    expect(back.fill).toEqual({ pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' });
+  });
+
+  it('keeps an indent and a reading order it has no control for', () => {
+    const style: CellStyleModel = { alignment: { horizontal: 'left', indent: 2, readingOrder: 2 } };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.v = 'modifié';
+    });
+
+    expect(back.alignment?.indent).toBe(2);
+    expect(back.alignment?.readingOrder).toBe(2);
+  });
+
+  it('keeps a rotation the two sides do not encode the same way', () => {
+    // Excel writes the counter-clockwise quarter turn as 0–90 and the other way as
+    // 91–180; this conversion carries the first and refuses to guess the second,
+    // so the model keeps it instead of the grid flattening it.
+    const back = styleAfterTheGrid({ alignment: { textRotation: 135 } }, (cell) => {
+      cell.v = 'modifié';
+    });
+
+    expect(back.alignment?.textRotation).toBe(135);
+  });
+});
+
+describe('a style the user changed wins', () => {
+  it('adopts the background the grid reports', () => {
+    const style: CellStyleModel = { fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' } };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.s = { bg: { rgb: '#FF0000' } };
+    });
+
+    expect(back.fill).toEqual({ pattern: 'solid', fgColor: 'FFFF0000' });
+  });
+
+  it('adopts a bold the grid reports', () => {
+    const back = styleAfterTheGrid({}, (cell) => {
+      cell.s = { bl: 1 };
+    });
+
+    expect(back.font?.bold).toBe(true);
+  });
+});

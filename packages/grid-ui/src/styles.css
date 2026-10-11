@@ -77,6 +77,38 @@ body {
   min-height: var(--cf-status-height);
 }
 
+.cf-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  flex: 0 0 auto;
+  background: var(--cf-surface-raised);
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-search-input {
+  flex: 0 1 320px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--cf-border);
+  border-radius: 6px;
+  background: var(--cf-surface);
+  color: var(--cf-text);
+  font: inherit;
+}
+
+.cf-search-input:focus {
+  border-color: var(--cf-accent);
+  outline: none;
+}
+
+.cf-search-status {
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--cf-text-muted);
+}
+
 .cf-strip {
   display: flex;
   align-items: flex-start;

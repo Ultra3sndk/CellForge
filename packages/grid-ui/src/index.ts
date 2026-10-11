@@ -6,15 +6,40 @@
  */
 
 export { AppShell, type AppShellProps } from './AppShell.js';
+export { editsDocument } from './commands.js';
 export { CellForgeGrid, type CellForgeGridProps, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
 export { copyFor, localeFromLanguages, type GridCopy, type GridLocale } from './i18n.js';
 export {
-  argbToHex,
+  differences,
+  digestOf,
+  digestSheet,
+  short,
+  type Digest,
+  type DigestEntry,
+} from './model-digest.js';
+export {
+  displayTextOf,
+  findAll,
+  findNext,
+  type FindMatch,
+  type FindOptions,
+  type FindPosition,
+  type FindResult,
+} from './search.js';
+export {
   charactersToPixels,
-  fromUniverWorkbook,
-  hexToArgb,
   pixelsToCharacters,
   pixelsToPoints,
   pointsToPixels,
+  roundingFor,
+  SIZE_ROUNDING_CHARACTERS,
+  SIZE_ROUNDING_POINTS,
+  withinRounding,
+  type SizeUnit,
+} from './sizes.js';
+export {
+  argbToHex,
+  fromUniverWorkbook,
+  hexToArgb,
   toUniverWorkbook,
 } from './univer-adapter.js';

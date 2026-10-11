@@ -17,7 +17,14 @@ import '@univerjs/sheets/facade';
 import { createEmptyWorkbook, type WorkbookModel } from '@cellforge/model';
 import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 
+import { editsDocument } from './commands.js';
 import { copyFor, type GridLocale } from './i18n.js';
+import {
+  findNext as searchDocument,
+  type FindOptions,
+  type FindPosition,
+  type FindResult,
+} from './search.js';
 import {
   serializeClipboardHtml,
   serializeClipboardText,
@@ -53,6 +60,15 @@ export interface GridHandle {
   setActiveCellValue(text: string): void;
   /** Reads the active cell as text, preferring its formula. */
   getActiveCellText(): string;
+  /**
+   * Finds the next cell whose displayed text matches and selects it.
+   *
+   * @param query Text being sought.
+   * @param options Case and whole-cell settings.
+   * @param from Cell the search starts after; omitted to start at the top.
+   * @returns The match and its rank, or `undefined` when nothing matches.
+   */
+  findNext(query: string, options?: FindOptions, from?: FindPosition): FindResult | undefined;
   undo(): void;
   redo(): void;
   /** Reports whether the document changed since the last load or save. */
@@ -121,6 +137,18 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
 
     univerAPI.createWorkbook(toUniverWorkbook(model, { locale, appVersion: propsRef.current.appVersion }));
 
+    // The document says which sheet it opens on, and the snapshot a workbook is
+    // created from has no field for it: without this, a file whose active tab is
+    // the third comes back showing the first, and the next save records that. The
+    // command that shows a sheet is one the document does not count as an edit,
+    // so this leaves the document clean.
+    const opened = univerAPI.getActiveWorkbook();
+    const active = model.sheets[model.activeSheet];
+    const activeSheet = active === undefined ? undefined : opened?.getSheetBySheetId(active.id);
+    if (opened !== undefined && opened !== null && activeSheet !== undefined && activeSheet !== null) {
+      opened.setActiveSheet(activeSheet);
+    }
+
     // The grid reports a selection only once the user touches it, which would
     // leave the reference box and the status bar empty until the first click.
     // The selection it starts with is published here instead.
@@ -130,8 +158,11 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     }
 
     const subscriptions = [
-      univerAPI.getActiveWorkbook()?.onCommandExecuted(() => {
-        if (dirtyRef.current) return;
+      // Not every executed command is an edit: moving the selection, scrolling,
+      // and showing another sheet are not, and counting them would mark a
+      // document as modified as soon as it is clicked. See `commands.ts`.
+      univerAPI.getActiveWorkbook()?.onCommandExecuted((command) => {
+        if (dirtyRef.current || !editsDocument(command.id)) return;
         dirtyRef.current = true;
         propsRef.current.onDirtyChange(true);
       }),
@@ -186,6 +217,22 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         if (typeof formula === 'string' && formula !== '') return formula;
         const value = range.getValue();
         return value === null || value === undefined ? '' : String(value);
+      },
+      findNext(query, options, from) {
+        const model = this.readWorkbook();
+        if (model === undefined) return undefined;
+        const found = searchDocument(model, query, options ?? {}, from);
+        if (found === undefined) return undefined;
+        // Selecting the match is the whole point of the search: a match the user
+        // cannot see is a message, not a result. Univer is asked to switch sheets
+        // first, because a range on a sheet nobody is looking at cannot be shown.
+        const workbook = apiRef.current?.getActiveWorkbook();
+        const worksheet = workbook?.getSheetBySheetId(found.match.sheetId);
+        if (workbook !== undefined && workbook !== null && worksheet !== undefined && worksheet !== null) {
+          workbook.setActiveSheet(worksheet);
+          worksheet.getRange(found.match.row, found.match.col).activate();
+        }
+        return found;
       },
       undo() {
         void apiRef.current?.undo();
