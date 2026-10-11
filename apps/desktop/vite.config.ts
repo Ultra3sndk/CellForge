@@ -8,10 +8,22 @@
  * package.
  */
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+
+/**
+ * Version of the application being built.
+ *
+ * Read from the manifest, which is also what names the installers and what
+ * electron-builder stamps on them: the interface says the version of the package
+ * it came in, and there is one place to change it.
+ */
+const { version } = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8'),
+) as { version: string };
 
 const packageAliases = [
   // Must precede the package alias: Vite matches aliases as string prefixes, so
@@ -28,6 +40,9 @@ export default defineConfig({
   // Relative asset URLs, because the packaged application loads the page from disk.
   base: './',
   plugins: [react()],
+  define: {
+    __CELLFORGE_VERSION__: JSON.stringify(version),
+  },
   resolve: {
     alias: packageAliases.map(([name, relativePath]) => ({
       find: name,

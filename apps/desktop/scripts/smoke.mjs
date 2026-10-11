@@ -7,6 +7,10 @@
  * shell, the preload bridge, and the grid actually load outside the development
  * server.
  *
+ * With `CELLFORGE_SMOKE_APP` naming a packaged executable, the same check runs
+ * against the artifact instead of the sources, and nothing is rebuilt — see
+ * `application.mjs`.
+ *
  * Windows Electron binaries write nothing to a parent console, so the launch
  * stages are collected in a log file and printed once the process is gone.
  */
@@ -15,9 +19,8 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import electronPath from 'electron';
+import { applicationArguments, applicationExecutable, buildApplication } from './application.mjs';
 
-const appDirectory = fileURLToPath(new URL('..', import.meta.url));
 const profileDirectory = fileURLToPath(new URL('../.cache/smoke-profile', import.meta.url));
 const logPath = fileURLToPath(new URL('../.cache/smoke.log', import.meta.url));
 
@@ -31,17 +34,12 @@ function printLog() {
   }
 }
 
-const built = spawn(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url))], {
-  cwd: appDirectory,
-  stdio: 'inherit',
-});
-const buildStatus = await new Promise((resolve) => built.on('exit', resolve));
-if (buildStatus !== 0) process.exit(buildStatus ?? 1);
+await buildApplication();
 
 mkdirSync(profileDirectory, { recursive: true });
 rmSync(logPath, { force: true });
 
-const child = spawn(electronPath, [appDirectory, '--smoke-test'], {
+const child = spawn(applicationExecutable(), applicationArguments(['--smoke-test']), {
   stdio: 'inherit',
   env: {
     ...process.env,

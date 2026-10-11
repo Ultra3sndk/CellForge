@@ -1,9 +1,16 @@
 /**
  * electron-builder configuration.
  *
- * Only `dist/` and the manifest are packaged: the renderer is a self-contained
- * bundle, and the main process needs nothing but Electron itself, so no
- * dependency tree has to be shipped with the application.
+ * Only `dist/` and the manifest are packaged. The renderer is a self-contained
+ * bundle and the main process needs nothing but Electron itself, so the
+ * application has no runtime dependency: every package it is built from is a
+ * build input, which is why they are declared under `devDependencies` and why
+ * nothing from `node_modules` is shipped.
+ *
+ * Source maps are built and kept out of the package: they are what a crash report
+ * is read with, and they carry the original sources, which do not belong in what
+ * a user installs. `scripts/package.mjs` audits the archive after building and
+ * fails when either slips back in.
  *
  * Icons and signing identities are intentionally absent. Windows and macOS
  * require a certificate to avoid a SmartScreen or Gatekeeper warning, and that
@@ -19,7 +26,10 @@ export default {
     output: 'release',
     buildResources: 'build',
   },
-  files: ['dist/**/*', 'package.json'],
+  // `node_modules` is excluded rather than merely not declared: electron-builder
+  // ships it by default, whatever `dependencies` says, and an application built
+  // from bundles needs none of it.
+  files: ['dist/**/*', '!dist/**/*.map', '!node_modules/**/*', 'package.json'],
   asar: true,
   win: {
     target: [

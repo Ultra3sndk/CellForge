@@ -9,20 +9,21 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:recovery": "node scripts/recovery-smoke.mjs",
+    "smoke:roundtrip": "node scripts/roundtrip-smoke.mjs",
+    "smoke:find": "node scripts/find-smoke.mjs",
+    "smoke:model": "node scripts/model-smoke.mjs",
+    "smoke:packaged": "node scripts/packaged-smoke.mjs",
     "start": "electron .",
-    "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
+    "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.test.json",
     "package:win": "node scripts/package.mjs win",
     "package:mac": "node scripts/package.mjs mac",
     "package:linux": "node scripts/package.mjs linux"
   },
-  "dependencies": {
+  "devDependencies": {
     "@cellforge/grid-ui": "workspace:*",
     "@cellforge/model": "workspace:*",
     "@cellforge/xlsx-io": "workspace:*",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4"
-  },
-  "devDependencies": {
     "@types/node": "^22.20.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -30,6 +31,8 @@
     "electron": "^44.7.0",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.27.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "typescript": "^6.0.3",
     "vite": "^8.3.4"
   }
