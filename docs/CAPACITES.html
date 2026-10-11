@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>CellForge — ce que l'application fait, ce qu'elle ne fait pas</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 16mm 15mm 18mm 15mm;
+      }
+      :root {
+        --ink: #1c2530;
+        --muted: #5a6b7c;
+        --line: #d7dee6;
+        --accent: #1f4e79;
+        --yes: #1c6b4a;
+        --no: #a33a3a;
+        --soft: #f4f7fa;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        font-size: 10.5pt;
+        line-height: 1.45;
+        color: var(--ink);
+      }
+      header { border-bottom: 2px solid var(--accent); padding-bottom: 6mm; margin-bottom: 7mm; }
+      h1 { font-size: 21pt; margin: 0 0 2mm; color: var(--accent); letter-spacing: -0.2pt; }
+      .subtitle { font-size: 11.5pt; color: var(--muted); margin: 0 0 3mm; }
+      .meta { font-size: 9pt; color: var(--muted); }
+      h2 {
+        font-size: 13.5pt;
+        color: var(--accent);
+        margin: 8mm 0 2.5mm;
+        padding-bottom: 1mm;
+        border-bottom: 1px solid var(--line);
+        break-after: avoid;
+      }
+      h3 { font-size: 11pt; margin: 5mm 0 1.5mm; break-after: avoid; }
+      p { margin: 0 0 2.5mm; }
+      ul { margin: 0 0 3mm; padding-left: 5mm; }
+      li { margin-bottom: 1mm; }
+      table { width: 100%; border-collapse: collapse; margin: 0 0 4mm; font-size: 9.5pt; }
+      th, td { text-align: left; vertical-align: top; padding: 1.6mm 2mm; border-bottom: 1px solid var(--line); }
+      th { background: var(--soft); font-size: 9pt; text-transform: uppercase; letter-spacing: 0.3pt; color: var(--muted); }
+      td:first-child { width: 38%; font-weight: 600; }
+      .two { display: flex; gap: 6mm; }
+      .two > section { flex: 1; }
+      .yes h3 { color: var(--yes); }
+      .no h3 { color: var(--no); }
+      .note { background: var(--soft); border-left: 3px solid var(--accent); padding: 2.5mm 3mm; margin: 0 0 4mm; font-size: 9.5pt; }
+      .breaking { break-before: page; }
+      code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9pt; background: var(--soft); padding: 0.3mm 1mm; border-radius: 2px; }
+      pre { background: var(--soft); padding: 2.5mm 3mm; font-size: 8.5pt; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+      footer { margin-top: 8mm; border-top: 1px solid var(--line); padding-top: 3mm; font-size: 8.5pt; color: var(--muted); }
+      .tag { font-size: 8.5pt; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>CellForge — ce que l'application fait, et ce qu'elle ne fait pas</h1>
+      <p class="subtitle">Tableur desktop pour fichiers <code>.xlsx</code> : lecture, édition, enregistrement fidèle.</p>
+      <p class="meta">
+        Version 0.1.0 · macOS, vérifié sur ce poste · 11 octobre 2026<br />
+        Ce document dit ce qui a été <strong>mesuré</strong> et ce qui ne l'a pas été. Il ne promet rien d'autre.
+      </p>
+    </header>
+
+    <h2>En une page</h2>
+    <div class="two">
+      <section class="yes">
+        <h3>Ce qu'elle fait</h3>
+        <ul>
+          <li>Ouvre <code>.xlsx</code> et <code>.xlsm</code>, enregistre <code>.xlsx</code>, importe et exporte du <code>.csv</code>.</li>
+          <li>Édite valeurs, formules, styles, structure : tout ce qu'un tableur ordinaire demande au quotidien.</li>
+          <li>Conserve <strong>sans les comprendre</strong> la mise en forme conditionnelle, la validation, la protection, les graphiques, images, tableaux croisés, commentaires, liens — à l'octet près.</li>
+          <li>Rattrape le travail non enregistré après un plantage (copie toutes les 20 s).</li>
+          <li>Prévient, à l'ouverture et à l'enregistrement, de tout ce qu'un fichier contient et qu'un enregistrement ne gardera pas.</li>
+          <li>Parle français et anglais : fenêtre, menu, dialogues, avertissements.</li>
+        </ul>
+      </section>
+      <section class="no">
+        <h3>Ce qu'elle ne fait pas</h3>
+        <ul>
+          <li><strong>Elle ne calcule pas.</strong> Les valeurs en cache sont conservées et le fichier demande à Excel de recalculer.</li>
+          <li><strong>Elle n'écrit pas de macros.</strong> Un classeur macro est enregistré en copie <code>.xlsx</code>, l'original reste intact.</li>
+          <li>Elle ne modifie pas la MFC, la validation, la protection, ni les graphiques, images, TCD et tableaux : elle les transporte tels quels.</li>
+          <li>Elle ne garde pas les couleurs de thème, les remplissages dégradés, le texte enrichi à l'intérieur d'une cellule — et elle le dit.</li>
+          <li>Pas de cloud, pas de collaboration, pas de version web ni mobile.</li>
+          <li>Installeurs Windows et Linux, signature des binaires : non faits, et ce document explique pourquoi.</li>
+        </ul>
+      </section>
+    </div>
+
+    <h2>1. Ouvrir, enregistrer, ne rien perdre</h2>
+    <table>
+      <tr><td>Formats</td><td>Ouvre <code>.xlsx</code> et <code>.xlsm</code>. Enregistre toujours en <code>.xlsx</code>. Importe <code>.csv</code>, <code>.txt</code>, <code>.tsv</code> ; exporte en <code>.csv</code> (UTF-8 avec marque d'ordre des octets, repli code page).</td></tr>
+      <tr><td>Écriture</td><td>Toujours atomique : fichier temporaire, synchronisation sur disque, renommage. Un plantage au mauvais moment ne laisse jamais un classeur à moitié écrit, et le document précédent survit à une écriture impossible.</td></tr>
+      <tr><td>Classeur macro</td><td>Un <code>.xlsm</code> n'est <strong>jamais</strong> écrasé : l'enregistrement écrit une copie <code>.xlsx</code> et le dit avant. Les macros ne sont pas conservées — cette version ne sait pas les écrire.</td></tr>
+      <tr><td>Travail non enregistré</td><td>Copie de secours toutes les 20 secondes, journal avec manifeste, reprise au lancement suivant. Le plantage est rejoué en entier par un contrôle automatique.</td></tr>
+      <tr><td>Confort</td><td>Dix fichiers récents, géométrie de fenêtre mémorisée, annuler/rétablir, recherche (bouclage, casse), presse-papiers en TSV et en HTML.</td></tr>
+    </table>
+
+    <h2>2. Données et formules</h2>
+    <ul>
+      <li>Texte, nombres, booléens, erreurs (<code>#DIV/0!</code>, <code>#N/A</code>, <code>#SPILL!</code>…), cellules vides mises en forme.</li>
+      <li>Formules, y compris matricielles et <strong>dynamiques</strong> (le marqueur de débordement est lu et réécrit).</li>
+      <li>Formats numériques standards et personnalisés ; le format de la <em>cellule</em> l'emporte sur celui de son style, comme le format le prévoit.</li>
+    </ul>
+    <div class="note">
+      <strong>Le calcul appartient à Excel.</strong> L'application n'a pas de moteur de formules : elle conserve les valeurs en cache et écrit le drapeau « recalcul complet » pour qu'Excel recalcule à l'ouverture. Une formule modifiée ici n'est donc recalculée qu'à ce moment-là.
+    </div>
+
+    <h2>3. Styles</h2>
+    <table>
+      <tr><td>Polices</td><td>Nom, taille, gras, italique, souligné, barré, couleur.</td></tr>
+      <tr><td>Remplissages</td><td>Unis, et <strong>à motif</strong> avec ses deux couleurs.</td></tr>
+      <tr><td>Bordures</td><td>Tous les styles de trait (fin, pointillé, double, épais…), et la <strong>bordure diagonale avec son sens</strong>.</td></tr>
+      <tr><td>Alignements</td><td>Horizontal, vertical, renvoi à la ligne, et les alignements « exotiques » (<code>justify</code>, <code>distributed</code>, <code>centerContinuous</code>, <code>fill</code>).</td></tr>
+      <tr><td>Mise en forme fine</td><td>Rotation du texte, retrait, ajustement à la largeur, ordre de lecture.</td></tr>
+    </table>
+
+    <h2>4. Structure et présentation</h2>
+    <ul>
+      <li>Plusieurs feuilles, leur ordre, leurs noms, leur visibilité (visible, masquée, très masquée), l'onglet ouvert et la couleur des onglets.</li>
+      <li>Largeurs de colonnes et hauteurs de lignes, y compris les dimensions par défaut ; lignes et colonnes masquées ; regroupements (lignes et colonnes).</li>
+      <li>Volets figés et volets fractionnés ; position du curseur et sélection, une par volet ; filtre automatique.</li>
+      <li>Réglages de vue et de mise en page : quadrillage, zoom, sens droite-gauche, affichage des zéros, des formules, des en-têtes, mode d'affichage, marges et mise en page.</li>
+      <li>Noms définis (portée classeur ou feuille) et propriétés du document : titre, sujet, auteur, dernier modificateur, mots-clés, description, dates de création et de modification.</li>
+    </ul>
+
+    <h2>5. Ce qu'elle garde sans le comprendre</h2>
+    <p>
+      Ces éléments ne sont pas éditables dans l'application, mais un enregistrement ne les abîme pas : ils sont recopiés
+      <strong>à l'octet près</strong>, avec la déclaration de type et la relation qui les rendent atteignables. Une partie
+      présente dans le fichier mais nommée par rien serait ignorée de tout lecteur : c'est précisément ce que cette
+      mécanique évite.
+    </p>
+    <table>
+      <tr><td>Mise en forme conditionnelle</td><td>Avec les formats différentiels qu'elle nomme.</td></tr>
+      <tr><td>Validation de données, protection de feuille</td><td>Listes déroulantes, règles de saisie, protection — conservées telles quelles.</td></tr>
+      <tr><td>Graphiques, images, formes, dessins</td><td>Parties du fichier recopiées, et la référence qui les nomme restaurée.</td></tr>
+      <tr><td>Tableaux croisés dynamiques</td><td>La table est nommée depuis la feuille, le cache depuis le classeur : les deux références sont restaurées.</td></tr>
+      <tr><td>Commentaires, liens hypertexte, liaisons externes</td><td>Idem, y compris les cibles de relation absolues.</td></tr>
+      <tr><td>Éléments et parties inconnus</td><td>Tout ce que l'écrivain ne produit pas est transporté tel quel, avec ses déclarations de type.</td></tr>
+    </table>
+
+    <h2>6. L'interface</h2>
+    <ul>
+      <li>Grille (Univer, rendu canvas), barre de formule, onglets de feuilles, thème clair et sombre.</li>
+      <li>Français et anglais : la langue du système est lue une fois, le français par défaut.</li>
+      <li>Un avertissement de compatibilité liste, dans la langue de la fenêtre, ce que le fichier contenait et ce qu'un enregistrement ne gardera pas — à l'ouverture comme à l'enregistrement.</li>
+    </ul>
+
+    <h2 class="breaking">7. Ce qu'elle ne fait pas</h2>
+
+    <h3>Par conception — et c'est annoncé</h3>
+    <table>
+      <tr><td>Calcul des formules</td><td>Pas de moteur : les valeurs en cache sont conservées, Excel recalcule à l'ouverture.</td></tr>
+      <tr><td>Macros VBA</td><td>Jamais écrites : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n'écrit pas. Un classeur macro est enregistré en copie <code>.xlsx</code>.</td></tr>
+      <tr><td>Format strict (ISO 29500)</td><td>Lu sans difficulté, réécrit au format de transition — une conversion, donc signalée.</td></tr>
+      <tr><td>Couleurs de thème</td><td>Ramenées à la couleur par défaut : le fichier ne porte aucune valeur hexadécimale pour elles.</td></tr>
+      <tr><td>Remplissages dégradés</td><td>Ramenés à un aplat.</td></tr>
+      <tr><td>Texte enrichi</td><td>Le formatage à l'intérieur d'une cellule est ramené au texte : le modèle porte une chaîne par cellule.</td></tr>
+      <tr><td>Chaîne de calcul</td><td>Abandonnée : c'est un cache que toute édition invalide et qu'Excel reconstruit.</td></tr>
+      <tr><td>Format par défaut d'une ligne ou d'une colonne</td><td><strong>Signalé, non conservé</strong> : il nomme un format par un index dans une table qui est réécrite à chaque enregistrement.</td></tr>
+      <tr><td>Fichiers chiffrés</td><td>Un classeur protégé par mot de passe n'est pas un fichier ZIP : l'application ne l'ouvre pas.</td></tr>
+      <tr><td>Autres formats</td><td>Pas de <code>.xls</code> (binaire ancien), <code>.ods</code>, ni <code>.xlsb</code>.</td></tr>
+    </table>
+    <p class="tag">
+      Deux réductions de police — <code>family</code>, <code>scheme</code>, <code>charset</code> — sont abandonnées
+      <strong>sans avertissement</strong>, et c'est délibéré : Excel les écrit sur la quasi-totalité des classeurs, ils n'ont
+      aucun effet visible tant que le nom et la taille sont là, et un avertissement présent à chaque ouverture n'avertit plus de rien.
+    </p>
+
+    <h3>Ce que la grille affiche en moins que le fichier ne contient</h3>
+    <p>
+      La grille n'a pas de motif de remplissage, pas de couleur de fond distincte, pas de retrait, et n'encode la rotation que
+      dans un sens. Deux règles s'appliquent, et elles sont vérifiées : ce qu'elle sait afficher voyage dans les deux sens ;
+      ce qu'elle ne sait pas afficher est <strong>gardé depuis l'enregistrement du modèle</strong> tant que personne ne touche
+      au style — un style réellement modifié par l'utilisateur gagne.
+    </p>
+
+    <h3>Ce qui n'existe pas encore</h3>
+    <table>
+      <tr><td>Installeurs Windows et Linux</td><td>Configurés, jamais construits : ils demandent leur propre système, et il n'y a ni CI (aucun dépôt distant) ni Wine ni Docker sur ce poste. Le <code>.dmg</code> macOS, lui, se construit et est vérifié.</td></tr>
+      <tr><td>Signature des binaires</td><td><strong>Décision prise : non.</strong> Sans certificat Apple ni Authenticode, Gatekeeper et SmartScreen avertissent au premier lancement. C'est écrit, pas oublié.</td></tr>
+      <tr><td>Icône</td><td>Provisoire : une icône de dossier bleue générique. La remplacer ne demande que de déposer un PNG au même endroit.</td></tr>
+      <tr><td>Cloud, collaboration, web, mobile</td><td>Rien de tout cela : c'est une application de bureau locale, sans compte et sans réseau.</td></tr>
+    </table>
+
+    <h3>Limites d'échelle</h3>
+    <p>
+      Une feuille va jusqu'à <strong>16 384 colonnes × 1 048 576 lignes</strong>. Mesuré sur ce poste : 80 000 cellules
+      s'écrivent en environ 200 ms et se relisent en 300 ms ; 160 000 en 360 ms et 630 ms. Un classeur réel de 927 Ko à
+      quatre feuilles s'ouvre sans difficulté.
+    </p>
+
+    <h2>8. Ce qui est mesuré, et ce qui ne l'est pas</h2>
+    <table>
+      <tr><th>Vérification</th><th>Résultat</th></tr>
+      <tr><td>Suite de tests</td><td><strong>585 tests</strong>, tous verts, sur 49 fichiers : modèle, dates, styles, structure, lecture, écriture, grille, interface, fichiers, menu, paquet.</td></tr>
+      <tr><td>Vingt et un classeurs réels <span class="tag">(vos fichiers)</span></td><td>Trois enregistrements successifs sans perte non annoncée ; ouverts dans la vraie grille et rendus champ par champ ; paquet audité de l'extérieur.</td></tr>
+      <tr><td>Lecteur indépendant</td><td><strong>184 attentes</strong> relues par openpyxl, et le sens inverse : openpyxl écrit, l'application lit.</td></tr>
+      <tr><td>Contrôles de fumée</td><td>Cinq : démarrage, récupération après plantage, aller-retour disque, recherche, document riche à travers la grille — plus les cinq rejoués contre <strong>l'application empaquetée</strong>.</td></tr>
+      <tr><td>Paquet</td><td>Archive auditée : 90 fichiers, 11,9 Mo, aucune carte source, aucun <code>node_modules</code>. L'application déclare son icône et la porte.</td></tr>
+      <tr><td>Audit extérieur du paquet</td><td>Chaque partie déclarée, chaque déclaration vivante, chaque relation résolue, fichier relisible par openpyxl. Il a trouvé quatre défauts, corrigés.</td></tr>
+    </table>
+    <div class="note">
+      <strong>Ce qui n'est pas mesuré, et qui est écrit comme tel :</strong>
+      <ul>
+        <li><strong>Excel rouvrant un fichier que nous avons écrit.</strong> Excel est installé sur ce poste, mais il est
+          sandboxé et n'ouvre aucun document hors de son conteneur ; trois voies ont été essayées. Un double-clic humain
+          suffirait à le mesurer.</li>
+        <li><strong>Les installeurs Windows et Linux</strong>, jamais construits (voir plus haut).</li>
+        <li><strong>La CI</strong> : le workflow existe et rejoue les mêmes commandes, mais il n'a jamais tourné — la décision
+          est de tout garder local.</li>
+        <li><strong>« Compatible » se définit sur vos vingt et un fichiers</strong>, pas sur des milliers : c'est cette mesure-là
+          qui compte, et elle est rejouable à tout moment.</li>
+      </ul>
+    </div>
+
+    <h2>9. Les avertissements que vous verrez</h2>
+    <table>
+      <tr><th>Ce que le fichier contient</th><th>Ce que l'application en dit</th></tr>
+      <tr><td>Couleur prise dans le thème</td><td>Ramenée à la couleur par défaut, pour les formats qu'une cellule utilise réellement.</td></tr>
+      <tr><td>Remplissage dégradé</td><td>Ramené à un aplat.</td></tr>
+      <tr><td>Soulignement double, exposant, indice</td><td>Ramenés à ce que le modèle porte.</td></tr>
+      <tr><td>Formatage à l'intérieur d'une cellule</td><td>Ramené à du texte.</td></tr>
+      <tr><td>Format par défaut d'une ligne ou d'une colonne</td><td>Non conservé : les cellules sans format à elles s'afficheront sans lui.</td></tr>
+      <tr><td>Chaîne de calcul</td><td>Non recopiée : cache qu'Excel reconstruit.</td></tr>
+      <tr><td>Macros VBA</td><td>Non conservées ; le fichier d'origine n'est pas écrasé.</td></tr>
+      <tr><td>Classeur au format strict</td><td>Réécrit au format de transition.</td></tr>
+    </table>
+
+    <h2>Comment le vérifier vous-même</h2>
+    <pre>pnpm test                      # la suite entière
+pnpm typecheck                 # les paquets et les harnais
+pnpm --filter @cellforge/desktop smoke:corpus     # vos classeurs, ouverts dans la grille
+pnpm --filter @cellforge/desktop smoke:packaged   # les contrôles contre le binaire livré
+.cache/venv/bin/python tools/xlsx-verify/verify_corpus.py .cache/verify/corpus fixtures/private --self-test</pre>
+    <p class="tag">
+      Les détails — ce qui est conservé, réduit ou abandonné, et comment chaque chose est mesurée — sont dans
+      <code>docs/COMPATIBILITY.md</code>, <code>ARCHITECTURE.md</code>, <code>ROADMAP.md</code> et <code>DISTRIBUTION.md</code>.
+      Ce document en est le résumé lisible, pas la source.
+    </p>
+
+    <footer>
+      CellForge 0.1.0 — document engendré depuis <code>docs/CAPACITES.html</code>, lui-même écrit à partir des mesures du
+      dépôt. Les chiffres cités sont ceux des sorties d'outils, pas des estimations.
+    </footer>
+  </body>
+</html>
