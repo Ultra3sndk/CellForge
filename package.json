@@ -15,6 +15,8 @@
     "typecheck": "pnpm -r --no-bail typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
+    "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl",
+    "verify:xlsx": "vitest run tools/xlsx-verify/test/independent-reader.test.ts",
     "package:win": "pnpm --filter @cellforge/desktop package:win",
     "package:mac": "pnpm --filter @cellforge/desktop package:mac",
     "package:linux": "pnpm --filter @cellforge/desktop package:linux"
