@@ -1,77 +1,33 @@
 /**
- * Application menu.
+ * Application menu: installation.
  *
- * Labels are French, the application's first locale. Keeping the whole menu in
- * one place is what will let a later phase swap the strings for locale
- * dictionaries without touching the commands themselves.
+ * The menu itself is described in `menu-template.ts`; this module is the part that
+ * needs Electron, and it does nothing but hand the description over.
+ *
+ * The recent-files submenu is rebuilt whenever the list changes, because a menu
+ * is a snapshot: entries added after `Menu.setApplicationMenu` would never
+ * appear.
  */
 
-import { Menu, type MenuItemConstructorOptions } from 'electron';
+import { Menu } from 'electron';
 
-import type { MenuCommand } from '../shared/ipc.cjs';
-
-const isMac = process.platform === 'darwin';
+import type { CommandMessage, MenuCommand, RecentFile } from '../shared/ipc.cjs';
+import { applicationMenu, type MenuLocale, type SendCommand } from './menu-template.js';
 
 /**
  * Installs the application menu.
  *
  * @param send Delivers a command to the window's user interface.
+ * @param recentFiles Recently opened workbooks, most recent first.
+ * @param locale Locale the labels are rendered in.
  */
-export function installApplicationMenu(send: (command: MenuCommand) => void): void {
-  const template: MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const }] : []),
-    {
-      label: 'Fichier',
-      submenu: [
-        { label: 'Nouveau classeur', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
-        { label: 'Ouvrir…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
-        { type: 'separator' },
-        { label: 'Enregistrer', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
-        { label: 'Enregistrer sous…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('save-as') },
-        { type: 'separator' },
-        { label: 'Importer un CSV…', click: () => send('import-csv') },
-        { label: 'Exporter en CSV…', click: () => send('export-csv') },
-        { type: 'separator' },
-        isMac ? { role: 'close', label: 'Fermer la fenêtre' } : { role: 'quit', label: 'Quitter' },
-      ],
-    },
-    {
-      label: 'Édition',
-      submenu: [
-        { label: 'Annuler', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
-        { label: 'Rétablir', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: () => send('redo') },
-        { type: 'separator' },
-        { role: 'cut', label: 'Couper' },
-        { role: 'copy', label: 'Copier' },
-        { role: 'paste', label: 'Coller' },
-        { type: 'separator' },
-        { label: 'Rechercher…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
-        { role: 'selectAll', label: 'Tout sélectionner' },
-      ],
-    },
-    {
-      label: 'Affichage',
-      submenu: [
-        { role: 'reload', label: 'Recharger' },
-        { role: 'toggleDevTools', label: 'Outils de développement' },
-        { type: 'separator' },
-        { role: 'resetZoom', label: 'Taille réelle' },
-        { role: 'zoomIn', label: 'Agrandir' },
-        { role: 'zoomOut', label: 'Réduire' },
-        { type: 'separator' },
-        { role: 'togglefullscreen', label: 'Plein écran' },
-      ],
-    },
-    {
-      label: 'Fenêtre',
-      submenu: [
-        { role: 'minimize', label: 'Réduire' },
-        { role: 'zoom', label: 'Agrandir la fenêtre' },
-        { type: 'separator' },
-        { role: 'front', label: 'Tout ramener au premier plan' },
-      ],
-    },
-  ];
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+export function installApplicationMenu(
+  send: SendCommand,
+  recentFiles: readonly RecentFile[] = [],
+  locale: MenuLocale = 'fr',
+): void {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(send, recentFiles, locale)));
 }
+
+/** Exposed so the menu can be rebuilt with a command the caller already sends. */
+export type { CommandMessage, MenuCommand, RecentFile, SendCommand };

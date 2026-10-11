@@ -20,6 +20,9 @@ export const IPC = {
   importCsv: 'cellforge:import-csv',
   exportCsv: 'cellforge:export-csv',
   recentFiles: 'cellforge:recent-files',
+  autosave: 'cellforge:autosave',
+  recoverDocument: 'cellforge:recover-document',
+  discardRecovery: 'cellforge:discard-recovery',
   confirmDiscard: 'cellforge:confirm-discard',
   closeWindow: 'cellforge:close-window',
   setDocumentState: 'cellforge:set-document-state',
@@ -74,10 +77,30 @@ export interface RecentFile {
   openedAt: string;
 }
 
+/** A recovery copy the renderer asks the main process to keep. */
+export interface AutosaveRequest {
+  /** Path the document was last saved to, when it has one. */
+  documentPath?: string;
+  /** Base name shown to the user. */
+  name: string;
+  /** Content as it stands now. */
+  bytes: Uint8Array;
+}
+
+/** A recovery copy a previous run left behind. */
+export interface RecoveredDocument {
+  name: string;
+  documentPath?: string;
+  /** When the copy was taken, ISO 8601. */
+  savedAt: string;
+  bytes: Uint8Array;
+}
+
 /** Commands the main process pushes to the user interface, mostly from menus. */
 export type MenuCommand =
   | 'new'
   | 'open'
+  | 'open-recent'
   | 'save'
   | 'save-as'
   | 'import-csv'
@@ -85,7 +108,36 @@ export type MenuCommand =
   | 'undo'
   | 'redo'
   | 'find'
-  | 'close-requested';
+  | 'close-requested'
+  /**
+   * Exercises the whole file path — build a document, save it, read it back —
+   * and reports what came back. Only the round-trip smoke test pushes it; it
+   * does nothing a user can reach.
+   */
+  | 'check-roundtrip'
+  /**
+   * Modifies the document and writes a recovery copy of it, which is the first
+   * half of the crash scenario the recovery smoke test plays out.
+   */
+  | 'check-autosave'
+  /** Searches the loaded document and reports where the search landed. */
+  | 'check-find'
+  /** Puts a rich document through the grid and reports what came back. */
+  | 'check-model';
+
+/** A command and the argument it carries, if any. */
+export interface CommandMessage {
+  command: MenuCommand;
+  /** Path an `open-recent` command refers to. */
+  path?: string;
+  /**
+   * Autosave interval the `check-autosave` command asks the interface to use.
+   *
+   * Twenty seconds is the right wait between copies for someone editing, and far
+   * too long for a check that has to watch one happen.
+   */
+  intervalMs?: number;
+}
 
 /** Answer to "this document has unsaved changes". */
 export type DiscardChoice = 'save' | 'discard' | 'cancel';
@@ -110,6 +162,18 @@ export interface CellForgeBridge {
   exportCsv(request: SaveTextRequest): Promise<SaveFileResult>;
   /** Lists recently opened workbooks that still exist. */
   recentFiles(): Promise<RecentFile[]>;
+  /**
+   * Keeps a recovery copy of the document being edited.
+   *
+   * The renderer owns the model, so it is the only side that can produce the
+   * bytes; the main process is the only side that can write them. A failure to
+   * keep a copy must never interrupt editing.
+   */
+  autosave(request: AutosaveRequest): Promise<void>;
+  /** Reads the recovery copy a previous run left behind, when there is one. */
+  recoverDocument(): Promise<RecoveredDocument | null>;
+  /** Forgets the recovery copy, once the document is saved or discarded. */
+  discardRecovery(): Promise<void>;
   /** Asks the user what to do about unsaved changes. */
   confirmDiscard(name: string): Promise<DiscardChoice>;
   /** Reports the current document so the window title and macOS proxy stay accurate. */
@@ -117,7 +181,7 @@ export interface CellForgeBridge {
   /** Closes the window after the renderer has handled a close request. */
   closeWindow(): void;
   /** Subscribes to menu commands; returns an unsubscribe function. */
-  onCommand(listener: (command: MenuCommand) => void): () => void;
+  onCommand(listener: (message: CommandMessage) => void): () => void;
   /**
    * Subscribes to files the system asks the app to open, from a double-clicked
    * `.xlsx` or a second launch with a path argument.

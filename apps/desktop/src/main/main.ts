@@ -23,29 +23,61 @@ import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron';
 
 import {
   IPC,
+  type AutosaveRequest,
   type DiscardChoice,
   type DocumentState,
   type ImportedText,
-  type MenuCommand,
+  type CommandMessage,
   type OpenedFile,
+  type RecoveredDocument,
   type SaveFileRequest,
   type SaveFileResult,
   type SaveTextRequest,
 } from '../shared/ipc.cjs';
 import { readFileBytes, readTextFile, writeFileAtomic, writeTextFile } from './files.js';
 import { installApplicationMenu } from './menu.js';
+import { dialogCopyFor, discardButtons, discardChoiceFrom, DISCARD_CHOICES } from './dialog-copy.js';
+import { menuLocaleFromTag, type MenuLocale } from './menu-template.js';
 import {
   listRecentFiles,
   rememberRecentFile,
   rememberWindowBounds,
   storedWindowBounds,
 } from './preferences.js';
+import { clearRecovery, readRecovery, writeRecovery } from './recovery.js';
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
 const rendererEntry = path.join(currentDirectory, '..', 'renderer', 'index.html');
 const developmentServerUrl = process.env.CELLFORGE_RENDERER_URL;
 const smokeTest = process.argv.includes('--smoke-test');
+
+/**
+ * Interval the autosave check asks the interface to use.
+ *
+ * The timer waits twenty seconds between copies, which is right for a person
+ * editing and hopeless for a check that has to watch one be written.
+ */
+const AUTOSAVE_CHECK_INTERVAL_MS = 500;
+
+/**
+ * Check a launch is asked to run in the interface.
+ *
+ * The renderer owns the writer and the document, so these checks have to run
+ * there; the main process only hands over the arguments and records what they
+ * report. There is one per launch, which is why this is a single value.
+ */
+const smokeCheck: CommandMessage | undefined = (() => {
+  const roundTrip = process.argv.find((argument) => argument.startsWith('--smoke-roundtrip='));
+  if (roundTrip !== undefined) {
+    return { command: 'check-roundtrip', path: roundTrip.slice('--smoke-roundtrip='.length) };
+  }
+  if (process.argv.includes('--smoke-autosave')) {
+    return { command: 'check-autosave', intervalMs: AUTOSAVE_CHECK_INTERVAL_MS };
+  }
+  if (process.argv.includes('--smoke-find')) return { command: 'check-find' };
+  return process.argv.includes('--smoke-model') ? { command: 'check-model' } : undefined;
+})();
 
 /** Window background, painted before the first frame so no white flash appears. */
 const WINDOW_BACKGROUND = '#f6f7f9';
@@ -55,6 +87,18 @@ const BOUNDS_SAVE_DELAY_MS = 500;
 
 /** How long the smoke test waits for the user interface before failing. */
 const SMOKE_TEST_TIMEOUT_MS = Number.parseInt(process.env.CELLFORGE_SMOKE_TIMEOUT_MS ?? '', 10) || 60_000;
+
+/**
+ * Directory holding the recovery journal.
+ *
+ * It lives with the preferences rather than beside the document, which may be on
+ * a read-only share or a disk that has been unplugged.
+ *
+ * @returns Absolute path inside the Electron user-data directory.
+ */
+function recoveryDirectory(): string {
+  return path.join(app.getPath('userData'), 'recovery');
+}
 
 /**
  * File the smoke test appends its progress to.
@@ -86,6 +130,9 @@ let mainWindow: BrowserWindow | undefined;
 let documentState: DocumentState = { dirty: false };
 let allowClose = false;
 let quitRequested = false;
+
+/** Whether a smoke check has already been asked for. */
+let smokeCheckRequested = false;
 let smokeTestTimer: NodeJS.Timeout | undefined;
 
 if (process.env.CELLFORGE_USER_DATA !== undefined) {
@@ -115,8 +162,29 @@ function applyDocumentState(state: DocumentState): void {
  *
  * @param command Command to deliver.
  */
-function sendCommand(command: MenuCommand): void {
-  mainWindow?.webContents.send(IPC.command, command);
+function sendCommand(message: CommandMessage): void {
+  mainWindow?.webContents.send(IPC.command, message);
+}
+
+/**
+ * Rebuilds the application menu so the recent-files list is current.
+ *
+ * A menu is a snapshot: entries added after `Menu.setApplicationMenu` never
+ * appear, so the whole menu is reinstalled whenever the list changes.
+ */
+/**
+ * Locale the application's own chrome is rendered in.
+ *
+ * Read once, from the system: the menu and the native dialogs are objects the
+ * system draws, and the locale they should follow is the one the system states.
+ * It is the same rule the interface uses in the window, which reads the languages
+ * the browser reports — `app.getLocale()` here, `navigator.languages` there, and
+ * the same default of French for anything else.
+ */
+let appLocale: MenuLocale = 'fr';
+
+async function refreshMenu(): Promise<void> {
+  installApplicationMenu(sendCommand, await listRecentFiles(), appLocale);
 }
 
 /**
@@ -129,6 +197,7 @@ function sendCommand(command: MenuCommand): void {
 async function openWorkbook(filePath: string): Promise<OpenedFile> {
   const bytes = await readFileBytes(filePath);
   await rememberRecentFile(filePath);
+  await refreshMenu();
   return { path: filePath, name: path.basename(filePath), bytes };
 }
 
@@ -150,12 +219,13 @@ function requestOpen(filePath: string): void {
 function registerIpc(): void {
   ipcMain.handle(IPC.openFile, async (): Promise<OpenedFile | null> => {
     if (mainWindow === undefined) return null;
+    const copy = dialogCopyFor(appLocale);
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Ouvrir un classeur',
+      title: copy.openWorkbookTitle,
       properties: ['openFile'],
       filters: [
-        { name: 'Classeurs Excel', extensions: ['xlsx', 'xlsm'] },
-        { name: 'Tous les fichiers', extensions: ['*'] },
+        { name: copy.workbookFilter, extensions: ['xlsx', 'xlsm'] },
+        { name: copy.allFilesFilter, extensions: ['*'] },
       ],
     });
     const chosen = result.filePaths[0];
@@ -169,29 +239,60 @@ function registerIpc(): void {
     let target = request.path;
     if (target === undefined) {
       if (mainWindow === undefined) return { canceled: true };
+      const copy = dialogCopyFor(appLocale);
       const result = await dialog.showSaveDialog(mainWindow, {
-        title: 'Enregistrer le classeur',
+        title: copy.saveWorkbookTitle,
         defaultPath: request.suggestedName,
-        filters: [{ name: 'Classeur Excel', extensions: ['xlsx'] }],
+        filters: [{ name: copy.saveWorkbookAsFilter, extensions: ['xlsx'] }],
       });
       if (result.canceled || result.filePath === undefined) return { canceled: true };
       target = result.filePath;
     }
     await writeFileAtomic(target, request.bytes);
     await rememberRecentFile(target);
+    await refreshMenu();
     return { canceled: false, path: target };
   });
 
   ipcMain.handle(IPC.recentFiles, async () => listRecentFiles());
 
+  ipcMain.handle(IPC.autosave, async (_event, request: AutosaveRequest): Promise<void> => {
+    // A recovery copy is a safety net, not a requirement: a profile directory
+    // that cannot be written must not interrupt the editing it protects.
+    try {
+      await writeRecovery(recoveryDirectory(), request);
+    } catch (error) {
+      console.warn(`Autosave failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  ipcMain.handle(IPC.recoverDocument, async (): Promise<RecoveredDocument | null> => {
+    const recovered = await readRecovery(recoveryDirectory());
+    if (recovered === undefined) return null;
+    // Recorded even outside a smoke run: when a user reports that a crash lost
+    // work, the first question is whether a journal was there to find.
+    smokeLog(`CELLFORGE_RECOVERY_FOUND: ${recovered.entry.name}`);
+    return {
+      name: recovered.entry.name,
+      savedAt: recovered.entry.savedAt,
+      bytes: recovered.bytes,
+      ...(recovered.entry.documentPath === undefined ? {} : { documentPath: recovered.entry.documentPath }),
+    };
+  });
+
+  ipcMain.handle(IPC.discardRecovery, async (): Promise<void> => {
+    await clearRecovery(recoveryDirectory());
+  });
+
   ipcMain.handle(IPC.importCsv, async (): Promise<ImportedText | null> => {
     if (mainWindow === undefined) return null;
+    const copy = dialogCopyFor(appLocale);
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Importer un fichier CSV',
+      title: copy.importCsvTitle,
       properties: ['openFile'],
       filters: [
-        { name: 'Fichiers CSV', extensions: ['csv', 'txt', 'tsv'] },
-        { name: 'Tous les fichiers', extensions: ['*'] },
+        { name: copy.csvFilesFilter, extensions: ['csv', 'txt', 'tsv'] },
+        { name: copy.allFilesFilter, extensions: ['*'] },
       ],
     });
     const chosen = result.filePaths[0];
@@ -203,10 +304,11 @@ function registerIpc(): void {
     let target = request.path;
     if (target === undefined) {
       if (mainWindow === undefined) return { canceled: true };
+      const copy = dialogCopyFor(appLocale);
       const result = await dialog.showSaveDialog(mainWindow, {
-        title: 'Exporter en CSV',
+        title: copy.exportCsvTitle,
         defaultPath: request.suggestedName,
-        filters: [{ name: 'Fichier CSV', extensions: ['csv'] }],
+        filters: [{ name: copy.csvFilter, extensions: ['csv'] }],
       });
       if (result.canceled || result.filePath === undefined) return { canceled: true };
       target = result.filePath;
@@ -217,23 +319,32 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.confirmDiscard, async (_event, name: string): Promise<DiscardChoice> => {
     if (mainWindow === undefined) return 'discard';
+    const copy = dialogCopyFor(appLocale);
     const result = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
-      buttons: ['Enregistrer', 'Ne pas enregistrer', 'Annuler'],
-      defaultId: 0,
-      cancelId: 2,
-      message: `Enregistrer les modifications de « ${name} » ?`,
-      detail: 'Vos modifications seront perdues si vous ne les enregistrez pas.',
+      buttons: discardButtons(appLocale),
+      // The buttons and the reading of the answer both come from the same list:
+      // Electron answers with an index, and an index means what the list says it
+      // means.
+      defaultId: DISCARD_CHOICES.indexOf('save'),
+      cancelId: DISCARD_CHOICES.indexOf('cancel'),
+      message: copy.discardMessage(name),
+      detail: copy.discardDetail,
     });
-    if (result.response === 0) return 'save';
-    if (result.response === 1) return 'discard';
-    return 'cancel';
+    return discardChoiceFrom(result.response);
   });
 
   ipcMain.on(IPC.setDocumentState, (event, state: DocumentState) => {
     // Only the window that owns the document may update it.
     if (mainWindow !== undefined && event.sender !== mainWindow.webContents) return;
     applyDocumentState(state);
+    // The first report means the interface is mounted and its command listener is
+    // installed. Sending a check before that would push it into the void — which
+    // is exactly what happened when it was sent on document load.
+    if (smokeCheck !== undefined && !smokeCheckRequested) {
+      smokeCheckRequested = true;
+      sendCommand(smokeCheck);
+    }
     if (smokeTest && smokeTestTimer !== undefined) {
       clearTimeout(smokeTestTimer);
       smokeTestTimer = undefined;
@@ -296,7 +407,7 @@ async function createWindow(): Promise<void> {
     if (boundsTimer !== undefined) clearTimeout(boundsTimer);
     if (allowClose || !documentState.dirty) return;
     event.preventDefault();
-    sendCommand('close-requested');
+    sendCommand({ command: 'close-requested' });
   });
 
   window.on('closed', () => {
@@ -311,6 +422,30 @@ async function createWindow(): Promise<void> {
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
 
+  if (smokeCheck !== undefined) {
+    // Diagnostics for these runs only: without `--smoke-test`, a load failure
+    // would otherwise leave no trace at all.
+    window.webContents.on('did-fail-load', (_event, code, description, url) =>
+      smokeLog(`CELLFORGE_SMOKE_STAGE: smoke check load failed (${code}) ${description} ${url}`),
+    );
+    window.webContents.on('render-process-gone', (_event, details) =>
+      smokeLog(`CELLFORGE_SMOKE_STAGE: smoke check renderer gone (${details.reason})`),
+    );
+  }
+
+  // Forwarded whenever a log is being written, not only under `--smoke-test`: the
+  // round-trip check runs without that flag — it exits before a round trip could
+  // finish — and the console is the only channel the sandboxed interface has to
+  // report what it found.
+  window.webContents.on('console-message', (...args: unknown[]) => {
+    const details = args[1];
+    const message =
+      typeof details === 'object' && details !== null && 'message' in details
+        ? String((details as { message: unknown }).message)
+        : String(args[2] ?? '');
+    smokeLog(`CELLFORGE_SMOKE_STAGE: renderer console: ${message}`);
+  });
+
   if (smokeTest) {
     // When the smoke test fails, these lines are the only evidence of how far the
     // window got, so every stage is reported rather than only the failure.
@@ -321,14 +456,6 @@ async function createWindow(): Promise<void> {
     window.webContents.on('render-process-gone', (_event, details) =>
       smokeLog(`CELLFORGE_SMOKE_STAGE: renderer gone (${details.reason})`),
     );
-    window.webContents.on('console-message', (...args: unknown[]) => {
-      const details = args[1];
-      const message =
-        typeof details === 'object' && details !== null && 'message' in details
-          ? String((details as { message: unknown }).message)
-          : String(args[2] ?? '');
-      smokeLog(`CELLFORGE_SMOKE_STAGE: renderer console: ${message}`);
-    });
 
     smokeTestTimer = setTimeout(() => {
       smokeLog('CELLFORGE_SMOKE_TIMEOUT: the user interface never reported itself ready');
@@ -372,7 +499,7 @@ if (!app.requestSingleInstanceLock()) {
     quitRequested = true;
     if (allowClose || mainWindow === undefined || !documentState.dirty) return;
     event.preventDefault();
-    sendCommand('close-requested');
+    sendCommand({ command: 'close-requested' });
   });
 
   app.on('window-all-closed', () => {
@@ -383,7 +510,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow === undefined) void createWindow();
   });
 
-  installApplicationMenu(sendCommand);
+  await refreshMenu();
   registerIpc();
   void start();
 }
@@ -399,6 +526,7 @@ if (!app.requestSingleInstanceLock()) {
 async function start(): Promise<void> {
   smokeLog('CELLFORGE_SMOKE_STAGE: waiting for the application to be ready');
   await app.whenReady();
+  appLocale = menuLocaleFromTag(app.getLocale());
   smokeLog('CELLFORGE_SMOKE_STAGE: creating the window');
   await createWindow();
   smokeLog('CELLFORGE_SMOKE_STAGE: window created');

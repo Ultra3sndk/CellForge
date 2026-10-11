@@ -13,13 +13,15 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 import {
   IPC,
+  type AutosaveRequest,
   type CellForgeBridge,
+  type CommandMessage,
   type DiscardChoice,
   type DocumentState,
   type ImportedText,
-  type MenuCommand,
   type OpenedFile,
   type RecentFile,
+  type RecoveredDocument,
   type SaveFileRequest,
   type SaveFileResult,
   type SaveTextRequest,
@@ -47,10 +49,13 @@ const bridge: CellForgeBridge = {
   importCsv: () => ipcRenderer.invoke(IPC.importCsv) as Promise<ImportedText | null>,
   exportCsv: (request: SaveTextRequest) => ipcRenderer.invoke(IPC.exportCsv, request) as Promise<SaveFileResult>,
   recentFiles: () => ipcRenderer.invoke(IPC.recentFiles) as Promise<RecentFile[]>,
+  autosave: (request: AutosaveRequest) => ipcRenderer.invoke(IPC.autosave, request) as Promise<void>,
+  recoverDocument: () => ipcRenderer.invoke(IPC.recoverDocument) as Promise<RecoveredDocument | null>,
+  discardRecovery: () => ipcRenderer.invoke(IPC.discardRecovery) as Promise<void>,
   confirmDiscard: (name) => ipcRenderer.invoke(IPC.confirmDiscard, name) as Promise<DiscardChoice>,
   setDocumentState: (state: DocumentState) => ipcRenderer.send(IPC.setDocumentState, state),
   closeWindow: () => ipcRenderer.send(IPC.closeWindow),
-  onCommand: (listener) => subscribe<MenuCommand>(IPC.command, listener),
+  onCommand: (listener) => subscribe<CommandMessage>(IPC.command, listener),
   onOpenRequested: (listener) => subscribe<string>(IPC.openRequest, listener),
 };
 

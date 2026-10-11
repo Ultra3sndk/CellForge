@@ -79,7 +79,7 @@ export async function isReadableFile(target: string): Promise<boolean> {
   }
 }
 
-/** Byte-order mark a UTF-8 text file may start with. */
+/** Byte-order mark a UTF-8 text file starts with. */
 const BYTE_ORDER_MARK = '\uFEFF';
 
 /**
@@ -90,6 +90,11 @@ const BYTE_ORDER_MARK = '\uFEFF';
  * European code page is the fallback. Guessing wrong would turn accents into
  * mojibake, which is why the strict attempt comes first.
  *
+ * The mark itself is removed by the decoder, which is the point of asking for a
+ * decoder rather than reading the bytes by hand: an earlier version stripped it
+ * afterwards, which never did anything, and a test now pins the behaviour that
+ * line was pretending to provide.
+ *
  * @param target Absolute path to read.
  * @returns The file content, without its byte-order mark.
  * @throws Error when the file cannot be read.
@@ -97,11 +102,9 @@ const BYTE_ORDER_MARK = '\uFEFF';
 export async function readTextFile(target: string): Promise<string> {
   const bytes = await readFileBytes(target);
   try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    const text = new TextDecoder('windows-1252').decode(bytes);
-    return text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
+    return new TextDecoder('windows-1252').decode(bytes);
   }
 }
 
