@@ -1,0 +1,265 @@
+/*
+ * CellForge shell styling.
+ *
+ * A single light palette with a dark variant driven by the operating system, so
+ * the application matches the host without a settings screen. Univer paints the
+ * grid itself; these tokens only style the chrome around it.
+ */
+
+:root {
+  --cf-surface: #f6f7f9;
+  --cf-surface-raised: #ffffff;
+  --cf-border: #dfe3e8;
+  --cf-text: #1c1f23;
+  --cf-text-muted: #5b6470;
+  --cf-accent: #1f6feb;
+  --cf-accent-text: #ffffff;
+  --cf-dirty: #e0851f;
+  --cf-header-height: 44px;
+  --cf-formula-height: 36px;
+  --cf-status-height: 26px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cf-surface: #1b1d21;
+    --cf-surface-raised: #24272c;
+    --cf-border: #34383f;
+    --cf-text: #e8eaed;
+    --cf-text-muted: #9aa3b1;
+    --cf-accent: #4c8dff;
+    --cf-accent-text: #0b1220;
+    --cf-dirty: #e0a44a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--cf-text);
+  background: var(--cf-surface);
+  overflow: hidden;
+}
+
+.cf-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.cf-header {
+  flex: 0 0 auto;
+  min-height: var(--cf-header-height);
+}
+
+.cf-formula-bar {
+  flex: 0 0 auto;
+  min-height: var(--cf-formula-height);
+}
+
+.cf-grid-host {
+  flex: 1 1 auto;
+}
+
+.cf-status {
+  flex: 0 0 auto;
+  min-height: var(--cf-status-height);
+}
+
+.cf-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--cf-border);
+  font-size: 12px;
+}
+
+.cf-strip-notice {
+  background: color-mix(in srgb, var(--cf-accent) 12%, var(--cf-surface-raised));
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cf-strip-warning {
+  background: color-mix(in srgb, var(--cf-dirty) 16%, var(--cf-surface-raised));
+}
+
+.cf-strip-warning ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cf-strip-warning li {
+  margin: 2px 0;
+}
+
+.cf-strip-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 12px;
+  background: var(--cf-surface-raised);
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cf-logo {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--cf-accent);
+  color: var(--cf-accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.cf-document {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-dirty {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cf-dirty);
+}
+
+.cf-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cf-button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--cf-border);
+  border-radius: 6px;
+  background: var(--cf-surface-raised);
+  color: var(--cf-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cf-button:hover {
+  border-color: var(--cf-accent);
+}
+
+.cf-button-primary {
+  background: var(--cf-accent);
+  border-color: var(--cf-accent);
+  color: var(--cf-accent-text);
+  font-weight: 600;
+}
+
+.cf-formula-bar {
+  display: grid;
+  grid-template-columns: 96px 24px 1fr;
+  align-items: center;
+  background: var(--cf-surface-raised);
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-reference {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border-right: 1px solid var(--cf-border);
+  color: var(--cf-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-reference-value {
+  font-weight: 600;
+  color: var(--cf-text);
+}
+
+.cf-formula-sign {
+  display: grid;
+  place-items: center;
+  color: var(--cf-text-muted);
+  font-style: italic;
+}
+
+.cf-formula-input {
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--cf-text);
+  font: inherit;
+  font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  outline: none;
+}
+
+.cf-formula-input:focus {
+  background: color-mix(in srgb, var(--cf-accent) 8%, transparent);
+}
+
+.cf-grid-host {
+  position: relative;
+  min-height: 0;
+}
+
+.cf-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.cf-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 12px;
+  background: var(--cf-surface-raised);
+  border-top: 1px solid var(--cf-border);
+  color: var(--cf-text-muted);
+}
+
+.cf-status-metrics {
+  display: flex;
+  gap: 16px;
+}
+
+.cf-status-metrics strong {
+  color: var(--cf-text);
+  font-variant-numeric: tabular-nums;
+}

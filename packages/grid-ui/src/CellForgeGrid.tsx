@@ -1,0 +1,411 @@
+/**
+ * The Univer-backed grid.
+ *
+ * This module is the only place that knows about Univer. It exposes a small
+ * handle — load a model, read a model back, undo, redo — so the application
+ * shell and the document model never depend on the grid library, which is what
+ * keeps a future canvas grid replaceable.
+ */
+
+import { CellValueType, LocaleType, type ICellData, type IWorkbookData } from '@univerjs/core';
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
+import PresetSheetsCoreFrFR from '@univerjs/preset-sheets-core/locales/fr-FR';
+import PresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
+import { createUniver, mergeLocales, type FUniver } from '@univerjs/presets';
+import '@univerjs/preset-sheets-core/lib/index.css';
+import '@univerjs/sheets/facade';
+import { createEmptyWorkbook, type WorkbookModel } from '@cellforge/model';
+import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+
+import { copyFor, type GridLocale } from './i18n.js';
+import {
+  serializeClipboardHtml,
+  serializeClipboardText,
+  tableFromClipboard,
+  type ClipboardValue,
+} from './clipboard.js';
+import { fromUniverWorkbook, toUniverWorkbook } from './univer-adapter.js';
+
+/** Aggregates the status bar shows for the current selection. */
+export interface SelectionSummary {
+  /** A1 notation of the selection, for example `A1:C4`. */
+  a1: string;
+  count: number;
+  numericCount: number;
+  sum: number;
+  average: number;
+}
+
+/** Imperative surface the application shell drives the grid through. */
+export interface GridHandle {
+  /** Replaces the displayed document with a model. */
+  loadWorkbook(model: WorkbookModel): void;
+  /**
+   * Reads the current document back into a model.
+   *
+   * Reading is not saving: the document stays modified until
+   * {@link GridHandle.markSaved} says the bytes reached their file.
+   */
+  readWorkbook(): WorkbookModel | undefined;
+  /** Records that the document as it stands has been persisted. */
+  markSaved(): void;
+  /** Writes a value or a formula into the active cell. */
+  setActiveCellValue(text: string): void;
+  /** Reads the active cell as text, preferring its formula. */
+  getActiveCellText(): string;
+  undo(): void;
+  redo(): void;
+  /** Reports whether the document changed since the last load or save. */
+  isDirty(): boolean;
+}
+
+/** Props of {@link CellForgeGrid}. */
+export interface CellForgeGridProps {
+  /** Locale of the shell and of the grid chrome. */
+  locale: GridLocale;
+  /** Application version stamped on the document. */
+  appVersion: string;
+  /** Called once the grid is mounted and reports itself usable. */
+  onReady(handle: GridHandle): void;
+  /** Called whenever the selection changes, with the aggregates to display. */
+  onSelectionChange(summary: SelectionSummary | undefined): void;
+  /** Called on the first edit after a load or a save. */
+  onDirtyChange(dirty: boolean): void;
+}
+
+/** Number of cells above which the status bar stops aggregating. */
+const SELECTION_AGGREGATE_LIMIT = 200_000;
+
+/**
+ * Renders the spreadsheet grid.
+ *
+ * @param props Locale, version, and callbacks used to drive the grid.
+ * @returns The grid container.
+ */
+export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const apiRef = useRef<FUniver | undefined>(undefined);
+  const disposerRef = useRef<(() => void) | undefined>(undefined);
+  const modelRef = useRef<WorkbookModel | undefined>(undefined);
+  const dirtyRef = useRef(false);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  /** Mounts a fresh Univer instance holding the given document. */
+  const mount = useCallback((model: WorkbookModel) => {
+    const container = containerRef.current;
+    if (container === undefined || container === null) return;
+    disposerRef.current?.();
+    container.replaceChildren();
+
+    const locale = propsRef.current.locale === 'en' ? LocaleType.EN_US : LocaleType.FR_FR;
+    const { univer, univerAPI } = createUniver({
+      locale,
+      locales: {
+        [LocaleType.FR_FR]: mergeLocales(PresetSheetsCoreFrFR),
+        [LocaleType.EN_US]: mergeLocales(PresetSheetsCoreEnUS),
+      },
+      presets: [
+        UniverSheetsCorePreset({
+          container,
+          toolbar: true,
+          formulaBar: true,
+          footer: { sheetBar: true, statisticBar: true, zoomSlider: true },
+        }),
+      ],
+    });
+
+    apiRef.current = univerAPI;
+    modelRef.current = model;
+    dirtyRef.current = false;
+
+    univerAPI.createWorkbook(toUniverWorkbook(model, { locale, appVersion: propsRef.current.appVersion }));
+
+    // The grid reports a selection only once the user touches it, which would
+    // leave the reference box and the status bar empty until the first click.
+    // The selection it starts with is published here instead.
+    const initial = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSelection()?.getActiveRange();
+    if (initial !== undefined && initial !== null) {
+      propsRef.current.onSelectionChange(summarize(univerAPI, [initial.getRange()]));
+    }
+
+    const subscriptions = [
+      univerAPI.getActiveWorkbook()?.onCommandExecuted(() => {
+        if (dirtyRef.current) return;
+        dirtyRef.current = true;
+        propsRef.current.onDirtyChange(true);
+      }),
+      univerAPI.getActiveWorkbook()?.onSelectionChange((selections) => {
+        propsRef.current.onSelectionChange(summarize(univerAPI, selections));
+      }),
+    ];
+
+    disposerRef.current = () => {
+      for (const subscription of subscriptions) subscription?.dispose();
+      univer.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const model = modelRef.current ?? createEmptyWorkbook({ firstSheetName: copyFor(propsRef.current.locale).defaultSheetName });
+    mount(model);
+    propsRef.current.onReady({
+      loadWorkbook(next) {
+        mount(next);
+      },
+      readWorkbook() {
+        const book = apiRef.current?.getActiveWorkbook();
+        const snapshot = book?.save();
+        if (snapshot === undefined) return undefined;
+        const activeSheetId = book?.getActiveSheet()?.getSheetId();
+        const model = fromUniverWorkbook(snapshot, {
+          ...(modelRef.current === undefined ? {} : { previous: modelRef.current }),
+          ...(activeSheetId === undefined ? {} : { activeSheetId }),
+        });
+        modelRef.current = model;
+        return model;
+      },
+      markSaved() {
+        dirtyRef.current = false;
+      },
+      setActiveCellValue(text) {
+        const worksheet = apiRef.current?.getActiveWorkbook()?.getActiveSheet();
+        const range = worksheet?.getActiveRange();
+        if (range === undefined || range === null) return;
+        const formula = /^=/.test(text) ? text.slice(1) : undefined;
+        if (formula === undefined) range.setValue(text);
+        else range.setValue({ f: `=${formula}` });
+        dirtyRef.current = true;
+        propsRef.current.onDirtyChange(true);
+      },
+      getActiveCellText() {
+        const range = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getActiveRange();
+        if (range === undefined || range === null) return '';
+        // A formula is what the user expects to see and to be able to edit.
+        const formula = range.getFormula();
+        if (typeof formula === 'string' && formula !== '') return formula;
+        const value = range.getValue();
+        return value === null || value === undefined ? '' : String(value);
+      },
+      undo() {
+        void apiRef.current?.undo();
+      },
+      redo() {
+        void apiRef.current?.redo();
+      },
+      isDirty() {
+        return dirtyRef.current;
+      },
+    });
+    return () => {
+      disposerRef.current?.();
+      disposerRef.current = undefined;
+    };
+  }, [mount]);
+
+  /** Records an edit made through the clipboard. */
+  const markDirty = useCallback((): void => {
+    if (dirtyRef.current) return;
+    dirtyRef.current = true;
+    propsRef.current.onDirtyChange(true);
+  }, []);
+
+  /** Reports whether a clipboard event belongs to the grid rather than another field. */
+  const ownsEvent = useCallback((event: Event): boolean => {
+    const container = containerRef.current;
+    const target = event.target;
+    return container !== null && target instanceof Node && container.contains(target);
+  }, []);
+
+  // Copy and paste are wired here rather than left to the grid library: its own
+  // clipboard path is not reachable from the open-source preset, so the browser
+  // events are handled directly. The handlers sit on the document, in the capture
+  // phase, because that is where the events end up whatever holds the focus; the
+  // container check keeps them off every other text field in the window, the
+  // formula bar included.
+  useEffect(() => {
+    const onCopy = (event: ClipboardEvent, cut: boolean): void => {
+      const book = apiRef.current?.getActiveWorkbook();
+      if (book === undefined || book === null || !ownsEvent(event) || book.isCellEditing()) return;
+      const values = book.getActiveSheet()?.getActiveRange()?.getValues();
+      if (values === undefined || values === null || values.length === 0) return;
+      const rows = clipboardValues(values);
+
+      event.preventDefault();
+      // The grid library listens for the same events on the same node, and its
+      // own representation — display text rather than values — would overwrite
+      // this one.
+      event.stopImmediatePropagation();
+      const text = serializeClipboardText(rows);
+      const html = serializeClipboardHtml(rows);
+      event.clipboardData?.setData('text/plain', text);
+      event.clipboardData?.setData('text/html', html);
+      // The library also writes the clipboard through the asynchronous API, from
+      // a handler that runs before this one; that write resolves after the data
+      // set here, so it is re-asserted once the current task is over.
+      reassertClipboard(text, html);
+      if (cut) {
+        book.getActiveSheet()?.getActiveRange()?.clearContent();
+        markDirty();
+      }
+    };
+
+    const onPaste = (event: ClipboardEvent): void => {
+      const book = apiRef.current?.getActiveWorkbook();
+      if (book === undefined || book === null || !ownsEvent(event) || book.isCellEditing()) return;
+
+      const table = tableFromClipboard({
+        html: event.clipboardData?.getData('text/html'),
+        text: event.clipboardData?.getData('text/plain'),
+      });
+      if (table === undefined || table.length === 0) return;
+
+      const worksheet = book.getActiveSheet();
+      const active = worksheet?.getActiveRange();
+      if (worksheet === undefined || worksheet === null || active === undefined || active === null) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const origin = active.getRange();
+      const width = Math.max(...table.map((row) => row.length));
+      worksheet.getRange(origin.startRow, origin.startColumn, table.length, width).setValues(
+        table.map((row) =>
+          Array.from({ length: width }, (_unused, column): ICellData => {
+            const cell = row[column];
+            if (cell === undefined || cell.value === null || cell.value === undefined) {
+              // A cell the source left empty clears the one it lands on.
+              return cell?.formula === undefined ? {} : { f: cell.formula };
+            }
+            const data: ICellData = { v: cell.value };
+            // A string must say so: the grid would otherwise try to read it as a
+            // number and turn a pasted label into an error.
+            if (typeof cell.value === 'string') data.t = CellValueType.STRING;
+            if (cell.formula !== undefined) data.f = cell.formula;
+            return data;
+          }),
+        ),
+      );
+      markDirty();
+    };
+
+    const copyHandler = (event: Event): void => onCopy(event as ClipboardEvent, false);
+    const cutHandler = (event: Event): void => onCopy(event as ClipboardEvent, true);
+    const pasteHandler = (event: Event): void => onPaste(event as ClipboardEvent);
+
+    // Chromium raises a copy event for a text selection, and a block of cells is
+    // not one, so Ctrl+C and Ctrl+X are turned into the command that does raise
+    // it. Paste needs no such help: a paste event is raised for any focused
+    // element, which is how the handler above receives it.
+    const keyHandler = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'c' && key !== 'x') return;
+      const book = apiRef.current?.getActiveWorkbook();
+      if (book === undefined || book === null || book.isCellEditing() || !ownsEvent(event)) return;
+      event.preventDefault();
+      // The grid library handles the same keystroke and writes a representation
+      // of its own to the clipboard, so the event stops here.
+      event.stopImmediatePropagation();
+      event.stopPropagation();
+      document.execCommand(key === 'c' ? 'copy' : 'cut');
+    };
+
+    document.addEventListener('copy', copyHandler, true);
+    document.addEventListener('cut', cutHandler, true);
+    document.addEventListener('paste', pasteHandler, true);
+    document.addEventListener('keydown', keyHandler, true);
+    return () => {
+      document.removeEventListener('copy', copyHandler, true);
+      document.removeEventListener('cut', cutHandler, true);
+      document.removeEventListener('paste', pasteHandler, true);
+      document.removeEventListener('keydown', keyHandler, true);
+    };
+  }, [markDirty, ownsEvent]);
+
+  return <div className="cf-grid" ref={containerRef} />;
+}
+
+/**
+ * Writes both clipboard representations once more, after the current task.
+ *
+ * A clipboard write is asynchronous, so a write issued before this one can still
+ * land after it. Re-asserting the content in a later task is what makes the
+ * outcome independent of that ordering.
+ *
+ * @param text Tab-separated representation.
+ * @param html HTML representation.
+ */
+function reassertClipboard(text: string, html: string): void {
+  if (typeof ClipboardItem === 'undefined' || navigator.clipboard?.write === undefined) return;
+  setTimeout(() => {
+    void navigator.clipboard
+      .write([
+        new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/html': new Blob([html], { type: 'text/html' }),
+        }),
+      ])
+      .catch(() => {
+        // A clipboard the window may not write to is not worth failing an edit over.
+      });
+  }, 0);
+}
+
+/**
+ * Narrows the grid's cell values to what the clipboard carries.
+ *
+ * Rich text and anything else the clipboard has no representation for becomes an
+ * empty cell rather than a string such as `[object Object]`.
+ *
+ * @param rows Values read from the grid.
+ * @returns The same values, typed for the clipboard.
+ */
+function clipboardValues(rows: readonly (readonly unknown[])[]): ClipboardValue[][] {
+  return rows.map((row) =>
+    row.map((value) =>
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : null,
+    ),
+  );
+}
+
+/**
+ * Computes the aggregates the status bar shows.
+ *
+ * @param api Univer facade, used to read the selected values.
+ * @param selections Ranges the grid reported.
+ * @returns The summary, or `undefined` when nothing is selected.
+ */
+function summarize(api: FUniver, selections: readonly { startRow: number; startColumn: number; endRow: number; endColumn: number }[]): SelectionSummary | undefined {
+  const selection = selections[0];
+  const worksheet = api.getActiveWorkbook()?.getActiveSheet();
+  if (selection === undefined || worksheet === undefined) return undefined;
+
+  const range = worksheet.getRange(
+    selection.startRow,
+    selection.startColumn,
+    selection.endRow - selection.startRow + 1,
+    selection.endColumn - selection.startColumn + 1,
+  );
+  const a1 = range.getA1Notation();
+  if ((selection.endRow - selection.startRow + 1) * (selection.endColumn - selection.startColumn + 1) > SELECTION_AGGREGATE_LIMIT) {
+    return { a1, count: 0, numericCount: 0, sum: 0, average: 0 };
+  }
+
+  let count = 0;
+  let numericCount = 0;
+  let sum = 0;
+  for (const row of range.getValues() ?? []) {
+    for (const value of row ?? []) {
+      if (value === null || value === undefined || value === '') continue;
+      count += 1;
+      if (typeof value === 'number') {
+        numericCount += 1;
+        sum += value;
+      }
+    }
+  }
+  return { a1, count, numericCount, sum, average: numericCount === 0 ? 0 : sum / numericCount };
+}
+
+/** Snapshot shape accepted by the facade, exported for tests and tooling. */
+export type { IWorkbookData };

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+lib/
+coverage/
+release/
+.cache/
+*.tsbuildinfo
+.vite/
+.DS_Store
+Thumbs.db
+
+# Real-world workbooks used as a private compatibility corpus; never committed.
+fixtures/private/

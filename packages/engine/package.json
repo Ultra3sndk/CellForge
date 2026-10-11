@@ -1,0 +1,16 @@
+{
+  "name": "@cellforge/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contrat du moteur de calcul et protocole du worker",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cellforge/model": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

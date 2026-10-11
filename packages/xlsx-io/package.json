@@ -1,0 +1,18 @@
+{
+  "name": "@cellforge/xlsx-io",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lecture, ecriture et preservation des classeurs .xlsx (isomorphe navigateur / Node)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cellforge/model": "workspace:*",
+    "fflate": "^0.8.2",
+    "xlsx-format": "^2.4.5"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

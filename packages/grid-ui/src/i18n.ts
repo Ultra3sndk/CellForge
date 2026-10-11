@@ -1,0 +1,144 @@
+/**
+ * User-visible copy of the grid shell, in the two locales the application ships.
+ *
+ * Copy lives here rather than beside the components so that adding a locale is a
+ * data change, and so a missing translation is a type error rather than an
+ * English string leaking into a French interface.
+ */
+
+/** Locales the application ships. */
+export type GridLocale = 'fr' | 'en';
+
+/** Every string the grid shell renders. */
+export interface GridCopy {
+  untitled: string;
+  open: string;
+  save: string;
+  saveAs: string;
+  newWorkbook: string;
+  formulaBarPlaceholder: string;
+  cellReference: string;
+  sheetLabel: string;
+  statusSum: string;
+  statusAverage: string;
+  statusCount: string;
+  statusSelection: string;
+  statusEmpty: string;
+  loading: string;
+  defaultSheetName: string;
+  openFailed: string;
+  saveFailed: string;
+  unsupportedFile: string;
+  ready: string;
+  /** Header chrome. */
+  unsavedChanges: string;
+  dismiss: string;
+  compatibility: string;
+  /** CSV import and export. */
+  importCsv: string;
+  exportCsv: string;
+  csvImportTitle: string;
+  csvExportTitle: string;
+  csvImported: string;
+  csvExported: string;
+  csvImportFailed: string;
+  csvExportFailed: string;
+  csvEmptySheet: string;
+  csvUnresolved: string;
+}
+
+const FRENCH: GridCopy = {
+  untitled: 'Sans titre',
+  open: 'Ouvrir',
+  save: 'Enregistrer',
+  saveAs: 'Enregistrer sous',
+  newWorkbook: 'Nouveau',
+  formulaBarPlaceholder: 'Saisissez une valeur ou une formule',
+  cellReference: 'Référence',
+  sheetLabel: 'Feuille',
+  statusSum: 'Somme',
+  statusAverage: 'Moyenne',
+  statusCount: 'Nombre',
+  statusSelection: 'Sélection',
+  statusEmpty: 'Prêt',
+  loading: 'Chargement…',
+  defaultSheetName: 'Feuille1',
+  openFailed: "Ce fichier n'a pas pu être ouvert",
+  saveFailed: "Ce fichier n'a pas pu être enregistré",
+  unsupportedFile: 'Format non pris en charge',
+  ready: 'Prêt',
+  unsavedChanges: 'Modifications non enregistrées',
+  dismiss: 'Masquer',
+  compatibility: 'Compatibilité',
+  importCsv: 'Importer un CSV',
+  exportCsv: 'Exporter en CSV',
+  csvImportTitle: 'Importer un fichier CSV',
+  csvExportTitle: 'Exporter en CSV',
+  csvImported: 'Importé depuis',
+  csvExported: 'Exporté vers',
+  csvImportFailed: "Ce fichier CSV n'a pas pu être importé",
+  csvExportFailed: "Ce fichier CSV n'a pas pu être exporté",
+  csvEmptySheet: 'Cette feuille est vide : il n’y a rien à exporter.',
+  csvUnresolved: 'Formules sans résultat calculé, exportées vides',
+};
+
+const ENGLISH: GridCopy = {
+  untitled: 'Untitled',
+  open: 'Open',
+  save: 'Save',
+  saveAs: 'Save as',
+  newWorkbook: 'New',
+  formulaBarPlaceholder: 'Type a value or a formula',
+  cellReference: 'Reference',
+  sheetLabel: 'Sheet',
+  statusSum: 'Sum',
+  statusAverage: 'Average',
+  statusCount: 'Count',
+  statusSelection: 'Selection',
+  statusEmpty: 'Ready',
+  loading: 'Loading…',
+  defaultSheetName: 'Sheet1',
+  openFailed: 'That file could not be opened',
+  saveFailed: 'That file could not be saved',
+  unsupportedFile: 'Unsupported format',
+  ready: 'Ready',
+  unsavedChanges: 'Unsaved changes',
+  dismiss: 'Dismiss',
+  compatibility: 'Compatibility',
+  importCsv: 'Import a CSV',
+  exportCsv: 'Export as CSV',
+  csvImportTitle: 'Import a CSV file',
+  csvExportTitle: 'Export as CSV',
+  csvImported: 'Imported from',
+  csvExported: 'Exported to',
+  csvImportFailed: 'That CSV file could not be imported',
+  csvExportFailed: 'That CSV file could not be exported',
+  csvEmptySheet: 'This sheet is empty: there is nothing to export.',
+  csvUnresolved: 'Formulas with no computed result, exported empty',
+};
+
+const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };
+
+/**
+ * Returns the copy for a locale.
+ *
+ * @param locale Locale to render.
+ * @returns The matching dictionary.
+ */
+export function copyFor(locale: GridLocale): GridCopy {
+  return DICTIONARIES[locale];
+}
+
+/**
+ * Picks the locale matching the operating system, defaulting to French.
+ *
+ * @param languages Languages reported by the host, most preferred first.
+ * @returns The locale to use.
+ */
+export function localeFromLanguages(languages: readonly string[]): GridLocale {
+  for (const language of languages) {
+    if (language.toLowerCase().startsWith('en')) return 'en';
+    if (language.toLowerCase().startsWith('fr')) return 'fr';
+  }
+  return 'fr';
+}

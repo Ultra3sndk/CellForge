@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"],
+    // The preload bridge is a CommonJS file by necessity, because Electron only
+    // loads CommonJS preloads when the renderer is sandboxed.
+    "verbatimModuleSyntax": false
+  },
+  "include": ["src/main/**/*.ts", "src/preload/**/*.cts", "src/shared/**/*.cts"]
+}

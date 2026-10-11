@@ -1,0 +1,13 @@
+{
+  "name": "@cellforge/model",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Modele documentaire du classeur : adresses A1, cellules creuses, feuilles, styles",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

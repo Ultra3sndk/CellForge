@@ -1,0 +1,17 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Dependency install scripts. pnpm blocks them by default, so each one is named
+# with a decision: `esbuild` places the platform binary the preload bundle needs,
+# while the electron-builder extras only fetch tooling for packaging targets this
+# project does not use (Squirrel and .NET installers, protobuf codegen).
+onlyBuiltDependencies:
+  - electron
+  - esbuild
+
+allowBuilds:
+  electron: true
+  esbuild: true
+  electron-winstaller: false
+  protobufjs: false

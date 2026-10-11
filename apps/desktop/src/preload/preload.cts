@@ -1,0 +1,57 @@
+/**
+ * Preload bridge.
+ *
+ * Runs sandboxed, with Node disabled, in the renderer's own context isolation
+ * boundary. It exposes exactly the operations declared in `CellForgeBridge` and
+ * nothing else, so the user interface can never reach the file system directly.
+ *
+ * The file extension is `.cts` on purpose: a sandboxed preload must be
+ * CommonJS, and TypeScript emits `.cjs` for `.cts` sources.
+ */
+
+import { contextBridge, ipcRenderer } from 'electron';
+
+import {
+  IPC,
+  type CellForgeBridge,
+  type DiscardChoice,
+  type DocumentState,
+  type ImportedText,
+  type MenuCommand,
+  type OpenedFile,
+  type RecentFile,
+  type SaveFileRequest,
+  type SaveFileResult,
+  type SaveTextRequest,
+} from '../shared/ipc.cjs';
+
+/**
+ * Subscribes to a main-process event and returns the matching unsubscribe.
+ *
+ * @param channel Channel to listen on.
+ * @param listener Callback receiving the event payload.
+ * @returns A function removing the listener.
+ */
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: unknown, payload: T): void => listener(payload);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.off(channel, handler);
+  };
+}
+
+const bridge: CellForgeBridge = {
+  openFile: () => ipcRenderer.invoke(IPC.openFile) as Promise<OpenedFile | null>,
+  openPath: (filePath) => ipcRenderer.invoke(IPC.openPath, filePath) as Promise<OpenedFile>,
+  saveFile: (request: SaveFileRequest) => ipcRenderer.invoke(IPC.saveFile, request) as Promise<SaveFileResult>,
+  importCsv: () => ipcRenderer.invoke(IPC.importCsv) as Promise<ImportedText | null>,
+  exportCsv: (request: SaveTextRequest) => ipcRenderer.invoke(IPC.exportCsv, request) as Promise<SaveFileResult>,
+  recentFiles: () => ipcRenderer.invoke(IPC.recentFiles) as Promise<RecentFile[]>,
+  confirmDiscard: (name) => ipcRenderer.invoke(IPC.confirmDiscard, name) as Promise<DiscardChoice>,
+  setDocumentState: (state: DocumentState) => ipcRenderer.send(IPC.setDocumentState, state),
+  closeWindow: () => ipcRenderer.send(IPC.closeWindow),
+  onCommand: (listener) => subscribe<MenuCommand>(IPC.command, listener),
+  onOpenRequested: (listener) => subscribe<string>(IPC.openRequest, listener),
+};
+
+contextBridge.exposeInMainWorld('cellforge', bridge);

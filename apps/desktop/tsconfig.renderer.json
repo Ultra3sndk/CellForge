@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["vite/client"],
+    "noEmit": true,
+    // The renderer shares its IPC declaration file with the sandboxed preload,
+    // which is CommonJS; that file cannot use the ES-module export syntax
+    // `verbatimModuleSyntax` demands.
+    "verbatimModuleSyntax": false,
+    "paths": {
+      "@cellforge/model": ["../../packages/model/src/index.ts"],
+      "@cellforge/xlsx-io": ["../../packages/xlsx-io/src/index.ts"],
+      "@cellforge/grid-ui": ["../../packages/grid-ui/src/index.ts"],
+      "@cellforge/engine": ["../../packages/engine/src/index.ts"]
+    }
+  },
+  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx", "src/shared/**/*.cts"]
+}

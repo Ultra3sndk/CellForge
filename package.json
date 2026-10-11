@@ -1,0 +1,27 @@
+{
+  "name": "cellforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tableur desktop multi-OS (Windows 11, macOS, Linux) avec import/export .xlsx fidele",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @cellforge/desktop dev",
+    "build": "pnpm --filter @cellforge/desktop build",
+    "typecheck": "pnpm -r --no-bail typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:win": "pnpm --filter @cellforge/desktop package:win",
+    "package:mac": "pnpm --filter @cellforge/desktop package:mac",
+    "package:linux": "pnpm --filter @cellforge/desktop package:linux"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.3"
+  }
+}
