@@ -13,6 +13,7 @@
     "smoke:roundtrip": "node scripts/roundtrip-smoke.mjs",
     "smoke:find": "node scripts/find-smoke.mjs",
     "smoke:model": "node scripts/model-smoke.mjs",
+    "smoke:corpus": "node scripts/corpus-smoke.mjs",
     "smoke:packaged": "node scripts/packaged-smoke.mjs",
     "start": "electron .",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.test.json",

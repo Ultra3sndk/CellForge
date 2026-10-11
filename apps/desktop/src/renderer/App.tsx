@@ -545,6 +545,39 @@ export function App(): ReactElement {
     }
   }, []);
 
+  // The corpus check: the same comparison as the model check above, on a file the
+  // user actually has. The file layer is measured by `tools/corpus` on those
+  // same files, and the grid on a document written for the occasion — this is the
+  // one that says what the grid does to a real workbook.
+  const checkOpen = useCallback(
+    async (path: string) => {
+      try {
+        const file = await bridge.openPath(path);
+        const { model } = await readWorkbook(file.bytes, { id: `smoke-${file.path}` });
+        applyModel(model, undefined, file.path);
+        await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
+
+        const mounted = handleRef.current?.readWorkbook();
+        if (mounted === undefined) throw new Error('the grid gave no document back');
+        const problems = differences(digestOf(model), digestOf(mounted));
+        if (problems.length > 0) {
+          console.error(
+            `CELLFORGE_SMOKE_OPEN_LOST: ${baseName(file.path)} | ${String(problems.length)} field(s)`
+              + ` | ${problems.slice(0, 3).join(' | ')}`,
+          );
+          return;
+        }
+        console.info(
+          `CELLFORGE_SMOKE_OPEN_OK: ${baseName(file.path)}`
+            + ` | ${String(model.sheets.length)} sheet(s), ${String(Object.keys(digestOf(model)).length)} field(s)`,
+        );
+      } catch (error) {
+        console.error(`CELLFORGE_SMOKE_OPEN_FAILED: ${baseName(path)}: ${messageOf(error)}`);
+      }
+    },
+    [applyModel, bridge],
+  );
+
   const runCommand = useCallback(
     (message: CommandMessage) => {
       switch (message.command) {
@@ -590,6 +623,9 @@ export function App(): ReactElement {
         case 'check-model':
           void checkModel();
           return;
+        case 'check-open':
+          if (message.path !== undefined) void checkOpen(message.path);
+          return;
         case 'find':
           setFindRequest((request) => request + 1);
           return;
@@ -598,9 +634,12 @@ export function App(): ReactElement {
       }
     },
     [
+      applyModel,
+      bridge,
       checkAutosave,
       checkFind,
       checkModel,
+      checkOpen,
       checkRoundTrip,
       closeRequested,
       exportCsv,

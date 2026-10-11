@@ -708,6 +708,19 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       passage une phrase que j'avais rangée dans le dictionnaire du rapport au
       lieu de celui de la fenêtre.
 
+- [x] **La grille sur les fichiers réels** : le dernier étage que rien ne
+      mesurait. `tools/corpus` mesure la couche fichier sur les classeurs réels,
+      `smoke:model` mesure la grille sur un document **écrit pour l'occasion** —
+      et personne ne mesurait ce qu'Univer, qui dessine moins que le modèle ne
+      porte, fait d'un classeur qu'Excel a écrit. Un contrôle de plus
+      (`smoke:corpus`) ouvre chaque fichier de `fixtures/private/` comme un
+      utilisateur l'ouvre, le monte dans une vraie grille, le relit et le compare
+      champ par champ : **les 21 passent**, en trente secondes. Une mutation —
+      l'adaptateur qui cesse de reporter la couleur d'onglet — les fait échouer
+      en nommant la feuille et les deux valeurs
+      (`WiZ_Performance.tabColor: "FFFFFF00" → absent`), ce qui est la seule
+      preuve qui compte pour un harnais.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

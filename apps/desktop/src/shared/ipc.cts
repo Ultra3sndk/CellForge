@@ -123,7 +123,15 @@ export type MenuCommand =
   /** Searches the loaded document and reports where the search landed. */
   | 'check-find'
   /** Puts a rich document through the grid and reports what came back. */
-  | 'check-model';
+  | 'check-model'
+  /**
+   * Opens a file, mounts it in the grid, and reports what the grid gave back.
+   *
+   * The corpus harness measures the file layer on real workbooks and `check-model`
+   * measures the grid on a document written for the occasion; this is the one
+   * that measures the grid on the files a user actually has.
+   */
+  | 'check-open';
 
 /** A command and the argument it carries, if any. */
 export interface CommandMessage {

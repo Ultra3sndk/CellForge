@@ -40,6 +40,7 @@ pnpm --filter @cellforge/desktop smoke:roundtrip   # prouve qu'un document va su
 pnpm --filter @cellforge/desktop smoke:find   # prouve qu'une recherche amène vraiment la sélection sur ses trouvailles
 pnpm --filter @cellforge/desktop smoke:model   # prouve qu'un document riche survit à la vraie grille, chargé puis modifié, champ par champ
 pnpm --filter @cellforge/desktop smoke:packaged   # rejoue les cinq contrôles contre le binaire empaqueté (après pnpm package:mac)
+pnpm --filter @cellforge/desktop smoke:corpus     # ouvre vos classeurs de fixtures/private/ et vérifie que la grille les rend tels quels
 pnpm package:win      # installeur NSIS + portable (idem mac / linux) ; voir docs/DISTRIBUTION.md
 ```
 

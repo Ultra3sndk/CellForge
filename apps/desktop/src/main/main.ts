@@ -76,6 +76,10 @@ const smokeCheck: CommandMessage | undefined = (() => {
     return { command: 'check-autosave', intervalMs: AUTOSAVE_CHECK_INTERVAL_MS };
   }
   if (process.argv.includes('--smoke-find')) return { command: 'check-find' };
+  const openFile = process.argv.find((argument) => argument.startsWith('--smoke-open='));
+  if (openFile !== undefined) {
+    return { command: 'check-open', path: openFile.slice('--smoke-open='.length) };
+  }
   return process.argv.includes('--smoke-model') ? { command: 'check-model' } : undefined;
 })();
 
