@@ -122,6 +122,9 @@ export function createSheet(name: string, options: { visibility?: SheetVisibilit
     rowHeights: new Map(),
     hiddenCols: new Set(),
     hiddenRows: new Set(),
+    rowLevels: new Map(),
+    colLevels: new Map(),
+    preservedElements: new Map(),
     defaultColWidth: DEFAULT_COLUMN_WIDTH,
     defaultRowHeight: DEFAULT_ROW_HEIGHT,
   };
@@ -156,6 +159,8 @@ export function createEmptyWorkbook(
     activeSheet: 0,
     definedNames: [],
     props: {},
+    preservedParts: new Map(),
+    preservedWorkbookElements: new Map(),
   };
 }
 
@@ -537,8 +542,14 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
       rowHeights: new Map(sheet.rowHeights),
       hiddenCols: new Set(sheet.hiddenCols),
       hiddenRows: new Set(sheet.hiddenRows),
+      rowLevels: new Map(sheet.rowLevels),
+      colLevels: new Map(sheet.colLevels),
+      preservedElements: new Map([...sheet.preservedElements].map(([name, parts]) => [name, [...parts]])),
     };
     if (sheet.autoFilter !== undefined) copy.autoFilter = normalizeRange(sheet.autoFilter);
+    if (sheet.preservedRelationships !== undefined) {
+      copy.preservedRelationships = sheet.preservedRelationships.map((entry) => ({ ...entry }));
+    }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
       if (cell.l !== undefined) cellCopy.l = { ...cell.l };
@@ -549,11 +560,27 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
   return {
     id: workbook.id,
     sheets,
-    styles: { cellXfs: workbook.styles.cellXfs.map((style) => ({ ...style })) },
+    styles: {
+      cellXfs: workbook.styles.cellXfs.map((style) => ({ ...style })),
+      preservedElements: new Map([...workbook.styles.preservedElements].map(([name, parts]) => [name, [...parts]])),
+    },
     dateSystem: workbook.dateSystem,
     activeSheet: workbook.activeSheet,
     definedNames: workbook.definedNames.map((name) => ({ ...name })),
     props: { ...workbook.props },
+    // The bytes are shared rather than copied: a clone is a snapshot of the same
+    // document, and duplicating a chart on every keystroke would cost far more
+    // than it protects. Nothing in the application mutates a preserved part.
+    preservedParts: new Map(workbook.preservedParts),
+    ...(workbook.preservedContentTypes === undefined
+      ? {}
+      : { preservedContentTypes: workbook.preservedContentTypes }),
+    preservedWorkbookElements: new Map(
+      [...workbook.preservedWorkbookElements].map(([name, parts]) => [name, [...parts]]),
+    ),
+    ...(workbook.preservedWorkbookRelationships === undefined
+      ? {}
+      : { preservedWorkbookRelationships: workbook.preservedWorkbookRelationships.map((entry) => ({ ...entry })) }),
   };
 }
 

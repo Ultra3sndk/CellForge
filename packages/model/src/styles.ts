@@ -18,7 +18,7 @@ import type { CellStyleModel, StyleTableModel, WorkbookModel } from './types.js'
  * @returns A fresh style table.
  */
 export function createStyleTable(): StyleTableModel {
-  return { cellXfs: [{}] };
+  return { cellXfs: [{}], preservedElements: new Map() };
 }
 
 /**
@@ -54,6 +54,8 @@ export function styleKey(style: CellStyleModel): string {
           edgeKey(style.border.bottom),
           edgeKey(style.border.left),
           edgeKey(style.border.diagonal),
+          style.border.diagonalUp ?? null,
+          style.border.diagonalDown ?? null,
         ],
     style.alignment === undefined
       ? null
@@ -63,6 +65,8 @@ export function styleKey(style: CellStyleModel): string {
           style.alignment.wrapText ?? null,
           style.alignment.textRotation ?? null,
           style.alignment.indent ?? null,
+          style.alignment.shrinkToFit ?? null,
+          style.alignment.readingOrder ?? null,
         ],
     style.numFmt ?? null,
   ]);
@@ -127,6 +131,8 @@ export function cloneStyle(style: CellStyleModel): CellStyleModel {
     if (style.border.bottom !== undefined) border.bottom = { ...style.border.bottom };
     if (style.border.left !== undefined) border.left = { ...style.border.left };
     if (style.border.diagonal !== undefined) border.diagonal = { ...style.border.diagonal };
+    if (style.border.diagonalUp !== undefined) border.diagonalUp = style.border.diagonalUp;
+    if (style.border.diagonalDown !== undefined) border.diagonalDown = style.border.diagonalDown;
     copy.border = border;
   }
   if (style.alignment !== undefined) copy.alignment = { ...style.alignment };

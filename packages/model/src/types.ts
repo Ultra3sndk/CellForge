@@ -118,17 +118,39 @@ export interface BordersModel {
   right?: BorderEdgeModel;
   bottom?: BorderEdgeModel;
   left?: BorderEdgeModel;
+  /**
+   * Diagonal edge.
+   *
+   * The edge alone draws nothing: Excel needs at least one of the two
+   * directions, which is why they are part of the model rather than implied.
+   */
   diagonal?: BorderEdgeModel;
+  /** Draw the diagonal from the bottom-left corner to the top-right one. */
+  diagonalUp?: boolean;
+  /** Draw the diagonal from the top-left corner to the bottom-right one. */
+  diagonalDown?: boolean;
 }
 
-/** Text placement attributes of a style. */
+/**
+ * Text placement attributes of a style.
+ *
+ * Values are the format's own: `horizontal` accepts `general`, `left`,
+ * `center`, `right`, `fill`, `justify`, `centerContinuous`, and `distributed`;
+ * `vertical` accepts `top`, `middle`, `bottom`, `justify`, and `distributed`,
+ * with `middle` standing for the file's `center`.
+ */
 export interface AlignmentModel {
   horizontal?: string;
   vertical?: string;
   wrapText?: boolean;
   /** Degrees, 0-180 or 255 for stacked text. */
   textRotation?: number;
+  /** Indent steps, 0-250; only meaningful for left, right, and distributed. */
   indent?: number;
+  /** Let Excel shrink the text to fit the column instead of clipping it. */
+  shrinkToFit?: boolean;
+  /** 0 for context, 1 for left-to-right, 2 for right-to-left. */
+  readingOrder?: number;
 }
 
 /**
@@ -149,6 +171,15 @@ export interface CellStyleModel {
 /** The workbook-level style table. */
 export interface StyleTableModel {
   cellXfs: CellStyleModel[];
+  /**
+   * Style parts this model does not interpret, kept verbatim.
+   *
+   * A conditional formatting rule points at a differential format held in
+   * `<dxfs>`. Regenerating `styles.xml` without them would leave every preserved
+   * rule pointing at a format that no longer exists — a broken file, which is
+   * worse than a reduced one.
+   */
+  preservedElements: Map<string, string[]>;
 }
 
 /** Worksheet visibility, mirrored from `<sheet state="...">`. */
@@ -176,12 +207,134 @@ export interface SheetModel {
   rowHeights: Map<number, number>;
   hiddenCols: Set<number>;
   hiddenRows: Set<number>;
+  /**
+   * Row index to outline level, for rows inside a collapsible group.
+   *
+   * Level 0 is an ungrouped row and is therefore absent; a stored level is
+   * always 1 or more.
+   */
+  rowLevels: Map<number, number>;
+  /** Column index to outline level, for columns inside a collapsible group. */
+  colLevels: Map<number, number>;
+  /**
+   * Worksheet elements this model does not interpret, kept verbatim.
+   *
+   * Conditional formatting, data validation, and sheet protection have no
+   * representation here — the interface cannot edit them — but dropping them on
+   * save would destroy work the user never touched. They are therefore carried
+   * as raw XML, keyed by the local name of the element, in document order, and
+   * written back unchanged.
+   */
+  preservedElements: Map<string, string[]>;
+  /**
+   * Relationships the file declared for this worksheet.
+   *
+   * A drawing is not referenced from the sheet by name but by relationship id,
+   * so copying the drawing part is not enough: without its relationship the
+   * sheet points at nothing and every reader ignores the drawing. These are
+   * restored so a copied part stays reachable.
+   */
+  preservedRelationships?: PreservedRelationshipModel[];
   autoFilter?: CellRange;
   /** Tab colour as RGB hex. */
   tabColor?: string;
   defaultColWidth: number;
   defaultRowHeight: number;
+  /**
+   * Whether the grid is drawn behind the cells.
+   *
+   * Absent means what the format calls the default, which is to draw it. The
+   * three fields below are view settings: they change nothing about what a
+   * workbook contains, and everything about how it looks when opened — which is
+   * exactly why a save that quietly reset them would be noticed by the person
+   * who set them.
+   */
+  showGridLines?: boolean;
+  /** Display zoom in percent; absent means 100. */
+  zoomScale?: number;
+  /** Whether the sheet runs right to left; absent means left to right. */
+  rightToLeft?: boolean;
+  /** Whether a cell holding zero shows it; absent means the format's default. */
+  showZeros?: boolean;
+  /** Whether a cell shows its formula instead of its result; absent means the result. */
+  showFormulas?: boolean;
+  /** Whether the row and column headers are drawn; absent means they are. */
+  showRowColHeaders?: boolean;
+  /** Which view the file was last looked at in; absent means the ordinary grid. */
+  viewMode?: SheetViewMode;
+  /** Zoom of the ordinary grid view in percent; absent means 100. */
+  zoomScaleNormal?: number;
+  /** Whether every row starts hidden unless it says otherwise; absent means shown. */
+  zeroHeight?: boolean;
+  /** Number of characters a column of default width holds; absent means the format's default. */
+  baseColWidth?: number;
+  /** Whether the default row height was set by hand rather than derived. */
+  customHeight?: boolean;
+  /** Whether the top edge of the sheet carries the thick border. */
+  thickTop?: boolean;
+  /** Whether the bottom edge of the sheet carries the thick border. */
+  thickBottom?: boolean;
+  /**
+   * Where the cursor sat and what was selected, as the file stated it.
+   *
+   * Kept as the file wrote it rather than rebuilt from the grid: the position is
+   * a matter of where someone was looking, it is stated per pane, and a file that
+   * reopens on the cell it was left on is what every other reader expects. The
+   * application does not record its own cursor here, which is written down in
+   * `docs/COMPATIBILITY.md` rather than left to be discovered.
+   */
+  selections?: SelectionModel[];
+  /**
+   * Attributes of `<sheetView>` this model has no name for, kept verbatim.
+   *
+   * The format has more of them than any application models, and Excel keeps
+   * adding them. The ones named above are written from the model; the rest are
+   * carried by name and value, because inventing a field per attribute is a race
+   * that cannot be won, and dropping them is the silent loss this project exists
+   * to avoid.
+   */
+  preservedViewAttributes?: Map<string, string>;
+  /**
+   * A split view, which is not a frozen one.
+   *
+   * A frozen pane keeps rows and columns on screen; a split puts a movable
+   * divider where the user dragged it. The format states the second with
+   * `state="split"` and a position in twentieths of a point, which this model
+   * carries as the file wrote it — no grid shown by this application draws one.
+   */
+  splitPanes?: SplitPanesModel;
 }
+
+/** Where a split view divides a sheet. */
+export interface SplitPanesModel {
+  /** Horizontal split position, in twentieths of a point, when the sheet states one. */
+  x?: number;
+  /** Vertical split position, in twentieths of a point, when the sheet states one. */
+  y?: number;
+  /** Cell the bottom-right pane starts on, in A1 notation. */
+  topLeftCell?: string;
+  /** Pane that has the focus, such as `bottomRight`. */
+  activePane?: string;
+}
+
+/** One selection, as `<selection>` states it. */
+export interface SelectionModel {
+  /** Pane it belongs to, such as `bottomRight`; absent when the sheet has none. */
+  pane?: string;
+  /** Cell the cursor sits on, in A1 notation. */
+  activeCell?: string;
+  /** The areas covered, in A1 notation, as the file lists them. */
+  sqref?: string;
+}
+
+/**
+ * The views a worksheet can be saved in.
+ *
+ * The names are the format's own, minus the ones a spreadsheet cannot show
+ * without a printer or a page setup: `pageLayout` and `pageBreakPreview` are the
+ * two Excel writes, and anything else is left unstated.
+ */
+export type SheetViewMode = 'normal' | 'pageBreakPreview' | 'pageLayout';
 
 /** A workbook- or sheet-scoped defined name. */
 export interface DefinedNameModel {
@@ -203,6 +356,19 @@ export interface DocumentPropsModel {
   modified?: string;
   keywords?: string;
   description?: string;
+}
+
+/**
+ * A relationship a file declared for a worksheet, as the file stated it.
+ *
+ * The element is kept verbatim so the target is written back exactly as it was
+ * written; `partName` is that target resolved against the package, which is what
+ * decides whether the relationship still has something to point at.
+ */
+export interface PreservedRelationshipModel {
+  element: string;
+  partName?: string;
+  external: boolean;
 }
 
 /** A whole workbook. */
@@ -228,4 +394,33 @@ export interface WorkbookModel {
   activeSheet: number;
   definedNames: DefinedNameModel[];
   props: DocumentPropsModel;
+  /**
+   * Archive entries this application cannot produce, kept byte for byte.
+   *
+   * A chart, an image, a pivot cache, or a VBA project is not something the
+   * writer knows how to build; regenerating the package without them would turn
+   * a rich workbook into a clean and empty one. They are carried as they were
+   * read, and copied back unchanged.
+   *
+   * They live in memory for as long as the document is open, which is the price
+   * of fidelity: the writer cannot copy what it was not given.
+   */
+  preservedParts: Map<string, Uint8Array>;
+  /**
+   * Content types the file declared, merged into the ones the writer produces.
+   *
+   * A copied part is only reachable if the package declares its type; Excel
+   * refuses a part it cannot type, so this is what makes the copy worth making.
+   */
+  preservedContentTypes?: string;
+  /**
+   * `workbook.xml` elements this model does not interpret, kept verbatim.
+   *
+   * `<pivotCaches>` and `<externalReferences>` name parts that must survive with
+   * the file: a cache carried in the package but named by nothing is a cache
+   * every reader ignores.
+   */
+  preservedWorkbookElements: Map<string, string[]>;
+  /** Relationships the workbook part declared, for the same reason. */
+  preservedWorkbookRelationships?: PreservedRelationshipModel[];
 }

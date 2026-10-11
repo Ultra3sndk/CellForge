@@ -61,4 +61,35 @@ describe('style table', () => {
     expect(style.font.bold).toBe(true);
     expect(style.border.top.style).toBe('thin');
   });
+
+  it('distinguishes the diagonal from its two directions', () => {
+    const edge = { diagonal: { style: 'thin' } };
+    const up = styleKey({ border: { ...edge, diagonalUp: true } });
+    const down = styleKey({ border: { ...edge, diagonalDown: true } });
+    const both = styleKey({ border: { ...edge, diagonalUp: true, diagonalDown: true } });
+
+    expect(new Set([up, down, both]).size).toBe(3);
+    expect(up).not.toBe(styleKey({ border: edge }));
+  });
+
+  it('distinguishes the alignment attributes the file stores beyond position', () => {
+    const keys = [
+      styleKey({ alignment: { textRotation: 45 } }),
+      styleKey({ alignment: { indent: 1 } }),
+      styleKey({ alignment: { shrinkToFit: true } }),
+      styleKey({ alignment: { readingOrder: 2 } }),
+      styleKey({ alignment: { wrapText: true } }),
+    ];
+
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('copies the diagonal directions so an edit cannot leak back', () => {
+    const style: CellStyleModel = { border: { diagonal: { style: 'thin' }, diagonalUp: true } };
+    const copy = cloneStyle(style);
+    copy.border!.diagonalDown = true;
+
+    expect(style.border!.diagonalDown).toBeUndefined();
+    expect(copy.border!.diagonalUp).toBe(true);
+  });
 });
