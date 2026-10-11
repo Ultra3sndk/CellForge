@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // Same reason as the main process configuration: the shared IPC declaration
+    // is a CommonJS file, which the ES-module export syntax cannot express.
+    "verbatimModuleSyntax": false
+  },
+  "include": ["test/**/*.ts", "src/main/**/*.ts", "src/shared/**/*.cts"]
+}

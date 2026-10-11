@@ -1,0 +1,140 @@
+/**
+ * The crash recovery journal.
+ *
+ * Autosave is only worth having if the copy it leaves behind can actually be
+ * read back, is never mistaken for another document, and does not accumulate
+ * files. These tests use a temporary directory, which the module takes as a
+ * parameter precisely so that it can be exercised without Electron.
+ */
+
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { clearRecovery, readRecovery, writeRecovery } from '../src/main/recovery.js';
+
+/** Directory the tests work in. */
+let directory: string;
+
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'cellforge-recovery-'));
+});
+
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+/**
+ * Encodes text as the bytes a journal would hold.
+ *
+ * @param text Text to encode.
+ * @returns Its bytes.
+ */
+function bytes(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+/**
+ * Lists the journal files a directory holds.
+ *
+ * @returns The `.xlsx` entries, sorted.
+ */
+async function journals(): Promise<string[]> {
+  const entries = await readdir(directory);
+  return entries.filter((name) => name.endsWith('.xlsx')).sort();
+}
+
+describe('recovery journal', () => {
+  it('reads back what it wrote, byte for byte', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('contenu') });
+
+    const recovered = await readRecovery(directory);
+
+    expect(recovered?.entry.name).toBe('Budget.xlsx');
+    expect(new TextDecoder().decode(recovered!.bytes)).toBe('contenu');
+  });
+
+  it('remembers the path the document had, and the moment it was kept', async () => {
+    await writeRecovery(directory, {
+      name: 'Budget.xlsx',
+      documentPath: '/tmp/Budget.xlsx',
+      bytes: bytes('a'),
+      savedAt: '2026-01-02T03:04:05.000Z',
+    });
+
+    const recovered = await readRecovery(directory);
+
+    expect(recovered?.entry.documentPath).toBe('/tmp/Budget.xlsx');
+    expect(recovered?.entry.savedAt).toBe('2026-01-02T03:04:05.000Z');
+  });
+
+  it('reports nothing rather than an error when there is no journal', async () => {
+    expect(await readRecovery(directory)).toBeUndefined();
+  });
+
+  it('reports nothing rather than an error for a corrupt manifest', async () => {
+    await writeFile(path.join(directory, 'recovery.json'), '{ not json');
+
+    expect(await readRecovery(directory)).toBeUndefined();
+  });
+
+  it('reports nothing for a manifest that is not one', async () => {
+    await writeFile(path.join(directory, 'recovery.json'), JSON.stringify({ name: 'sans fichier' }));
+
+    expect(await readRecovery(directory)).toBeUndefined();
+  });
+
+  it('reports nothing when the journal the manifest names has gone', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('a') });
+    const [journal] = await journals();
+    await rm(path.join(directory, journal!), { force: true });
+
+    expect(await readRecovery(directory)).toBeUndefined();
+  });
+
+  it('keeps one journal only, however many times it writes', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('premier') });
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('deuxième') });
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('troisième') });
+
+    expect(await journals()).toHaveLength(1);
+    const recovered = await readRecovery(directory);
+    expect(new TextDecoder().decode(recovered!.bytes)).toBe('troisième');
+  });
+
+  it('forgets both the manifest and the journal', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('a') });
+
+    await clearRecovery(directory);
+
+    expect(await readRecovery(directory)).toBeUndefined();
+    expect(await journals()).toHaveLength(0);
+    expect(await readdir(directory)).toHaveLength(0);
+  });
+
+  it('tolerates being cleared twice', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('a') });
+    await clearRecovery(directory);
+
+    await expect(clearRecovery(directory)).resolves.toBeUndefined();
+  });
+
+  it('creates the directory it is given', async () => {
+    const nested = path.join(directory, 'recovery');
+
+    await writeRecovery(nested, { name: 'Budget.xlsx', bytes: bytes('a') });
+
+    expect((await readRecovery(nested))?.entry.name).toBe('Budget.xlsx');
+  });
+
+  it('writes the manifest after the bytes, so a reader never finds a dangling name', async () => {
+    // The order is what makes the journal crash-safe: reading the manifest and
+    // the journal it names has to be enough, with no third state in between.
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('a') });
+    const manifest = JSON.parse(await readFile(path.join(directory, 'recovery.json'), 'utf8')) as { file: string };
+
+    expect(await journals()).toEqual([manifest.file]);
+  });
+});
