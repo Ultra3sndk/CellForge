@@ -73,9 +73,10 @@ osascript tools/excel/make-fixture.applescript "$PWD/.cache/e2e/source.xlsx"  # 
 pnpm vitest run tools/excel/test/exchange.test.ts     # lit, modifie, écrit
 ```
 
-Sur ce poste, Excel est installé et AppleScript l'atteint, mais les commandes qui
-touchent au document expirent (-1712) : les quatre attentes de ce contrôle n'ont
-donc **pas encore été exécutées**, et `docs/DISTRIBUTION.md` le dit.
+Sur macOS, **la première moitié a tourné** : Excel a écrit le classeur de
+référence et les quatre attentes passent. La seconde — Excel rouvre ce que nous
+avons écrit — reste à faire : Excel est sandboxé et n'ouvre aucun document hors
+de son conteneur. `docs/DISTRIBUTION.md` détaille les trois voies essayées.
 
 Si le téléchargement du binaire Electron est bloqué par une politique locale,
 place le cache dans le dépôt : `electron_config_cache=.cache/electron`.

@@ -669,6 +669,32 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       contrôle existe pour remarquer. La signature, elle, est une décision prise :
       **non** — les installeurs se construiront et avertiront, et c'est écrit.
 
+- [x] **Excel, première moitié** : le harnais d'échange existait depuis la phase 1
+      et **n'avait jamais tourné** — ses quatre attentes étaient écrites à
+      l'aveugle, sur un poste Windows qui n'a jamais été là. Excel est installé
+      ici, et le chemin macOS est désormais écrit : `make-fixture.applescript`
+      produit le classeur de référence par AppleScript, et **les quatre attentes
+      passent** — valeurs, types, formules, erreurs, styles (gras, italique,
+      souligné, barré, remplissages, alignement), fusions, volets figés, largeur,
+      hauteur, et la réécriture des modifications. Deux attentes étaient fausses :
+      le format de nombre (une Excel français écrit `#\ ##,000`, pas ce que la
+      macro demandait) et une largeur de colonne. Elles disent maintenant ce qui
+      est mesuré, et le fixture **vérifie qu'il a écrit un fichier** au lieu de
+      l'annoncer — il l'a annoncé une fois alors que le dossier était vide.
+
+      La seconde moitié — Excel rouvre ce que nous écrivons — **n'a pas pu être
+      mesurée** : Excel est sandboxé et n'ouvre aucun document hors de son
+      conteneur. Trois voies essayées, trois échecs différents, décrits dans
+      `DISTRIBUTION.md` ; la boîte de dialogue qu'il ouvre à la place n'expose
+      aucun contrôle et bloque les commandes suivantes. Le script de vérification
+      est écrit, son en-tête dit qu'il n'est pas exécutable ici, et c'est le
+      prochain point à reprendre sur un poste qui peut ouvrir le fichier.
+
+      Deux limites de plateforme mesurées au passage, écrites dans les scripts :
+      le dictionnaire AppleScript d'Excel n'expose **aucune bordure de plage**
+      (seulement sur les formes et les graphiques), et sa propriété de format de
+      nombre attend la forme invariante là où COM attend la forme localisée.
+
 - [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
       (Linux). Le `.dmg` **se construit** sur ce poste
       (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne

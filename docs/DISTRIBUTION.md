@@ -116,13 +116,28 @@ osascript tools/excel/make-fixture.applescript "$PWD/.cache/e2e/source.xlsx"
 pnpm vitest run tools/excel/test/exchange.test.ts     # lit, modifie, écrit
 ```
 
-Ce poste a Excel (16.113.4) et AppleScript l'atteint : `get version` répond. Mais
-toute commande qui touche au **document** y expire (-1712) — `name of active
-sheet`, `count of worksheets`, la valeur d'une cellule — alors que le classeur
-s'ouvre normalement à l'écran. C'est un état d'Excel que je ne peux ni voir ni
-cliquer ; le script AppleScript est écrit et **pas encore exécuté**, et il est
-annoncé comme tel. Sans le fichier que produit la première commande, les quatre
-tests s'ignorent.
+**La première moitié a tourné** (11/10, macOS, Excel 16.113.4) : Excel a écrit le
+classeur de référence, et **les quatre attentes passent** — valeurs, types,
+formules, styles, structure, et la réécriture des modifications. Deux d'entre
+elles étaient fausses, écrites sans jamais avoir tourné : le format de nombre
+attendu (une Excel français écrit `#\ ##,000` pour ce que la macro demandait) et
+la largeur de colonne. Elles disent maintenant ce qui est mesuré.
+
+**La seconde moitié n'a pas pu tourner ici** : Excel rouvre-t-il ce que nous
+avons écrit ? Excel est **sandboxé** et n'ouvre aucun document hors de son
+conteneur — trois voies essayées, trois échecs différents :
+
+| Voie | Ce qui se passe |
+| --- | --- |
+| `open workbook workbook file name <HFS>` | ouvre la boîte « Ouvrir » et attend un clic |
+| `open (POSIX file …)` | la même boîte, et la fenêtre qu'elle laisse bloque toutes les commandes suivantes |
+| `open -a "Microsoft Excel" <chemin>` | ne fait rien du tout, sans erreur |
+
+Cette boîte n'expose aucun contrôle : ni bouton, ni feuille, ni groupe. Le
+vérificateur AppleScript est écrit, sa lecture est le jumeau du script Windows,
+et son ouverture **ne fonctionne pas sur ce poste** — c'est écrit dans son
+en-tête. Sur un poste Windows, `verify-roundtrip.ps1` fait les deux moitiés.
+Sans le fichier que produit la première commande, les quatre tests s'ignorent.
 C'est le sens des `4 skipped` que `pnpm test` annonce aujourd'hui — le corpus
 privé n'est plus l'un des endroits où la suite est verte **par absence**, puisque
 son premier fichier est arrivé ; celui-ci l'est encore, et c'est écrit ici pour
