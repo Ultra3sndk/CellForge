@@ -8,7 +8,7 @@ import {
   applyStyleToRange,
   type WorkbookModel,
 } from '@cellforge/model';
-import { inventoryWorkbook, readWorkbook, summarizeLosses, writeWorkbook } from '@cellforge/xlsx-io';
+import { inventoryWorkbook, lossFeatures, readWorkbook, writeWorkbook } from '@cellforge/xlsx-io';
 
 /**
  * Builds a workbook that exercises values, formulas, formats, and layout: the
@@ -136,10 +136,14 @@ describe('compatibility report', () => {
     expect(workbook.sheets).toHaveLength(1);
   });
 
-  it('summarizes losses as sentences', async () => {
+  it('names the features that were lost or reduced, without repeating one', async () => {
+    // The report is data: it says what happened, and the interface says it in the
+    // language its reader speaks. This is what a caller gets, and what the
+    // dictionaries are keyed by.
     const report = inventoryWorkbook(await writeWorkbook(sampleWorkbook()));
-    report.dropped.push({ feature: 'charts', detail: 'Les graphiques ne sont pas réécrits.' });
-    expect(summarizeLosses(report)).toContain('Les graphiques ne sont pas réécrits.');
+    report.dropped.push({ feature: 'macros' }, { feature: 'macros' }, { feature: 'themeColors' });
+
+    expect(lossFeatures(report)).toEqual(['macros', 'themeColors']);
   });
 });
 
@@ -151,5 +155,41 @@ describe('failure modes', () => {
   it('treats an empty archive as a workbook with no feature to report', () => {
     const report = inventoryWorkbook(new Uint8Array());
     expect(report.parts).toEqual([]);
+  });
+});
+
+describe('defined names', () => {
+  it('keeps the scope of a name scoped to a worksheet', async () => {
+    // A file scopes such a name with a sheet *index*; the model scopes it with
+    // the sheet's id. Reading that index back as a sheet name meant the scope
+    // never matched again, and the name came back workbook-scoped, in silence.
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Budget' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 1);
+    workbook.definedNames.push(
+      { name: 'Global', refersTo: 'Budget!$A$1' },
+      { name: 'Local', refersTo: 'Budget!$A$1', sheetId: sheet.id },
+      { name: 'Caché', refersTo: 'Budget!$A$1', hidden: true },
+    );
+
+    const { model } = await readWorkbook(await writeWorkbook(workbook));
+    const byName = new Map(model.definedNames.map((name) => [name.name, name]));
+
+    expect(byName.get('Global')?.sheetId).toBeUndefined();
+    expect(byName.get('Local')?.sheetId).toBe(model.sheets[0]!.id);
+    expect(byName.get('Caché')?.hidden).toBe(true);
+    expect(byName.get('Caché')?.sheetId).toBeUndefined();
+  });
+
+  it('keeps the scope across three round trips', async () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Budget' });
+    setCellValue(workbook.sheets[0]!, 'A1', 1);
+    workbook.definedNames.push({ name: 'Local', refersTo: 'Budget!$A$1', sheetId: workbook.sheets[0]!.id });
+
+    let model = (await readWorkbook(await writeWorkbook(workbook))).model;
+    for (let round = 0; round < 2; round += 1) model = (await readWorkbook(await writeWorkbook(model))).model;
+
+    expect(model.definedNames).toHaveLength(1);
+    expect(model.definedNames[0]!.sheetId).toBe(model.sheets[0]!.id);
   });
 });

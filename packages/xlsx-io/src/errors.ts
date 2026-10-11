@@ -1,14 +1,16 @@
 /**
  * Translation between Excel error literals and the numeric codes files use.
  *
- * A spreadsheet file stores an error value as a small integer, not as the text
+ * A spreadsheet file stores a classic error as a small integer, not as the text
  * the user sees: `#DIV/0!` is 7, `#N/A` is 42. Reading without that translation
  * silently turns an error into a number, and writing without it turns an error
  * into a literal string Excel refuses to recalculate.
  *
  * The eight codes below are the classic set defined by the file format. The
- * modern errors added since Excel 2010 have no code, so they travel as text and
- * are recorded as a degradation by the writer.
+ * errors added since Excel 2010 have no code, and Excel itself writes them as
+ * the literal text in a cell typed `e` — `<c t="e"><v>#SPILL!</v></c>`. That is
+ * what this application writes too, so nothing is lost, and the writer says
+ * nothing rather than warning about a loss that does not happen.
  */
 
 import { EXCEL_ERROR_VALUES, isErrorValue, type ErrorValue } from '@cellforge/model';

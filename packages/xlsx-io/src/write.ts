@@ -14,6 +14,7 @@ import {
   type CellModel,
   type CellRange,
   type CellStyleModel,
+  type SheetModel,
   type WorkbookModel,
 } from '@cellforge/model';
 // eslint-disable-next-line no-restricted-imports -- the only entry point the library exposes
@@ -21,7 +22,18 @@ import { write } from 'xlsx-format';
 
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
-import { decorationPlan, patchWorkbookArchive } from './ooxml.js';
+import {
+  decorationPlan,
+  structurePlan,
+  needsStyleExtras,
+  patchWorkbookArchive,
+  preservedPlan,
+  preservedStylesPlan,
+  relationshipsPlan,
+  styleExtrasPlan,
+  tabColorPlan,
+  workbookPartsPlan,
+} from './ooxml.js';
 import type {
   XlsxCell,
   XlsxCellStyle,
@@ -68,7 +80,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (properties !== undefined) workbook.Props = properties;
 
   for (const sheet of model.sheets) {
-    const worksheet = toWorksheet(sheet.cells, sheet.merges, sheet.panes, sheet.colWidths, sheet.rowHeights, sheet.hiddenCols, sheet.hiddenRows, model, report);
+    const worksheet = toWorksheet(sheet, model, report);
     workbook.Sheets[sheet.name] = worksheet;
     workbook.SheetNames.push(sheet.name);
     workbook.Workbook!.Sheets!.push({
@@ -86,17 +98,52 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (!(written instanceof Uint8Array)) throw new Error('Workbook serialization did not return bytes');
 
   const decorations = decorationPlan(model);
-  const decorated = patchWorkbookArchive(written, { decorations, fullRecalculation: true });
-  if (decorated !== undefined) return decorated;
+  const styleExtras = styleExtrasPlan(model);
+  const structure = structurePlan(model);
+  const preserved = preservedPlan(model);
+  const tabColors = tabColorPlan(model);
+  const preservedStyles = preservedStylesPlan(model);
+  const relationships = relationshipsPlan(model);
+  const workbookParts = workbookPartsPlan(model);
+  const patched = patchWorkbookArchive(written, {
+    decorations,
+    styleExtras,
+    structure,
+    preserved,
+    tabColors,
+    preservedStyles,
+    preservedParts: model.preservedParts,
+    relationships,
+    ...(workbookParts === undefined ? {} : { workbookParts }),
+    ...(model.preservedContentTypes === undefined
+      ? {}
+      : { preservedContentTypes: model.preservedContentTypes }),
+    coreProperties: model.props,
+    fullRecalculation: true,
+  });
+  if (patched !== undefined) return patched;
 
-  // The formula markers are the one patch that must not be skipped in silence:
-  // a reader that trusts the cached values would show a stale result.
-  if (report !== undefined && decorations.size > 0) {
-    reportDegradation(
-      report,
-      'fontDecoration',
-      'L’italique, le souligné et le barré n’ont pas pu être réécrits dans ce fichier.',
-    );
+  // A patch that could not be applied is the one failure that must not pass in
+  // silence: the file would look right while carrying less than the model holds.
+  if (report !== undefined) {
+    if (decorations.size > 0) {
+      reportDegradation(report, 'fontDecoration');
+    }
+    if (styleExtras.size > 0) {
+      reportDegradation(report, 'cellStyles');
+    }
+    if (structure.size > 0) {
+      reportDegradation(report, 'sheetStructure');
+    }
+    if (preserved.size > 0) {
+      reportDegradation(report, 'preservedParts');
+    }
+    if (tabColors.size > 0) {
+      reportDegradation(report, 'tabColor');
+    }
+    if (preservedStyles.size > 0) {
+      reportDegradation(report, 'differentialStyles');
+    }
   }
   return written;
 }
@@ -104,39 +151,31 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
 /**
  * Builds the worksheet record.
  *
- * @param cells Sparse cell storage.
- * @param merges Merged ranges.
- * @param panes Frozen pane counts.
- * @param colWidths Column widths in character units.
- * @param rowHeights Row heights in points.
- * @param hiddenCols Hidden column indices.
- * @param hiddenRows Hidden row indices.
+ * The whole sheet is passed rather than its parts: an enumeration of the fields
+ * the writer must not forget is an enumeration that will eventually be forgotten
+ * — an auto-filter was, silently, for exactly that reason.
+ *
+ * @param sheet Worksheet to convert.
  * @param model Workbook owning the style table.
  * @param report Report receiving degradations.
  * @returns The worksheet record.
  */
 function toWorksheet(
-  cells: Map<string, CellModel>,
-  merges: readonly CellRange[],
-  panes: { frozenRows: number; frozenCols: number },
-  colWidths: Map<number, number>,
-  rowHeights: Map<number, number>,
-  hiddenCols: Set<number>,
-  hiddenRows: Set<number>,
+  sheet: SheetModel,
   model: WorkbookModel,
   report: CompatibilityReport | undefined,
 ): XlsxWorksheet {
   const worksheet: XlsxWorksheet = {};
 
-  for (const [key, cell] of cells) {
+  for (const [key, cell] of sheet.cells) {
     worksheet[key] = toXlsxCell(cell, model, report);
   }
 
-  const used = usedExtent(cells, merges);
+  const used = usedExtent(sheet.cells, sheet.merges);
   if (used !== undefined) worksheet['!ref'] = formatRangeA1(used);
 
-  if (merges.length > 0) {
-    worksheet['!merges'] = merges.map((merge) => {
+  if (sheet.merges.length > 0) {
+    worksheet['!merges'] = sheet.merges.map((merge) => {
       const normalized = normalizeRange(merge);
       return {
         s: { r: normalized.start.row, c: normalized.start.col },
@@ -145,29 +184,33 @@ function toWorksheet(
     });
   }
 
-  if (panes.frozenRows > 0 || panes.frozenCols > 0) {
+  if (sheet.autoFilter !== undefined) {
+    worksheet['!autofilter'] = { ref: formatRangeA1(normalizeRange(sheet.autoFilter)) };
+  }
+
+  if (sheet.panes.frozenRows > 0 || sheet.panes.frozenCols > 0) {
     worksheet['!views'] = [
-      { state: 'frozen', xSplit: panes.frozenCols, ySplit: panes.frozenRows },
+      { state: 'frozen', xSplit: sheet.panes.frozenCols, ySplit: sheet.panes.frozenRows },
     ];
   }
 
-  if (colWidths.size > 0 || hiddenCols.size > 0) {
-    const highest = Math.max(...colWidths.keys(), ...hiddenCols, -1);
+  if (sheet.colWidths.size > 0 || sheet.hiddenCols.size > 0) {
+    const highest = Math.max(...sheet.colWidths.keys(), ...sheet.hiddenCols, -1);
     const columns: { width?: number; hidden?: boolean }[] = [];
     for (let index = 0; index <= highest; index += 1) {
-      const width = colWidths.get(index);
-      const hidden = hiddenCols.has(index);
+      const width = sheet.colWidths.get(index);
+      const hidden = sheet.hiddenCols.has(index);
       columns.push({ ...(width === undefined ? {} : { width }), ...(hidden ? { hidden: true } : {}) });
     }
     worksheet['!cols'] = columns;
   }
 
-  if (rowHeights.size > 0 || hiddenRows.size > 0) {
-    const highest = Math.max(...rowHeights.keys(), ...hiddenRows, -1);
+  if (sheet.rowHeights.size > 0 || sheet.hiddenRows.size > 0) {
+    const highest = Math.max(...sheet.rowHeights.keys(), ...sheet.hiddenRows, -1);
     const rows: { hpt?: number; hidden?: boolean }[] = [];
     for (let index = 0; index <= highest; index += 1) {
-      const height = rowHeights.get(index);
-      const hidden = hiddenRows.has(index);
+      const height = sheet.rowHeights.get(index);
+      const hidden = sheet.hiddenRows.has(index);
       rows.push({ ...(height === undefined ? {} : { hpt: height }), ...(hidden ? { hidden: true } : {}) });
     }
     worksheet['!rows'] = rows;
@@ -225,15 +268,12 @@ function usedExtent(cells: Map<string, CellModel>, merges: readonly CellRange[])
 function toXlsxCell(cell: CellModel, model: WorkbookModel, report: CompatibilityReport | undefined): XlsxCell {
   const output: XlsxCell = { t: cell.t === 'd' ? 'n' : cell.t };
   if (cell.t === 'e' && typeof cell.v === 'string') {
-    const code = errorCodeOf(cell.v);
-    if (code === undefined && report !== undefined) {
-      reportDegradation(
-        report,
-        'modernErrors',
-        `L’erreur ${cell.v} n’a pas de code dans le format de fichier et est écrite comme du texte.`,
-      );
-    }
-    output.v = code ?? cell.v;
+    // A classic error travels as its code; one with no code travels as its own
+    // text, which is exactly what Excel writes for `#SPILL!` and the like. The
+    // value and the type come back unchanged, so there is nothing to report —
+    // and a warning that fires on a file that lost nothing is a warning users
+    // learn to ignore.
+    output.v = errorCodeOf(cell.v) ?? cell.v;
   } else if (cell.v !== undefined) {
     output.v = cell.v;
   }
@@ -243,7 +283,7 @@ function toXlsxCell(cell: CellModel, model: WorkbookModel, report: Compatibility
   if (cell.z !== undefined) output.z = cell.z;
 
   const modelStyle = resolveStyle(model, cell.s);
-  const style = toXlsxStyle(modelStyle, report) ?? decorationCarrier(modelStyle);
+  const style = toXlsxStyle(modelStyle) ?? styleCarrier(modelStyle);
   if (style !== undefined) output.s = style;
   return output;
 }
@@ -272,18 +312,36 @@ function decorationCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
 }
 
 /**
+ * Gives a cell whose whole style the library refuses something it will keep.
+ *
+ * The writer drops a cell that holds no value, no formula, and no style it can
+ * express, so a formatted empty cell would simply not reach the sheet part and
+ * the patch that adds the style would have nothing to patch. Stating the default
+ * text colour is the smallest thing the library accepts.
+ *
+ * @param style Model style of the cell.
+ * @returns A minimal carrier, or `undefined` when the cell needs none.
+ */
+function styleCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
+  const decorated = decorationCarrier(style);
+  if (decorated !== undefined) return decorated;
+  return needsStyleExtras(style) ? { font: { color: { rgb: DEFAULT_TEXT_COLOR } } } : undefined;
+}
+
+/**
  * Converts a model style to a file style record.
  *
- * Italic, underline, and strikethrough are left out on purpose: the library
- * cannot carry them, and {@link applyFontDecorations} adds them to the archive
- * afterwards, once the style indices exist.
+ * Only what the library carries is put here: italic, underline, and
+ * strikethrough, borders other than thin and medium, pattern fills, and the
+ * alignment attributes it ignores are added to the archive afterwards, once the
+ * style indices exist. Sending it what it would refuse only loses information
+ * earlier.
  *
  * @param style Model style.
- * @param report Report receiving degradations.
  * @returns The file style, or `undefined` when the style carries nothing the
  *   writer can express.
  */
-function toXlsxStyle(style: CellStyleModel, report: CompatibilityReport | undefined): XlsxCellStyle | undefined {
+function toXlsxStyle(style: CellStyleModel): XlsxCellStyle | undefined {
   const output: XlsxCellStyle = {};
 
   if (style.font !== undefined) {
@@ -295,12 +353,7 @@ function toXlsxStyle(style: CellStyleModel, report: CompatibilityReport | undefi
     if (Object.keys(font).length > 0) output.font = font;
   }
 
-  if (style.fill?.fgColor !== undefined) {
-    if (style.fill.pattern !== undefined && style.fill.pattern !== 'solid') {
-      if (report !== undefined) {
-        reportDegradation(report, 'fillPatterns', 'Les remplissages autres qu’uni sont ramenés à un aplat.');
-      }
-    }
+  if (style.fill?.fgColor !== undefined && (style.fill.pattern === undefined || style.fill.pattern === 'solid')) {
     output.fill = { patternType: 'solid', fgColor: { rgb: style.fill.fgColor } };
   }
 
@@ -312,16 +365,9 @@ function toXlsxStyle(style: CellStyleModel, report: CompatibilityReport | undefi
       ['bottom', style.border.bottom],
       ['left', style.border.left],
     ] as const) {
-      if (edge?.style === undefined) continue;
-      if (!WRITABLE_BORDER_STYLES.has(edge.style) && report !== undefined) {
-        reportDegradation(
-          report,
-          'borderStyles',
-          'Les styles de bordure autres que fin et moyen sont ramenés à un trait fin.',
-        );
-      }
+      if (edge?.style === undefined || !WRITABLE_BORDER_STYLES.has(edge.style)) continue;
       border[side] = {
-        style: WRITABLE_BORDER_STYLES.has(edge.style) ? (edge.style as 'thin' | 'medium') : 'thin',
+        style: edge.style as 'thin' | 'medium',
         ...(edge.color === undefined ? {} : { color: { rgb: edge.color } }),
       };
     }
@@ -330,17 +376,11 @@ function toXlsxStyle(style: CellStyleModel, report: CompatibilityReport | undefi
 
   if (style.alignment !== undefined) {
     const alignment: NonNullable<XlsxCellStyle['alignment']> = {};
-    if (style.alignment.horizontal !== undefined) {
-      if (WRITABLE_HORIZONTAL.has(style.alignment.horizontal)) alignment.horizontal = style.alignment.horizontal;
-      else if (report !== undefined) {
-        reportDegradation(report, 'alignment', 'Certains alignements horizontaux sont ramenés à l’alignement par défaut.');
-      }
+    if (style.alignment.horizontal !== undefined && WRITABLE_HORIZONTAL.has(style.alignment.horizontal)) {
+      alignment.horizontal = style.alignment.horizontal;
     }
-    if (style.alignment.vertical !== undefined) {
-      if (WRITABLE_VERTICAL.has(style.alignment.vertical)) alignment.vertical = style.alignment.vertical;
-      else if (report !== undefined) {
-        reportDegradation(report, 'alignment', 'Certains alignements verticaux sont ramenés à l’alignement par défaut.');
-      }
+    if (style.alignment.vertical !== undefined && WRITABLE_VERTICAL.has(style.alignment.vertical)) {
+      alignment.vertical = style.alignment.vertical;
     }
     if (style.alignment.wrapText !== undefined) alignment.wrapText = style.alignment.wrapText;
     if (Object.keys(alignment).length > 0) output.alignment = alignment;

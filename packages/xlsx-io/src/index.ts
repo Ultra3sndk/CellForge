@@ -9,11 +9,12 @@
 
 export {
   inventoryWorkbook,
+  lossFeatures,
   reportDegradation,
-  summarizeLosses,
   type CompatibilityFinding,
   type CompatibilityReport,
   type InventoryOptions,
+  type ReportFeature,
 } from './report.js';
 
 export { readWorkbook, type ReadWorkbookOptions, type ReadWorkbookResult } from './read.js';
@@ -34,13 +35,36 @@ export {
 
 export {
   decorationPlan,
-  mergeFontDecorations,
+  structurePlan,
+  mergeRawParts,
+  needsStyleExtras,
   patchWorkbookArchive,
-  readFontDecorations,
+  preservedPlan,
+  preservedStylesPlan,
+  relationshipsPlan,
+  sheetPartPaths,
+  styleExtrasPlan,
+  tabColorPlan,
+  workbookPartsPlan,
   type ArchivePatches,
+  type ColumnOutline,
   type FontDecorations,
+  type PreservedParts,
+  type RawArchiveFindings,
+  type RestoredRelationship,
   type SheetDecorations,
+  type SheetStructure,
+  type SheetRelationships,
+  type SheetStyleExtras,
+  type StyleExtras,
   type WorkbookDecorations,
+  type WorkbookStructure,
+  type WorkbookParts,
+  type WorkbookPreserved,
+  type WorkbookPreservedStyles,
+  type WorkbookRelationships,
+  type WorkbookStyleExtras,
+  type WorkbookTabColors,
 } from './ooxml.js';
 
 export type {

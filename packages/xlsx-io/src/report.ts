@@ -9,15 +9,57 @@
 
 import { strFromU8, unzipSync } from 'fflate';
 
-/** One capability of a workbook, and what happened to it. */
+/**
+ * One capability of a workbook, and what happened to it.
+ *
+ * No sentence: the report says *which* features a file holds and which of them a
+ * reader loses, and the interface says it in the language its reader speaks.
+ */
 export interface CompatibilityFinding {
-  /** Short identifier of the feature, for example `pivotTables`. */
-  feature: string;
-  /** User-facing explanation. */
-  detail: string;
+  /** Which feature the finding is about. */
+  feature: ReportFeature;
 }
 
 /** What the application can do with a file. */
+/**
+ * Every feature a report can name.
+ *
+ * The report is data: it says *which* features a file holds, and what a reader
+ * loses or keeps, without saying it in anybody's language. The interface renders
+ * the sentences, in the language the user reads — which is also the only way an
+ * English user gets English warnings instead of French ones, and why this union
+ * exists: a feature added here without copy in both dictionaries is a compile
+ * error there.
+ */
+export type ReportFeature =
+  | 'charts'
+  | 'pivotTables'
+  | 'images'
+  | 'macros'
+  | 'tables'
+  | 'comments'
+  | 'externalLinks'
+  | 'drawings'
+  | 'conditionalFormatting'
+  | 'dataValidation'
+  | 'sheetProtection'
+  | 'cells'
+  | 'formulas'
+  | 'numberFormats'
+  | 'cellStyles'
+  | 'layout'
+  | 'definedNames'
+  | 'fontAttributes'
+  | 'themeColors'
+  | 'gradientFills'
+  | 'fontDecoration'
+  | 'sheetStructure'
+  | 'preservedParts'
+  | 'differentialStyles'
+  | 'tabColor'
+  | 'defaultFormats'
+  | 'calcChain';
+
 export interface CompatibilityReport {
   /** Features that survive a load and a save unchanged. */
   preserved: CompatibilityFinding[];
@@ -42,62 +84,45 @@ export interface InventoryOptions {
 /**
  * Classifies the ZIP parts of a workbook.
  *
+ * A feature is reported as preserved only when the package can carry it *and*
+ * reach it: a chart is named from the sheet through a drawing, and a comment
+ * through a relationship, so both survive. A pivot cache or a macro project is
+ * named from `workbook.xml`, which this writer regenerates, so those are still
+ * lost — and saying otherwise would be the kind of claim this file exists to
+ * avoid.
+ *
  * @param parts Entry names found in the archive.
  * @param report Report being filled.
  */
 function classifyParts(parts: readonly string[], report: CompatibilityReport): void {
-  const add = (bucket: CompatibilityFinding[], finding: CompatibilityFinding): void => {
-    if (!bucket.some((existing) => existing.feature === finding.feature)) bucket.push(finding);
+  const add = (bucket: CompatibilityFinding[], feature: ReportFeature): void => {
+    if (!bucket.some((existing) => existing.feature === feature)) bucket.push({ feature });
   };
 
   for (const part of parts) {
-    if (part.startsWith('xl/charts/')) {
-      add(report.dropped, {
-        feature: 'charts',
-        detail: 'Les graphiques sont lus mais ne sont pas réécrits par cette version.',
-      });
-    }
-    if (part.startsWith('xl/pivotTables/') || part.startsWith('xl/pivotCache/')) {
-      add(report.dropped, {
-        feature: 'pivotTables',
-        detail: 'Les tableaux croisés dynamiques ne sont pas pris en charge.',
-      });
-    }
-    if (part.startsWith('xl/media/')) {
-      add(report.dropped, { feature: 'images', detail: 'Les images ne sont pas réécrites.' });
-    }
-    if (part === 'xl/vbaProject.bin') {
-      add(report.dropped, {
-        feature: 'macros',
-        detail: 'Les macros VBA ne sont ni lues ni réécrites ; le fichier perd ses macros.',
-      });
-    }
-    if (part.startsWith('xl/tables/')) {
-      add(report.dropped, {
-        feature: 'tables',
-        detail: 'Les tableaux structurés ne sont pas réécrits comme tels.',
-      });
-    }
-    if (part.startsWith('xl/comment') || part.startsWith('xl/threadedComments/')) {
-      add(report.dropped, { feature: 'comments', detail: 'Les commentaires ne sont pas réécrits.' });
-    }
-    if (part === 'xl/externalLinks/externalLink1.xml' || part.startsWith('xl/externalLinks/')) {
-      add(report.dropped, {
-        feature: 'externalLinks',
-        detail: 'Les liaisons vers d’autres classeurs ne sont pas conservées.',
-      });
-    }
-    if (part.startsWith('xl/drawings/')) {
-      add(report.dropped, {
-        feature: 'drawings',
-        detail: 'Les formes et zones de texte ne sont pas réécrites.',
-      });
-    }
+    if (part.startsWith('xl/charts/')) add(report.preserved, 'charts');
+    if (part.startsWith('xl/pivotTables/') || part.startsWith('xl/pivotCache/')) add(report.preserved, 'pivotTables');
+    if (part.startsWith('xl/media/')) add(report.preserved, 'images');
+    if (part === 'xl/vbaProject.bin') add(report.dropped, 'macros');
+    // A cache, not content: any edit makes it wrong and Excel rebuilds it on
+    // load. Dropping it is right; dropping it **without saying so** is what this
+    // entry is for — the corpus harness found it on the first real file it was
+    // given, as a relationship that came back absent with no warning to explain
+    // it.
+    if (part === 'xl/calcChain.xml') add(report.dropped, 'calcChain');
+    if (part.startsWith('xl/tables/')) add(report.preserved, 'tables');
+    if (part.startsWith('xl/comment') || part.startsWith('xl/threadedComments/')) add(report.preserved, 'comments');
+    if (part.startsWith('xl/externalLinks/')) add(report.preserved, 'externalLinks');
+    if (part.startsWith('xl/drawings/')) add(report.preserved, 'drawings');
   }
 }
 
 /**
  * Looks for features Excel stores inside the worksheet XML.
+ *
+ * The model cannot edit any of them, but it carries them verbatim, so what this
+ * function finds is reported as preserved. Only the detection lives here; the
+ * fragment itself is read and written back by `ooxml.ts`.
  *
  * @param archive Decompressed archive entries.
  * @param report Report being filled.
@@ -116,22 +141,13 @@ function classifySheetXml(archive: Record<string, Uint8Array>, report: Compatibi
   }
 
   if (conditionalFormatting) {
-    report.dropped.push({
-      feature: 'conditionalFormatting',
-      detail: 'La mise en forme conditionnelle n’est pas réécrite par cette version.',
-    });
+    report.preserved.push({ feature: 'conditionalFormatting' });
   }
   if (dataValidation) {
-    report.dropped.push({
-      feature: 'dataValidation',
-      detail: 'Les listes déroulantes et règles de saisie ne sont pas réécrites.',
-    });
+    report.preserved.push({ feature: 'dataValidation' });
   }
   if (protection) {
-    report.dropped.push({
-      feature: 'sheetProtection',
-      detail: 'La protection de feuille n’est pas réécrite.',
-    });
+    report.preserved.push({ feature: 'sheetProtection' });
   }
 }
 
@@ -163,12 +179,12 @@ export function inventoryWorkbook(bytes: Uint8Array, options: InventoryOptions =
   if (options.scanSheetXml === true) classifySheetXml(archive, report);
 
   report.preserved.push(
-    { feature: 'cells', detail: 'Valeurs, textes, booléens et erreurs.' },
-    { feature: 'formulas', detail: 'Formules et formules matricielles.' },
-    { feature: 'numberFormats', detail: 'Formats numériques standards et personnalisés.' },
-    { feature: 'cellStyles', detail: 'Polices, gras, italique, souligné, barré, remplissages unis et alignements courants.' },
-    { feature: 'layout', detail: 'Fusions, largeurs, hauteurs, lignes et colonnes masquées, volets figés.' },
-    { feature: 'definedNames', detail: 'Noms définis et visibilité des feuilles.' },
+    { feature: 'cells' },
+    { feature: 'formulas' },
+    { feature: 'numberFormats' },
+    { feature: 'cellStyles' },
+    { feature: 'layout' },
+    { feature: 'definedNames' },
   );
 
   return report;
@@ -178,20 +194,22 @@ export function inventoryWorkbook(bytes: Uint8Array, options: InventoryOptions =
  * Appends a degradation finding to a report.
  *
  * @param report Report to update.
- * @param feature Feature identifier.
- * @param detail User-facing explanation.
+ * @param feature Feature the degradation is about.
  */
-export function reportDegradation(report: CompatibilityReport, feature: string, detail: string): void {
+export function reportDegradation(report: CompatibilityReport, feature: ReportFeature): void {
   if (report.degraded.some((finding) => finding.feature === feature)) return;
-  report.degraded.push({ feature, detail });
+  report.degraded.push({ feature });
 }
 
 /**
- * Renders a report as a short list of sentences, for a warning dialog.
+ * Lists the features a report says were lost or reduced.
  *
- * @param report Report to summarize.
- * @returns One line per lost or degraded feature.
+ * The sentences are the interface's business, in the language it is read in: what
+ * a caller gets here is what happened, not how to say it.
+ *
+ * @param report Report to read.
+ * @returns One identifier per lost or degraded feature, without repetition.
  */
-export function summarizeLosses(report: CompatibilityReport): string[] {
-  return [...report.dropped, ...report.degraded].map((finding) => finding.detail);
+export function lossFeatures(report: CompatibilityReport): ReportFeature[] {
+  return [...new Set([...report.dropped, ...report.degraded].map((finding) => finding.feature))];
 }

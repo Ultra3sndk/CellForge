@@ -25,7 +25,7 @@ import { read } from 'xlsx-format';
 
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
-import { mergeFontDecorations } from './ooxml.js';
+import { mergeRawParts } from './ooxml.js';
 import {
   isWorksheetMetadataKey,
   type XlsxCell,
@@ -84,12 +84,28 @@ export async function readWorkbook(
   const styles = createStyleTable();
   const dateSystem: '1900' | '1904' = workbook.Workbook?.WBProps?.date1904 === true ? '1904' : '1900';
   const sheets: SheetModel[] = [];
+  /**
+   * Worksheet identity, by the index the file uses to scope a defined name.
+   *
+   * A name scoped to a sheet is written with a sheet *index*, and the model
+   * scopes it with the sheet's *id*. Mapping the index to the name instead —
+   * which is what this used to do — meant the scope never matched again, and a
+   * sheet-scoped name came back workbook-scoped, in silence.
+   */
+  const sheetIds: (string | undefined)[] = [];
 
   workbook.SheetNames.forEach((name, index) => {
     const source = workbook.Sheets[name];
     if (source === undefined) return;
     const usedName = name.trim() === '' ? `Sheet${index + 1}` : name;
-    sheets.push(sheetFromXlsx(usedName, source, styles, report, dateSystem));
+    const sheet = sheetFromXlsx(usedName, source, styles, report, dateSystem);
+    // The workbook part is where a worksheet says whether it is hidden, and the
+    // library keeps that flag out of the sheet record. Not reading it meant a
+    // hidden sheet came back visible and the next save made that true.
+    const hidden = (workbook.Workbook?.Sheets ?? [])[index]?.Hidden;
+    sheet.visibility = hidden === 1 ? 'hidden' : hidden === 2 ? 'veryHidden' : 'visible';
+    sheets.push(sheet);
+    sheetIds[index] = sheet.id;
   });
 
   const model: WorkbookModel = {
@@ -98,22 +114,40 @@ export async function readWorkbook(
     styles,
     dateSystem,
     activeSheet: Math.max(0, (workbook.Workbook?.Sheets ?? []).findIndex((sheet) => sheet.Hidden === undefined || sheet.Hidden === 0)),
+    preservedParts: new Map(),
+    preservedWorkbookElements: new Map(),
     definedNames: (workbook.Workbook?.Names ?? []).map((name) => ({
       name: name.Name,
       refersTo: name.Ref,
-      ...(name.Sheet === undefined || name.Sheet < 0
+      ...(name.Sheet === undefined || name.Sheet < 0 || sheetIds[name.Sheet] === undefined
         ? {}
-        : typeof workbook.SheetNames[name.Sheet] === 'string'
-          ? { sheetId: workbook.SheetNames[name.Sheet]! }
-          : {}),
+        : { sheetId: sheetIds[name.Sheet]! }),
       ...(name.Hidden === true ? { hidden: true } : {}),
     })),
     props: documentProps(workbook),
   };
 
-  // Italic, underline, and strikethrough never reach the library's style records,
-  // so they are recovered from the archive itself.
-  mergeFontDecorations(model, bytes);
+  // Italic, underline, strikethrough, the border styles other than thin and
+  // medium, pattern fills, most alignment attributes, and row and column
+  // grouping never reach the library's own records, so they are recovered from
+  // the archive itself.
+  const findings = mergeRawParts(model, bytes);
+  if (findings.fontAttributes) {
+    reportDegradation(report, 'fontAttributes');
+  }
+  if (findings.defaultFormats) {
+    // Not carried, and said rather than dropped: a row or a column can state the
+    // format its own cells use, and the statement is an index into a table this
+    // application rebuilds on every save. Writing that index back would point at
+    // another format; what a save does instead is leave the cells unstyled.
+    reportDegradation(report, 'defaultFormats');
+  }
+  if (findings.themeColors) {
+    reportDegradation(report, 'themeColors');
+  }
+  if (findings.gradientFill) {
+    reportDegradation(report, 'gradientFills');
+  }
 
   return { model, report };
 }
@@ -146,13 +180,16 @@ function sheetFromXlsx(
     rowHeights: new Map(),
     hiddenCols: new Set(),
     hiddenRows: new Set(),
+    rowLevels: new Map(),
+    colLevels: new Map(),
+    preservedElements: new Map(),
     defaultColWidth: 8.43,
     defaultRowHeight: 15,
   };
 
   for (const [key, rawCell] of Object.entries(source)) {
     if (isWorksheetMetadataKey(key)) continue;
-    const cell = cellFromXlsx(rawCell as XlsxCell, styles, report, dateSystem);
+    const cell = cellFromXlsx(rawCell as XlsxCell, styles, dateSystem);
     if (cell !== undefined) sheet.cells.set(key.toUpperCase(), cell);
   }
 
@@ -169,17 +206,11 @@ function sheetFromXlsx(
     if (column?.width !== undefined) sheet.colWidths.set(index, column.width);
     else if (column?.wch !== undefined) sheet.colWidths.set(index, column.wch);
     if (column?.hidden === true) sheet.hiddenCols.add(index);
-    if (column?.level !== undefined && column.level > 0) {
-      reportDegradation(report, 'outlineGrouping', 'Les regroupements de lignes ou de colonnes sont aplatis.');
-    }
   });
 
   (source['!rows'] ?? []).forEach((row, index) => {
     if (row?.hpt !== undefined) sheet.rowHeights.set(index, row.hpt);
     if (row?.hidden === true) sheet.hiddenRows.add(index);
-    if (row?.level !== undefined && row.level > 0) {
-      reportDegradation(report, 'outlineGrouping', 'Les regroupements de lignes ou de colonnes sont aplatis.');
-    }
   });
 
   const view = source['!views']?.[0];
@@ -203,19 +234,17 @@ function sheetFromXlsx(
  *
  * @param source Cell record.
  * @param styles Style table being filled.
- * @param report Report receiving degradations.
  * @param dateSystem Date system of the workbook.
  * @returns The cell, or `undefined` when the record carries nothing.
  */
 function cellFromXlsx(
   source: XlsxCell | undefined,
   styles: ReturnType<typeof createStyleTable>,
-  report: CompatibilityReport,
   dateSystem: '1900' | '1904',
 ): CellModel | undefined {
   if (source === undefined || source === null) return undefined;
 
-  const style = styleFromXlsx(source.s, report);
+  const style = styleFromXlsx(source.s);
   const styleIndex = style === undefined ? undefined : internStyle(styles, style);
 
   // `cellDates: false` keeps dates as serials; a Date object here means the file
@@ -299,11 +328,14 @@ function serialFromDate(date: Date, dateSystem: '1900' | '1904'): number {
 /**
  * Converts a file style record into the model style.
  *
+ * Only what the library kept is read here; the parts it refuses are recovered
+ * from the raw XML by `mergeStyleExtras`, so a fill read here is a flat one and
+ * a border edge is thin or medium.
+ *
  * @param source Style record.
- * @param report Report receiving degradations.
  * @returns The model style, or `undefined` when nothing is set.
  */
-function styleFromXlsx(source: XlsxCellStyle | undefined, report: CompatibilityReport): CellStyleModel | undefined {
+function styleFromXlsx(source: XlsxCellStyle | undefined): CellStyleModel | undefined {
   if (source === undefined || source === null) return undefined;
   const style: CellStyleModel = {};
 
@@ -320,9 +352,6 @@ function styleFromXlsx(source: XlsxCellStyle | undefined, report: CompatibilityR
   if (source.fill !== undefined) {
     const color = source.fill.fgColor?.argb ?? source.fill.fgColor?.rgb ?? source.fill.bgColor?.argb ?? source.fill.bgColor?.rgb;
     if (color !== undefined) style.fill = { pattern: source.fill.patternType ?? 'solid', fgColor: color.toUpperCase() };
-    if (source.fill.patternType !== undefined && source.fill.patternType !== 'solid') {
-      reportDegradation(report, 'fillPatterns', 'Les remplissages autres qu’uni sont ramenés à un aplat.');
-    }
   }
 
   if (source.border !== undefined) {
@@ -391,6 +420,9 @@ function emptySheet(): SheetModel {
     rowHeights: new Map(),
     hiddenCols: new Set(),
     hiddenRows: new Set(),
+    rowLevels: new Map(),
+    colLevels: new Map(),
+    preservedElements: new Map(),
     defaultColWidth: 8.43,
     defaultRowHeight: 15,
   };
