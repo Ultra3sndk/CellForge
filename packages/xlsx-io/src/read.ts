@@ -26,6 +26,7 @@ import { read } from 'xlsx-format';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
+import { normalizeSpreadsheetNewlines } from './xml-text.js';
 import {
   isWorksheetMetadataKey,
   type XlsxCell,
@@ -266,7 +267,10 @@ function cellFromXlsx(
     value = errorTextOf(value) ?? String(value);
   }
 
-  const formula = source.f === undefined || source.f === '' ? undefined : source.f;
+  const formula =
+    source.f === undefined || source.f === ''
+      ? undefined
+      : normalizeSpreadsheetNewlines(source.f);
   if (type === undefined) {
     // Excel omits `t` on a cell whose result is a number and on one that holds
     // nothing but a format, so the formula and the style decide between them.
@@ -277,7 +281,8 @@ function cellFromXlsx(
   if (type === 'z' && styleIndex === undefined) return undefined;
 
   const cell: CellModel = { t: type };
-  if (value !== undefined) cell.v = value as number | string | boolean;
+  if (typeof value === 'string') cell.v = normalizeSpreadsheetNewlines(value);
+  else if (value !== undefined) cell.v = value as number | boolean;
   if (formula !== undefined) cell.f = formula;
   if (source.F !== undefined && source.F !== '') cell.F = source.F;
   if (source.D === true) cell.D = true;

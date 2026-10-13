@@ -173,6 +173,21 @@ export function setAttribute(attributes: string, name: string, value: string): s
 }
 
 /**
+ * Normalizes newlines the way Excel stores them in cell text and formulas.
+ *
+ * `xlsx-format` surfaces `\r\n` after a read even when the package held bare
+ * `\n`. Writing those CRs back makes the library emit OOXML `_x000d_` escapes;
+ * LibreOffice then treats the escape as literal text in recalculated strings.
+ * Collapsing to `\n` matches the on-disk form Excel and LibreOffice agree on.
+ *
+ * @param value Raw string from the model or the library.
+ * @returns The same text with CR/LF normalized to LF.
+ */
+export function normalizeSpreadsheetNewlines(value: string): string {
+  return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+/**
  * Escapes a value for XML element text.
  *
  * @param value Raw value.

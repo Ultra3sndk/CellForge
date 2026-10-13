@@ -1,8 +1,10 @@
+import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
 import {
   createEmptyWorkbook,
   parseRange,
+  setCell,
   setCellValue,
   setFormula,
   applyStyleToRange,
@@ -191,5 +193,31 @@ describe('defined names', () => {
 
     expect(model.definedNames).toHaveLength(1);
     expect(model.definedNames[0]!.sheetId).toBe(model.sheets[0]!.id);
+  });
+});
+
+describe('spreadsheet newlines', () => {
+  it('writes CRLF in text and formulas as bare LF, never as _x000d_', async () => {
+    // LibreOffice recalculation treats a literal `_x000d_` escape as text; the
+    // package must keep the LF form Excel stores on disk.
+    const workbook = createEmptyWorkbook({ firstSheetName: 'N' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 'ligne\r\nsuivante');
+    setCell(sheet, 'B1', {
+      t: 's',
+      f: 'IF(TRUE,"Select a County \r\n(Highlighted)","other")',
+      v: 'Select a County \r\n(Highlighted)',
+    });
+
+    const bytes = await writeWorkbook(workbook);
+    const sheetXml = strFromU8(unzipSync(bytes)['xl/worksheets/sheet1.xml']!);
+    const sst = strFromU8(unzipSync(bytes)['xl/sharedStrings.xml']!);
+    expect(sheetXml).not.toContain('_x000d_');
+    expect(sst).not.toContain('_x000d_');
+
+    const { model } = await readWorkbook(bytes);
+    expect(model.sheets[0]!.cells.get('A1')?.v).toBe('ligne\nsuivante');
+    expect(model.sheets[0]!.cells.get('B1')?.f).toBe('IF(TRUE,"Select a County \n(Highlighted)","other")');
+    expect(model.sheets[0]!.cells.get('B1')?.v).toBe('Select a County \n(Highlighted)');
   });
 });

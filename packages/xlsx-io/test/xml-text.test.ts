@@ -15,6 +15,7 @@ import {
   escapeAttribute,
   escapeText,
   findElement,
+  normalizeSpreadsheetNewlines,
   replaceElement,
   setAttribute,
   withAttribute,
@@ -86,5 +87,12 @@ describe('escape and decode', () => {
     const raw = `A & B <C> "q"`;
     expect(decodeText(escapeText(raw).replace(/"/g, '&quot;'))).toBe('A & B <C> "q"');
     expect(escapeAttribute(`say "hi" & go`)).toBe('say &quot;hi&quot; &amp; go');
+  });
+});
+
+describe('normalizeSpreadsheetNewlines', () => {
+  it('collapses CRLF and bare CR to LF', () => {
+    expect(normalizeSpreadsheetNewlines('a\r\nb\rc')).toBe('a\nb\nc');
+    expect(normalizeSpreadsheetNewlines('only\nLF')).toBe('only\nLF');
   });
 });
