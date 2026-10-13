@@ -23,6 +23,7 @@ diffèrent que par leurs mots.
 | `Ctrl+Z` | `Cmd+Z` | Annuler |
 | `Ctrl+Y` | `Cmd+Shift+Z` | Rétablir |
 | `Ctrl+F` | `Cmd+F` | Ouvrir le champ de recherche |
+| `Ctrl+Shift+G` | `Cmd+Shift+G` | Insérer un graphique (Insertion ▸ Graphique…) |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | `Cmd+X` / `Cmd+C` / `Cmd+V` | Couper, copier, coller |
 | `Ctrl+A` | `Cmd+A` | Tout sélectionner |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Cmd+=` / `Cmd+-` / `Cmd+0` | Agrandir, réduire, taille réelle |

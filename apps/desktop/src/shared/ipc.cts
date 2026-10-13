@@ -108,6 +108,7 @@ export type MenuCommand =
   | 'undo'
   | 'redo'
   | 'find'
+  | 'insert-chart'
   | 'close-requested'
   /**
    * Exercises the whole file path — build a document, save it, read it back —
