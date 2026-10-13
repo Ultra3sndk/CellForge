@@ -78,10 +78,16 @@ découpage a commencé :
 | --- | --- |
 | `xlsx-io/src/archive.ts` | Décompression ZIP bornée (`safeUnzip`) |
 | `xlsx-io/src/library-repairs.ts` | Contournements pré-lecture pour les regex de `xlsx-format` |
+| `xlsx-io/src/xml-text.ts` | Scanners XML partagés, plafond de taille par partie, lecture d'attributs linéaire (S11) |
 | `xlsx-io/src/ooxml.ts` | Styles, structure/vues, parties préservées, relations, patch |
 
 Les extractions suivantes (styles / structure / preserved / relationships) restent
 sur la piste phase 4 ; la surface publique de `@cellforge/xlsx-io` ne change pas.
+
+`@cellforge/engine` expose désormais, outre `NullEngine`, un `CachedEngine` (réponses
+connues pour les tests Node) et `dispatchEngineRequest` (routage du protocole
+worker en processus). Le calcul réel de l'application reste Univer dans le
+renderer.
 
 ## Vérification
 

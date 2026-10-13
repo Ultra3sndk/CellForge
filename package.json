@@ -12,12 +12,15 @@
   "scripts": {
     "dev": "pnpm --filter @cellforge/desktop dev",
     "build": "pnpm --filter @cellforge/desktop build",
+    "lint": "node scripts/lint.mjs",
     "typecheck": "pnpm -r --no-bail typecheck && tsc -p tools/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl",
     "verify:xlsx": "vitest run tools/xlsx-verify/test/independent-reader.test.ts",
+    "verify:libreoffice": "vitest run tools/libreoffice/test",
+    "checksum:release": "node scripts/checksum-release.mjs",
     "package:win": "pnpm --filter @cellforge/desktop package:win",
     "package:mac": "pnpm --filter @cellforge/desktop package:mac",
     "package:linux": "pnpm --filter @cellforge/desktop package:linux"

@@ -35,6 +35,7 @@ import {
   tabColorPlan,
   workbookPartsPlan,
 } from './ooxml.js';
+import { normalizeSpreadsheetNewlines } from './xml-text.js';
 import type {
   XlsxCell,
   XlsxCellStyle,
@@ -277,10 +278,12 @@ function toXlsxCell(cell: CellModel, model: WorkbookModel, report: Compatibility
     // and a warning that fires on a file that lost nothing is a warning users
     // learn to ignore.
     output.v = errorCodeOf(cell.v) ?? cell.v;
+  } else if (typeof cell.v === 'string') {
+    output.v = normalizeSpreadsheetNewlines(cell.v);
   } else if (cell.v !== undefined) {
     output.v = cell.v;
   }
-  if (cell.f !== undefined) output.f = cell.f;
+  if (cell.f !== undefined) output.f = normalizeSpreadsheetNewlines(cell.f);
   if (cell.F !== undefined) output.F = cell.F;
   if (cell.D === true) output.D = true;
   if (cell.z !== undefined) output.z = cell.z;

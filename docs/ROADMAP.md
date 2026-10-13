@@ -128,10 +128,23 @@ entièrement.
       vise exactement le maillon faible : les quatre derniers défauts trouvés
       étaient des défauts de **lecture**, que des fixtures écrites par notre
       propre bibliothèque ne pouvaient pas révéler.
-- [ ] Harnais différentiel Excel : automatisation COM, `CalculateFullRebuild()`,
-      comparaison cellule à cellule (tolérance 1e-9 sur les flottants, égalité
-      stricte sur le texte et les erreurs). `tools/excel/` en fournit la base.
-- [ ] Contrôle croisé LibreOffice headless en CI.
+- [x] **Harnais différentiel Excel — base livrée ; COM Windows seulement** :
+      `tools/excel/` (PowerShell/COM + AppleScript). La première moitié a tourné
+      sur macOS (fixture Excel → application). **Excel COM est impossible sur
+      Mac** (pas d'API COM) ; la seconde moitié (Excel rouvre nos fichiers) reste
+      bloquée ici par le bac à sable Excel, à reprendre sur un poste Windows ou
+      un Mac qui peut ouvrir le fichier. Comparaison : tolérance 1e-9, égalité
+      stricte texte/erreurs — voir aussi LibreOffice ci-dessous.
+- [x] **Contrôle croisé LibreOffice headless (local)** : `tools/libreoffice/`
+      (`soffice --headless --convert-to xlsx`, comparaison de valeurs 1e-9).
+      Localisateur : `CELLFORGE_SOFFICE`, puis `~/Applications/...` et
+      `/Applications/LibreOffice.app/...`, puis `PATH`. Pas de CI distante
+      (décision du 13 octobre 2026). **Exécuté le 13 octobre 2026** sur la
+      matrice (8) + `fixtures/private/` (21) avec LibreOffice 26.8.1.1 : 29
+      classeurs, ~191k cellules, 903 écarts CF↔LO (recalcul/pivots LO), 8
+      `loRoundtrip` (fichier 13, libellés pivot) ; bug CellForge CRLF→`_x000d_`
+      corrigé — détail dans `AUDITS/finish-2026-10-13.md` et
+      `tools/libreoffice/README.md`.
 - [x] **Harnais de corpus** (`tools/corpus/`) : prend un classeur, le réenregistre
       **trois fois**, et exige qu'un fichier dont le rapport n'annonçait aucune
       perte n'ait pas changé d'un iota. Les différences qu'aucun avertissement ne
@@ -763,12 +776,15 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       formule — le document riche du contrôle prétendait donc couvrir une formule
       qu'il ne contenait pas.
 
-- [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
-      (Linux). Le `.dmg` **se construit** sur ce poste
-      (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne
-      soit vidée de ce dont elle n'a pas besoin, voir plus bas — x64 + arm64) et l'application
-      **empaquetée démarre** : c'est elle, et non celle des sources, qui a été
-      lancée pour vérifier la récupération.
+- [x] **Installeurs non signés, buildables localement** : NSIS + portable
+      (Windows), dmg (macOS), AppImage + deb (Linux), déclarés dans
+      `electron-builder.config.mjs`. `scripts/package.mjs` refuse un cross-build
+      par défaut et refuse d'armer la signature sans `CELLFORGE_ALLOW_SIGNING=1`.
+      Le `.dmg` **se construit** sur ce poste (`CellForge-0.1.0-universal.dmg`,
+      **230 Mo**, x64 + arm64) et l'application **empaquetée démarre**. Windows et
+      Linux se construisent sur leur OS (`pnpm package:win` / `package:linux`).
+      Checksums : `pnpm checksum:release` → `release/SHA256SUMS.txt` (canal privé
+      sans certificat).
 - [x] **Vérifications locales (CI GitHub abandonnée)** : décision du
       13 octobre 2026 — **pas de dépôt GitHub ni de CI distante**. Les
       vérifications restent sur ce poste (`pnpm test`, `typecheck`, fumées,
@@ -811,3 +827,5 @@ Un audit qualité et sécurité a été déposé dans [`AUDITS/`](../AUDITS/)
 ([`audit-cellforge-2026-10-13.md`](../AUDITS/audit-cellforge-2026-10-13.md)) ;
 les correctifs associés sont consignés dans
 [`AUDITS/fixes-2026-10-13.md`](../AUDITS/fixes-2026-10-13.md).
+Le finish de roadmap, dont le **différentiel LibreOffice exécuté** sur le corpus
+privé, est dans [`AUDITS/finish-2026-10-13.md`](../AUDITS/finish-2026-10-13.md).

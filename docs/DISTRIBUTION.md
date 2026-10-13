@@ -8,20 +8,24 @@ citées sont celles qui tournent ; les chiffres sont ceux qui ont été mesurés
 ## Ce qui est construit
 
 ```bash
-pnpm package:win      # NSIS + portable (x64)
-pnpm package:mac      # image disque universelle (x64 + arm64)
-pnpm package:linux    # AppImage + deb (x64)
+pnpm package:win      # NSIS + portable (x64) — hôte Windows requis
+pnpm package:mac      # image disque universelle (x64 + arm64) — hôte macOS
+pnpm package:linux    # AppImage + deb (x64) — hôte Linux requis
+pnpm checksum:release # SHA-256 des artefacts dans release/ (distribution privée)
 ```
 
-Chaque plateforme se construit **sur sa propre plateforme** : la signature et la
-notarisation dépendent de l'hôte, et une image macOS construite ailleurs ne peut
-pas être signée. Les fichiers atterrissent dans `apps/desktop/release/`.
+Chaque plateforme se construit **sur sa propre plateforme** : `scripts/package.mjs`
+refuse un cross-build par défaut (override `CELLFORGE_FORCE_PACKAGE=1`). Les
+installeurs sont **non signés** (décision du 13 octobre 2026) ; Gatekeeper et
+SmartScreen avertissent. Les fichiers atterrissent dans `apps/desktop/release/`.
+Pour un canal de confiance sans certificat, `pnpm checksum:release` écrit
+`SHA256SUMS.txt` à côté des artefacts.
 
 | Plateforme | Cible | État |
 | --- | --- | --- |
-| macOS | `dmg`, universel | **Construit et vérifié** sur ce poste |
-| Windows | `nsis`, `portable` | Configuré, jamais construit ici |
-| Linux | `AppImage`, `deb` | Configuré, jamais construit ici |
+| macOS | `dmg`, universel | **Construit et vérifié** sur ce poste ; non signé |
+| Windows | `nsis`, `portable` | Configuré, buildable sur Windows (`pnpm package:win`) ; non signé |
+| Linux | `AppImage`, `deb` | Configuré, buildable sur Linux (`pnpm package:linux`) ; non signé |
 
 Pour macOS, la construction a produit `CellForge-0.1.0-universal.dmg`
 (**230 Mo**, x64 + arm64). L'application **empaquetée** est lancée par un
@@ -120,9 +124,19 @@ décrites dans `tools/corpus/README.md` : le corpus a fait en une heure ce
 qu'aucune fixture n'avait fait en trente tours. Les vingt et un passent
 maintenant les trois tours.
 
+**LibreOffice headless (contrôle différentiel local).** `tools/libreoffice/`
+réenregistre un classeur via `soffice --headless --convert-to xlsx` et compare
+les valeurs (tolérance `1e-9`), y compris sur `fixtures/private/`. Localisateur :
+`CELLFORGE_SOFFICE`, puis `~/Applications` / `/Applications` (macOS), puis
+`PATH`. Sans binaire, le passage se saute ; avec LibreOffice,
+`pnpm verify:libreoffice` l'exerce. Ce n'est **pas** de la CI distante.
+
 **Le contrôle avec le vrai Excel.** openpyxl n'est pas Excel. Le harnais existe
 (`tools/excel/`) avec deux scripts jumeaux — PowerShell/COM pour Windows,
-AppleScript pour macOS :
+AppleScript pour macOS. **Excel COM est impossible sur macOS** : l'API
+Automation COM n'existe que sous Windows ; sur Mac le chemin est AppleScript, et
+la seconde moitié (Excel rouvre ce que nous écrivons) reste bloquée par le bac à
+sable Excel (voir plus bas).
 
 ```powershell
 powershell -File tools/excel/make-fixture.ps1 -Path .cache/e2e/source.xlsx
@@ -225,8 +239,9 @@ quoi que ce soit — c'est le mécanisme de `smoke:packaged`.
 ## Rejouer les vérifications
 
 ```bash
-pnpm test                     # la suite entière : unitaires, corpus, matrice, tirage au hasard
+pnpm lint                     # garde-fous locaux (installeurs, CSP, harnais)
 pnpm typecheck                # les cinq paquets, TypeScript strict
+pnpm test                     # la suite entière : unitaires, corpus, matrice, tirage au hasard
 
 pnpm --filter @cellforge/desktop smoke          # l'application démarre
 pnpm --filter @cellforge/desktop smoke:recovery # le travail non enregistré survit à un plantage
@@ -236,7 +251,9 @@ pnpm --filter @cellforge/desktop smoke:model    # un document riche survit à la
 
 pnpm setup:verify             # crée l'environnement Python d'openpyxl
 pnpm verify:xlsx              # le lecteur indépendant relit un classeur écrit ici
-pnpm package:mac              # construit l'image disque, puis audite le paquet
+pnpm verify:libreoffice       # différentiel LibreOffice headless (skip si soffice absent)
+pnpm package:mac              # construit l'image disque non signée, puis audite le paquet
+pnpm checksum:release         # SHA-256 des artefacts (canal privé)
 pnpm --filter @cellforge/desktop smoke:packaged   # les cinq contrôles contre le binaire livré
 pnpm --filter @cellforge/desktop smoke:corpus     # les classeurs réels, ouverts dans la grille et relus
 .cache/venv/bin/python tools/xlsx-verify/verify_corpus.py .cache/verify/corpus fixtures/private --self-test   # le paquet, audité de l'extérieur

@@ -13,12 +13,13 @@
  * repoints only the cells that ask for them, so the indices the library assigned
  * keep their meaning. Reading recovers the same three attributes off the raw XML.
  *
- * Split in progress (audit C1 / roadmap phase 4):
+ * Split in progress (audit C1 / roadmap phase 4 / S11):
  * - `archive.ts` — bounded ZIP decompression
  * - `library-repairs.ts` — pre-read workarounds for `xlsx-format` regex gaps
+ * - `xml-text.ts` — shared XML scanners, part-size budget, linear attribute lookup
  * - this file — styles, views/structure, preserved parts, relationships, patch
  *
- * Further extractions (styles / structure / preserved / relationships) stay on
+ * Further extraction (styles / structure / preserved / relationships) stays on
  * the phase-4 track; the public surface is unchanged.
  */
 
@@ -40,6 +41,20 @@ import {
 import { strFromU8, strToU8, zipSync } from 'fflate';
 
 import { ArchiveLimitError, safeUnzip } from './archive.js';
+import {
+  XML_PREFIX,
+  assertXmlBudget,
+  attributeOf,
+  childElement,
+  childElements,
+  decodeText,
+  escapeAttribute,
+  escapeText,
+  findElement,
+  replaceElement,
+  setAttribute,
+  withAttribute,
+} from './xml-text.js';
 
 export { readableArchive } from './library-repairs.js';
 
@@ -87,7 +102,7 @@ export interface ArchivePatches {
 }
 
 /** Namespace prefixes Excel and the writer may use are both accepted. */
-const PREFIX = '(?:\\w+:)?';
+const PREFIX = XML_PREFIX;
 
 /** One `<c …>` element, empty or holding a value, in any namespace. */
 const CELL_ELEMENT = new RegExp(
@@ -160,23 +175,6 @@ function repeatsTabColor(fragment: string, name: string, tabColor: string | unde
   return inner === '' || /^<tabColor\b[^>]*\/?>$/.test(inner);
 }
 
-/**
- * Decodes the references an XML text may carry.
- *
- * The model holds the words a user typed, and a part holds them escaped: reading
- * a creator as `A &amp; B` would put markup in a document property.
- *
- * @param text Escaped text.
- * @returns The text it stands for.
- */
-function decodeText(text: string): string {
-  return text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&');
-}
 
 /**
  * Reads the document properties the library leaves behind.
@@ -479,77 +477,6 @@ function worksheetNumberOf(name: string): number {
   return match === null ? 0 : Number(match[1]);
 }
 
-/**
- * Locates one element and returns its bounds, attributes, and body.
- *
- * @param xml Document to search.
- * @param tag Local name of the element, without its namespace prefix.
- * @returns The element description, or `undefined` when it is absent.
- */
-function findElement(
-  xml: string,
-  tag: string,
-): { start: number; end: number; attributes: string; body: string } | undefined {
-  const opening = new RegExp(`<${PREFIX}${tag}\\b([^>]*?)(/?)>`, 'g').exec(xml);
-  if (opening === null) return undefined;
-  const afterOpening = opening.index + opening[0].length;
-  if (opening[2] === '/') {
-    return { start: opening.index, end: afterOpening, attributes: opening[1] ?? '', body: '' };
-  }
-  const closing = new RegExp(`</${PREFIX}${tag}\\s*>`, 'g');
-  closing.lastIndex = afterOpening;
-  const close = closing.exec(xml);
-  if (close === null) return undefined;
-  return {
-    start: opening.index,
-    end: close.index + close[0].length,
-    attributes: opening[1] ?? '',
-    body: xml.slice(afterOpening, close.index),
-  };
-}
-
-/**
- * Lists the child elements of a body.
- *
- * @param body XML to scan for direct and nested children alike.
- * @param tag Local name of the children to collect.
- * @returns The raw XML of each child, in document order.
- */
-function childElements(body: string, tag: string): string[] {
-  return (
-    body.match(
-      new RegExp(
-        `<${PREFIX}${tag}\\b[^>]*/>|<${PREFIX}${tag}\\b[^>]*>[\\s\\S]*?</${PREFIX}${tag}\\s*>`,
-        'g',
-      ),
-    ) ?? []
-  );
-}
-
-/**
- * Reads one XML attribute.
- *
- * @param xml Element to read.
- * @param name Attribute name.
- * @returns The value, or `undefined` when the attribute is absent.
- */
-function attributeOf(xml: string, name: string): string | undefined {
-  return new RegExp(`\\b${name}="([^"]*)"`).exec(xml)?.[1];
-}
-
-/**
- * Adds or replaces an XML attribute on the opening tag of an element.
- *
- * @param xml Element to edit.
- * @param name Attribute name.
- * @param value Attribute value.
- * @returns The edited element.
- */
-function withAttribute(xml: string, name: string, value: string): string {
-  const existing = new RegExp(`\\b${name}="[^"]*"`);
-  if (existing.test(xml)) return xml.replace(existing, `${name}="${value}"`);
-  return xml.replace(new RegExp(`^<${PREFIX}[a-zA-Z]+`), (tag) => `${tag} ${name}="${value}"`);
-}
 
 /**
  * Reads the decorations out of one `<font>` element.
@@ -866,43 +793,6 @@ export interface RawArchiveFindings {
   richText: boolean;
 }
 
-/**
- * Escapes a value for XML element text.
- *
- * A creator called `A & B` is a name, not markup: without this, the part would be
- * one no reader could parse, and the properties are exactly the place a user's
- * own words end up.
- *
- * @param value Raw value.
- * @returns The escaped value.
- */
-function escapeText(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/**
- * Escapes a value for an XML attribute.
- *
- * @param value Raw value.
- * @returns The escaped value.
- */
-function escapeAttribute(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-}
-
-/**
- * Sets an attribute in an attribute list.
- *
- * @param attributes Attribute text, leading space included.
- * @param name Attribute name.
- * @param value Attribute value.
- * @returns The updated attribute text.
- */
-function setAttribute(attributes: string, name: string, value: string): string {
-  const existing = new RegExp(`\\b${name}="[^"]*"`);
-  if (existing.test(attributes)) return attributes.replace(existing, `${name}="${value}"`);
-  return `${attributes} ${name}="${value}"`;
-}
 
 /**
  * Converts a model vertical alignment into the file's spelling.
@@ -1341,18 +1231,6 @@ function borderHoldsThemeColor(borderXml: string): boolean {
   });
 }
 
-/**
- * Finds one child element of a body.
- *
- * @param body XML to search.
- * @param tag Local name of the child.
- * @returns The child, or `undefined` when it is absent.
- */
-function childElement(body: string, tag: string): string | undefined {
-  return new RegExp(
-    `<${PREFIX}${tag}\\b[^>]*/>|<${PREFIX}${tag}\\b[^>]*>[\\s\\S]*?</${PREFIX}${tag}\\s*>`,
-  ).exec(body)?.[0];
-}
 
 /**
  * Reads an `<alignment>` element into the model.
@@ -1596,7 +1474,9 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
   // per cell, so the runs are flattened into it: the text is kept, the
   // formatting is not, and the report is the only place that can be said.
   for (const name of RICH_TEXT_PARTS(archive)) {
-    if (RICH_RUN_OPENING.test(strFromU8(archive[name]!))) findings.richText = true;
+    const richXml = strFromU8(archive[name]!);
+    assertXmlBudget(richXml, name);
+    if (RICH_RUN_OPENING.test(richXml)) findings.richText = true;
   }
 
   // The workbook root's namespace declarations travel in the model: the root is
@@ -3565,18 +3445,3 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
   return zipSync(archive, { level: 6 });
 }
 
-/**
- * Replaces an element located in a document.
- *
- * @param xml Document to edit.
- * @param element Element bounds returned by {@link findElement}.
- * @param replacement XML to put in its place.
- * @returns The edited document.
- */
-function replaceElement(
-  xml: string,
-  element: { start: number; end: number },
-  replacement: string,
-): string {
-  return `${xml.slice(0, element.start)}${replacement}${xml.slice(element.end)}`;
-}
