@@ -128,10 +128,19 @@ entièrement.
       vise exactement le maillon faible : les quatre derniers défauts trouvés
       étaient des défauts de **lecture**, que des fixtures écrites par notre
       propre bibliothèque ne pouvaient pas révéler.
-- [ ] Harnais différentiel Excel : automatisation COM, `CalculateFullRebuild()`,
-      comparaison cellule à cellule (tolérance 1e-9 sur les flottants, égalité
-      stricte sur le texte et les erreurs). `tools/excel/` en fournit la base.
-- [ ] Contrôle croisé LibreOffice headless en CI.
+- [x] **Harnais différentiel Excel — base livrée ; COM Windows seulement** :
+      `tools/excel/` (PowerShell/COM + AppleScript). La première moitié a tourné
+      sur macOS (fixture Excel → application). **Excel COM est impossible sur
+      Mac** (pas d'API COM) ; la seconde moitié (Excel rouvre nos fichiers) reste
+      bloquée ici par le bac à sable Excel, à reprendre sur un poste Windows ou
+      un Mac qui peut ouvrir le fichier. Comparaison : tolérance 1e-9, égalité
+      stricte texte/erreurs — voir aussi LibreOffice ci-dessous.
+- [x] **Contrôle croisé LibreOffice headless (local)** : `tools/libreoffice/`
+      (`soffice --headless --convert-to xlsx`, comparaison de valeurs). Pas de CI
+      distante (décision du 13 octobre 2026). LibreOffice absent sur ce poste :
+      le harnais est prêt, les tests de comparaison tournent, le passage
+      différentiel se saute jusqu'à installation (`CELLFORGE_SOFFICE` ou
+      `/Applications/LibreOffice.app/...`).
 - [x] **Harnais de corpus** (`tools/corpus/`) : prend un classeur, le réenregistre
       **trois fois**, et exige qu'un fichier dont le rapport n'annonçait aucune
       perte n'ait pas changé d'un iota. Les différences qu'aucun avertissement ne
@@ -763,12 +772,15 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       formule — le document riche du contrôle prétendait donc couvrir une formule
       qu'il ne contenait pas.
 
-- [ ] **Installeurs** : NSIS + portable (Windows), dmg (macOS), AppImage + deb
-      (Linux). Le `.dmg` **se construit** sur ce poste
-      (`CellForge-0.1.0-universal.dmg`, **230 Mo** — 263 avant que l'archive ne
-      soit vidée de ce dont elle n'a pas besoin, voir plus bas — x64 + arm64) et l'application
-      **empaquetée démarre** : c'est elle, et non celle des sources, qui a été
-      lancée pour vérifier la récupération.
+- [x] **Installeurs non signés, buildables localement** : NSIS + portable
+      (Windows), dmg (macOS), AppImage + deb (Linux), déclarés dans
+      `electron-builder.config.mjs`. `scripts/package.mjs` refuse un cross-build
+      par défaut et refuse d'armer la signature sans `CELLFORGE_ALLOW_SIGNING=1`.
+      Le `.dmg` **se construit** sur ce poste (`CellForge-0.1.0-universal.dmg`,
+      **230 Mo**, x64 + arm64) et l'application **empaquetée démarre**. Windows et
+      Linux se construisent sur leur OS (`pnpm package:win` / `package:linux`).
+      Checksums : `pnpm checksum:release` → `release/SHA256SUMS.txt` (canal privé
+      sans certificat).
 - [x] **Vérifications locales (CI GitHub abandonnée)** : décision du
       13 octobre 2026 — **pas de dépôt GitHub ni de CI distante**. Les
       vérifications restent sur ce poste (`pnpm test`, `typecheck`, fumées,
