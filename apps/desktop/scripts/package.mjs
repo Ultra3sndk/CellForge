@@ -26,9 +26,46 @@ const TARGETS = {
   linux: ['--linux', '--x64'],
 };
 
+/**
+ * Host OS each packaging target must run on.
+ *
+ * Cross-builds are refused by default: unsigned installers are still
+ * host-specific (NSIS needs Windows tooling; AppImage/deb need Linux; a macOS
+ * universal image must be produced on macOS). Override with
+ * `CELLFORGE_FORCE_PACKAGE=1` only when you knowingly accept a broken or
+ * incomplete artefact.
+ */
+const HOST_FOR = {
+  win: 'win32',
+  mac: 'darwin',
+  linux: 'linux',
+};
+
 if (platform === undefined || !(platform in TARGETS)) {
   console.error(`Usage: node scripts/package.mjs <${Object.keys(TARGETS).join('|')}>`);
   process.exit(2);
+}
+
+const requiredHost = HOST_FOR[platform];
+if (process.platform !== requiredHost && process.env.CELLFORGE_FORCE_PACKAGE !== '1') {
+  console.error(
+    `cellforge: packaging "${platform}" requires ${requiredHost} (this host is ${process.platform}). ` +
+      `Build unsigned installers locally on each OS: pnpm package:win | package:mac | package:linux. ` +
+      `Set CELLFORGE_FORCE_PACKAGE=1 only to force a cross-build attempt.`,
+  );
+  process.exit(2);
+}
+
+if (process.env.CELLFORGE_CSC_LINK || process.env.CSC_LINK || process.env.CSC_KEY_PASSWORD) {
+  // Signing is a deliberate no for private distribution (decision 2026-10-13).
+  // Refusing env-based signing here keeps an accidental certificate out of CI/local runs.
+  if (process.env.CELLFORGE_ALLOW_SIGNING !== '1') {
+    console.error(
+      'cellforge: signing env vars are set, but unsigned builds are the default. ' +
+        'Unset CSC_* / CELLFORGE_CSC_* or set CELLFORGE_ALLOW_SIGNING=1 after reading docs/DISTRIBUTION.md.',
+    );
+    process.exit(2);
+  }
 }
 
 const built = spawnSync('pnpm', ['run', 'build'], { cwd: appDirectory, stdio: 'inherit', shell: true });
