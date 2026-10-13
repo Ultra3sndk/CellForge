@@ -156,6 +156,25 @@ répondu non : les installeurs se construisent et fonctionnent, mais Gatekeeper 
 SmartScreen avertissent au premier lancement. La configuration n'invente aucune
 identité, et c'est un choix écrit plutôt qu'un oubli.
 
+### Modèle de menace — distribution privée
+
+CellForge est prévu pour un cercle de confiance (poste local, partage interne).
+Dans ce modèle :
+
+| Risque | Traitement actuel |
+| --- | --- |
+| Usurpation de l'installeur | Hors périmètre : le destinataire obtient le binaire par un canal déjà de confiance (copie directe, partage authentifié). Aucune signature cryptographique n'est produite. |
+| Gatekeeper / SmartScreen | Avertissement attendu au premier lancement ; documenté, pas contourné. |
+| Mises à jour silencieuses | Absentes. Les correctifs se déploient en redistribuant une nouvelle version versionnée, avec vérification manuelle (checksum) si le canal l'exige. |
+
+La configuration `electron-builder` est **préparée et désactivée** :
+
+- `forceCodeSigning: false`, `mac.identity: null`, `mac.notarize: false` — aucun certificat n'est inventé dans le dépôt.
+- `publish: null` — aucun flux de mise à jour.
+- Activation future **hors git** : `CELLFORGE_CSC_NAME` (identité de signature), variables Authenticode / notaire Apple fournies par l'environnement, `CELLFORGE_UPDATE_URL` (feed generic), dépendance `electron-updater`, et `CELLFORGE_AUTO_UPDATE=1` pour armier le module `auto-update.ts` (aujourd'hui un no-op explicite).
+
+Tant que les binaires restent non signés, activer l'auto-update serait dangereux : un feed non authentifié pourrait pousser un binaire de remplacement. La préparation existe pour ne pas avoir à redécouvrir les points d'extension ; elle ne doit pas être armée sans signature.
+
 **La CI — décision prise : tout reste local.** Aucun dépôt distant ne sera créé,
 donc `.github/workflows/ci.yml` ne tournera jamais et les installeurs Windows et
 Linux ne seront pas construits par lui. Ce qui reste vrai est ce qui a été
