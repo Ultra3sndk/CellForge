@@ -20,6 +20,7 @@ import {
 // eslint-disable-next-line no-restricted-imports -- the only entry point the library exposes
 import { write } from 'xlsx-format';
 
+import { applyCharts, workbookHasCharts } from './charts.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import {
@@ -125,6 +126,10 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     coreProperties: model.props,
     fullRecalculation: true,
   });
+  const base = patched ?? written;
+  // Charts are written after the hybrid patches: they need a complete package
+  // (content types, sheet parts, relationships) to hang DrawingML onto.
+  if (workbookHasCharts(model)) return applyCharts(base, model);
   if (patched !== undefined) return patched;
 
   // A patch that could not be applied is the one failure that must not pass in

@@ -23,6 +23,7 @@ import {
 // eslint-disable-next-line no-restricted-imports -- the only entry point the library exposes
 import { read } from 'xlsx-format';
 
+import { extractCharts } from './charts.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
@@ -133,6 +134,9 @@ export async function readWorkbook(
   // grouping never reach the library's own records, so they are recovered from
   // the archive itself.
   const findings = mergeRawParts(model, bytes);
+  // Charts are lifted out of the carried parts so the grid can show and edit
+  // them; unsupported kinds keep their DrawingML verbatim on the model.
+  extractCharts(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }
