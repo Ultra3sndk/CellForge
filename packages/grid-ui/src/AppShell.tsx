@@ -157,6 +157,14 @@ export function AppShell(props: AppShellProps): ReactElement {
           <button type="button" className="cf-button" onClick={props.onExportCsv} title={copy.csvExportTitle}>
             {copy.exportCsv}
           </button>
+          <button
+            type="button"
+            className="cf-button"
+            onClick={() => handleRef.current?.insertChart()}
+            title={copy.chartInsert}
+          >
+            {copy.chartInsert}
+          </button>
         </nav>
       </header>
 

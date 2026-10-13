@@ -295,3 +295,120 @@ body {
   color: var(--cf-text);
   font-variant-numeric: tabular-nums;
 }
+
+.cf-chart-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+}
+
+.cf-chart {
+  position: absolute;
+  pointer-events: auto;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  border: 1px solid var(--cf-border);
+  background: #fff;
+  cursor: move;
+  overflow: hidden;
+}
+
+.cf-chart-selected {
+  border-color: var(--cf-accent);
+  box-shadow: 0 0 0 1px var(--cf-accent);
+}
+
+.cf-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cf-chart-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  background: var(--cf-accent);
+  cursor: nwse-resize;
+}
+
+.cf-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 35%);
+}
+
+.cf-dialog {
+  width: min(420px, calc(100vw - 32px));
+  background: var(--cf-surface-raised);
+  border: 1px solid var(--cf-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 18%);
+  color: var(--cf-text);
+}
+
+.cf-dialog-header,
+.cf-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-dialog-footer {
+  justify-content: flex-end;
+  border-bottom: 0;
+  border-top: 1px solid var(--cf-border);
+}
+
+.cf-dialog-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cf-dialog-body {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cf-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--cf-text-muted);
+}
+
+.cf-field input,
+.cf-field select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--cf-border);
+  border-radius: 4px;
+  background: var(--cf-surface);
+  color: var(--cf-text);
+  font: inherit;
+}
+
+.cf-field-inline {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-dialog-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-muted);
+}

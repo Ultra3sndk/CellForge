@@ -14,9 +14,17 @@ import PresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
 import { createUniver, mergeLocales, type FUniver } from '@univerjs/presets';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/sheets/facade';
-import { createEmptyWorkbook, type WorkbookModel } from '@cellforge/model';
-import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+import {
+  createChart,
+  createEmptyWorkbook,
+  parseRange,
+  type ChartModel,
+  type WorkbookModel,
+} from '@cellforge/model';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
+import { ChartDialog, type ChartDialogDraft } from './ChartDialog.js';
+import { ChartLayer } from './ChartLayer.js';
 import { editsDocument } from './commands.js';
 import { copyFor, type GridLocale } from './i18n.js';
 import {
@@ -73,6 +81,10 @@ export interface GridHandle {
   redo(): void;
   /** Reports whether the document changed since the last load or save. */
   isDirty(): boolean;
+  /** Opens the insert-chart dialog for the current selection. */
+  insertChart(): void;
+  /** A1 notation of the active selection, when any. */
+  getActiveSelectionA1(): string;
 }
 
 /** Props of {@link CellForgeGrid}. */
@@ -106,6 +118,32 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
   const dirtyRef = useRef(false);
   const propsRef = useRef(props);
   propsRef.current = props;
+  const copy = useMemo(() => copyFor(props.locale), [props.locale]);
+  const [chartTick, setChartTick] = useState(0);
+  const [dialog, setDialog] = useState<
+    { mode: 'insert' | 'edit'; chart?: ChartModel; range: string } | undefined
+  >(undefined);
+
+  const markDirty = useCallback((): void => {
+    if (dirtyRef.current) return;
+    dirtyRef.current = true;
+    propsRef.current.onDirtyChange(true);
+  }, []);
+
+  const refreshCharts = useCallback((): void => {
+    setChartTick((tick) => tick + 1);
+  }, []);
+
+  const activeSheetModel = (): WorkbookModel['sheets'][number] | undefined => {
+    const model = modelRef.current;
+    if (model === undefined) return undefined;
+    const activeId = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
+    if (activeId !== undefined) {
+      const match = model.sheets.find((sheet) => sheet.id === activeId);
+      if (match !== undefined) return match;
+    }
+    return model.sheets[model.activeSheet] ?? model.sheets[0];
+  };
 
   /** Mounts a fresh Univer instance holding the given document. */
   const mount = useCallback((model: WorkbookModel) => {
@@ -134,6 +172,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     apiRef.current = univerAPI;
     modelRef.current = model;
     dirtyRef.current = false;
+    refreshCharts();
 
     univerAPI.createWorkbook(toUniverWorkbook(model, { locale, appVersion: propsRef.current.appVersion }));
 
@@ -162,6 +201,10 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       // and showing another sheet are not, and counting them would mark a
       // document as modified as soon as it is clicked. See `commands.ts`.
       univerAPI.getActiveWorkbook()?.onCommandExecuted((command) => {
+        if (editsDocument(command.id)) {
+          // Cell edits refresh the chart paints so series track the sheet.
+          refreshCharts();
+        }
         if (dirtyRef.current || !editsDocument(command.id)) return;
         dirtyRef.current = true;
         propsRef.current.onDirtyChange(true);
@@ -175,7 +218,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       for (const subscription of subscriptions) subscription?.dispose();
       univer.dispose();
     };
-  }, []);
+  }, [refreshCharts]);
 
   useEffect(() => {
     const model = modelRef.current ?? createEmptyWorkbook({ firstSheetName: copyFor(propsRef.current.locale).defaultSheetName });
@@ -243,19 +286,26 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       isDirty() {
         return dirtyRef.current;
       },
+      getActiveSelectionA1() {
+        const range = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getActiveRange();
+        return range === undefined || range === null ? '' : range.getA1Notation();
+      },
+      insertChart() {
+        const range = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getActiveRange();
+        const a1 = range === undefined || range === null ? '' : range.getA1Notation();
+        if (a1 === '' || !a1.includes(':')) {
+          // A single cell is almost never a useful chart range; ask for a real one.
+          setDialog({ mode: 'insert', range: a1 });
+          return;
+        }
+        setDialog({ mode: 'insert', range: a1 });
+      },
     });
     return () => {
       disposerRef.current?.();
       disposerRef.current = undefined;
     };
   }, [mount]);
-
-  /** Records an edit made through the clipboard. */
-  const markDirty = useCallback((): void => {
-    if (dirtyRef.current) return;
-    dirtyRef.current = true;
-    propsRef.current.onDirtyChange(true);
-  }, []);
 
   /** Reports whether a clipboard event belongs to the grid rather than another field. */
   const ownsEvent = useCallback((event: Event): boolean => {
@@ -369,7 +419,82 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     };
   }, [markDirty, ownsEvent]);
 
-  return <div className="cf-grid" ref={containerRef} />;
+  const workbook = modelRef.current;
+  const sheet = activeSheetModel();
+
+  const submitDialog = (draft: ChartDialogDraft): void => {
+    const model = modelRef.current;
+    const target = activeSheetModel();
+    if (model === undefined || target === undefined) {
+      setDialog(undefined);
+      return;
+    }
+    const range = parseRange(draft.dataRange);
+    if (range === undefined) {
+      setDialog(undefined);
+      return;
+    }
+    if (dialog?.mode === 'edit' && dialog.chart !== undefined) {
+      if (!dialog.chart.editable) {
+        setDialog(undefined);
+        return;
+      }
+      const next: ChartModel = {
+        ...dialog.chart,
+        type: draft.type,
+        showLegend: draft.showLegend,
+        legendPosition: draft.legendPosition,
+        series: createChart(target, { type: draft.type, dataRange: range }).series,
+        editable: true,
+      };
+      if (draft.title === '') delete next.title;
+      else next.title = draft.title;
+      target.charts = (target.charts ?? []).map((chart) => (chart.id === next.id ? next : chart));
+    } else {
+      const chart = createChart(target, {
+        type: draft.type,
+        ...(draft.title === '' ? {} : { title: draft.title }),
+        showLegend: draft.showLegend,
+        legendPosition: draft.legendPosition,
+        dataRange: range,
+      });
+      target.charts = [...(target.charts ?? []), chart];
+    }
+    markDirty();
+    refreshCharts();
+    setDialog(undefined);
+  };
+
+  return (
+    <>
+      <div className="cf-grid" ref={containerRef} />
+      {workbook !== undefined && sheet !== undefined ? (
+        <ChartLayer
+          key={chartTick}
+          copy={copy}
+          workbook={workbook}
+          sheet={sheet}
+          onChange={(charts) => {
+            sheet.charts = charts.length === 0 ? undefined : charts;
+            markDirty();
+            refreshCharts();
+          }}
+          onEdit={(chart) => {
+            setDialog({ mode: 'edit', chart, range: chart.series[0]?.values ?? '' });
+          }}
+        />
+      ) : null}
+      {dialog === undefined ? null : (
+        <ChartDialog
+          copy={copy}
+          chart={dialog.chart}
+          initialRange={dialog.range}
+          onCancel={() => setDialog(undefined)}
+          onSubmit={submitDialog}
+        />
+      )}
+    </>
+  );
 }
 
 /**

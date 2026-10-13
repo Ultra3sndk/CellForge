@@ -54,6 +54,31 @@ export interface GridCopy {
   searchClose: string;
   searchNoResult: string;
   searchWrapped: string;
+  /** Charts. */
+  chartInsert: string;
+  chartEdit: string;
+  chartType: string;
+  chartTitle: string;
+  chartDataRange: string;
+  chartShowLegend: string;
+  chartLegendPosition: string;
+  chartLegendRight: string;
+  chartLegendLeft: string;
+  chartLegendTop: string;
+  chartLegendBottom: string;
+  chartCancel: string;
+  chartApply: string;
+  chartResize: string;
+  chartEditHint: string;
+  chartUnsupported: string;
+  chartTypeCol: string;
+  chartTypeBar: string;
+  chartTypeLine: string;
+  chartTypePie: string;
+  chartTypeDoughnut: string;
+  chartTypeArea: string;
+  chartTypeScatter: string;
+  chartNeedSelection: string;
 }
 
 const FRENCH: GridCopy = {
@@ -97,6 +122,30 @@ const FRENCH: GridCopy = {
   searchClose: 'Fermer la recherche',
   searchNoResult: 'Aucun résultat',
   searchWrapped: 'retour au début',
+  chartInsert: 'Insérer un graphique',
+  chartEdit: 'Modifier le graphique',
+  chartType: 'Type',
+  chartTitle: 'Titre',
+  chartDataRange: 'Plage de données',
+  chartShowLegend: 'Afficher la légende',
+  chartLegendPosition: 'Position de la légende',
+  chartLegendRight: 'Droite',
+  chartLegendLeft: 'Gauche',
+  chartLegendTop: 'Haut',
+  chartLegendBottom: 'Bas',
+  chartCancel: 'Annuler',
+  chartApply: 'Appliquer',
+  chartResize: 'Redimensionner le graphique',
+  chartEditHint: 'Double-cliquer pour modifier',
+  chartUnsupported: 'Ce type de graphique est conservé tel quel et ne peut pas être modifié.',
+  chartTypeCol: 'Histogramme (colonnes)',
+  chartTypeBar: 'Barres',
+  chartTypeLine: 'Lignes',
+  chartTypePie: 'Secteurs',
+  chartTypeDoughnut: 'Anneau',
+  chartTypeArea: 'Aires',
+  chartTypeScatter: 'Nuage de points',
+  chartNeedSelection: 'Sélectionnez une plage de données avant d’insérer un graphique.',
 };
 
 const ENGLISH: GridCopy = {
@@ -139,6 +188,30 @@ const ENGLISH: GridCopy = {
   searchClose: 'Close the search field',
   searchNoResult: 'No result',
   searchWrapped: 'restarted from the top',
+  chartInsert: 'Insert chart',
+  chartEdit: 'Edit chart',
+  chartType: 'Type',
+  chartTitle: 'Title',
+  chartDataRange: 'Data range',
+  chartShowLegend: 'Show legend',
+  chartLegendPosition: 'Legend position',
+  chartLegendRight: 'Right',
+  chartLegendLeft: 'Left',
+  chartLegendTop: 'Top',
+  chartLegendBottom: 'Bottom',
+  chartCancel: 'Cancel',
+  chartApply: 'Apply',
+  chartResize: 'Resize chart',
+  chartEditHint: 'Double-click to edit',
+  chartUnsupported: 'This chart type is kept as-is and cannot be edited.',
+  chartTypeCol: 'Column (histogram)',
+  chartTypeBar: 'Bar',
+  chartTypeLine: 'Line',
+  chartTypePie: 'Pie',
+  chartTypeDoughnut: 'Doughnut',
+  chartTypeArea: 'Area',
+  chartTypeScatter: 'Scatter',
+  chartNeedSelection: 'Select a data range before inserting a chart.',
 };
 
 const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };

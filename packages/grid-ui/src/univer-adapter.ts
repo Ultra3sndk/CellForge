@@ -553,6 +553,20 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   // A split view is not a frozen pane — it is a divider the user dragged — and no
   // grid shown by this application draws one. It is kept rather than dropped.
   if (source.splitPanes !== undefined) target.splitPanes = { ...source.splitPanes };
+  // Charts are drawn by the shell overlay, not by Univer's snapshot: they must
+  // survive a grid round trip the same way a preserved drawing relationship does.
+  if (source.charts !== undefined) {
+    target.charts = source.charts.map((chart) => ({
+      ...chart,
+      series: chart.series.map((series) => ({ ...series })),
+      anchor: {
+        ...chart.anchor,
+        from: { ...chart.anchor.from },
+        ...(chart.anchor.to === undefined ? {} : { to: { ...chart.anchor.to } }),
+        ...(chart.anchor.ext === undefined ? {} : { ext: { ...chart.anchor.ext } }),
+      },
+    }));
+  }
 }
 
 /**
