@@ -8,6 +8,17 @@
  */
 
 export {
+  ArchiveLimitError,
+  MAX_COMPRESSED_BYTES,
+  MAX_COMPRESSION_RATIO,
+  MAX_ENTRY_BYTES,
+  MAX_UNCOMPRESSED_BYTES,
+  MAX_ZIP_ENTRIES,
+  MIN_RATIO_CHECK_BYTES,
+  safeUnzip,
+  type SafeUnzipOptions,
+} from './archive.js';
+export {
   inventoryWorkbook,
   lossFeatures,
   reportDegradation,
@@ -32,6 +43,8 @@ export {
   type CsvExport,
   type ReadCsvOptions,
 } from './csv.js';
+
+export { readableArchive } from './library-repairs.js';
 
 export {
   decorationPlan,

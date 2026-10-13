@@ -153,10 +153,11 @@ entièrement.
       **identifiants** de feuille, aléatoires par construction et que la graine ne
       tire pas. Il compare maintenant le périmètre d'un nom — la position de la
       feuille qu'il nomme — et non l'identifiant qui la désigne.
-- [ ] Corpus : 60 classeurs, dont **10 à 20 fichiers réels** fournis par
-      l'utilisateur et conservés hors dépôt (`fixtures/private/`). Le harnais, la
-      matrice et le tirage sont prêts ; le dossier privé se saute tant qu'il est
-      vide.
+- [x] **Corpus réel** : **21** classeurs `.xlsx` fournis par l'utilisateur et
+      conservés hors dépôt (`fixtures/private/`) — décision du 13 octobre 2026.
+      L'objectif « 10 à 20 fichiers réels » est tenu et dépassé ; le harnais, la
+      matrice et le tirage les exercent. (Une cible plus large « 60 classeurs »
+      n'est plus l'entrée bloquante.)
 - Sortie : zéro divergence sur la matrice N1, et un rapport de compatibilité
   affiché pour chaque fichier ouvert.
 
@@ -507,8 +508,8 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       vers `/Applications`, et son archive a **le même SHA-256** que celle qui
       vient d'être construite ; le `Info.plist` déclare le nom, l'identifiant, la
       version du manifeste, la catégorie et la version minimale de macOS. Ce qui
-      reste absent est une **décision**, pas un oubli : les icônes (l'application
-      porte celle d'Electron) et la signature.
+      reste absent est une **décision reportée** (13 octobre 2026), pas un
+      oubli : icône produit et signature.
 
 - [x] **Un document riche à travers la vraie grille** : les tests de conversion
       tournent sur l'adaptateur seul, **sans Univer** — rapides, et aveugles à ce
@@ -542,8 +543,8 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       l'application écrit, et comment rejouer les vérifications. Il distingue
       **ce qui a été mesuré** de **ce qui est seulement configuré** : macOS est
       construit et vérifié ici, Windows et Linux sont déclarés et rien de plus, et
-      le workflow CI n'a jamais tourné. Les deux points qui restent — icônes et
-      signature — y sont écrits comme des décisions, avec ce qu'elles demandent.
+      la CI distante est abandonnée pour l'instant. Icône et signature y sont
+      écrites comme **reportées** (décisions du 13 octobre 2026).
 
 - [x] **Les chiffres des documents, vérifiés** : le tableau « comment c'est
       mesuré » annonçait un compte de tests par harnais, et **sept** de ces comptes
@@ -660,14 +661,11 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       cinq corrections a son test de régression, écrit à partir de la fixture la
       plus petite qui reproduit le défaut.
 
-- [x] **L'icône, et la signature refusée** : le propriétaire a fourni un PNG
-      1024×1024 avec transparence ; `apps/desktop/build/` porte désormais
-      `icon.png` et l'`icon.icns` dérivé, que `electron-builder` utilise aussi
-      pour dériver l'`.ico` de Windows. L'audit de paquet vérifie en plus que
-      l'application **déclare une icône et la porte** — un bundle qui annonce une
-      icône absente retombe sur la marque générique d'Electron, ce que ce
-      contrôle existe pour remarquer. La signature, elle, est une décision prise :
-      **non** — les installeurs se construiront et avertiront, et c'est écrit.
+- [ ] **L'icône — reportée** (décision du 13 octobre 2026) : une icône produit
+      dédiée viendra plus tard. Le dépôt peut déjà porter un PNG / `.icns` de
+      chantier et l'audit de paquet vérifier qu'une icône déclarée est bien
+      présente ; ce n'est pas une icône de produit tranchée. Tant qu'elle n'est
+      pas fournie, le Dock et l'image disque restent acceptables tels quels.
 
 - [x] **Excel, première moitié** : le harnais d'échange existait depuis la phase 1
       et **n'avait jamais tourné** — ses quatre attentes étaient écrites à
@@ -771,40 +769,45 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       soit vidée de ce dont elle n'a pas besoin, voir plus bas — x64 + arm64) et l'application
       **empaquetée démarre** : c'est elle, et non celle des sources, qui a été
       lancée pour vérifier la récupération.
-- [x] **Matrice CI** : `.github/workflows/ci.yml` rejoue sur les trois systèmes
-      les commandes vérifiées ici — typecheck, tests, démarrage, récupération,
-      lecteur indépendant — et construit les trois installeurs sur un tag. Deux
-      précautions y sont écrites : `xvfb-run` sous Linux, où Electron a besoin
-      d'un affichage, et le lecteur Python sauté sous Windows, où l'environnement
-      privé vit ailleurs.
-      **Ce workflow n'a pas encore tourné** : le dépôt n'a pas de remote GitHub
-      (`gh` n'est pas authentifié). Ses commandes sont celles qui tournent ici,
-      une par une, mais « la CI le vérifie » reste pour l'instant un plan.
-- [ ] **Signature** : Windows Authenticode et notarisation macOS demandent un
-      certificat et un compte Apple Developer. Sans eux, les installeurs se
+- [x] **Vérifications locales (CI GitHub abandonnée)** : décision du
+      13 octobre 2026 — **pas de dépôt GitHub ni de CI distante**. Les
+      vérifications restent sur ce poste (`pnpm test`, `typecheck`, fumées,
+      corpus, empaquetage). `.github/workflows/ci.yml` peut subsister comme
+      liste ordonnée des commandes à rejouer à la main ; il n'est pas une
+      preuve distante, et « la CI le vérifie » n'est plus un objectif pour
+      l'instant.
+- [ ] **Signature — reportée** (décision du 13 octobre 2026) : Windows
+      Authenticode et notarisation macOS demandent un certificat et un compte
+      Apple Developer. Pour l'instant : pas de signature ; les installeurs se
       construisent et fonctionnent, mais SmartScreen et Gatekeeper avertissent.
-      La décision appartient au propriétaire du produit.
 
 Une correction de fond trouvée en chemin : **« Nouveau » ne demandait rien**. Il
 remplaçait le document en cours sans confirmation, alors qu'« Ouvrir » la
 demandait depuis toujours. Les deux passent désormais par la même question, et
 la copie de secours suit la réponse.
 
-## Décisions en attente de l'utilisateur
+## Décisions du propriétaire (2026-10-13)
 
-Ce que chacune demande, et ce qui est déjà vérifié, est rassemblé dans
+Les cinq points ci-dessous étaient en attente ; le propriétaire a tranché le
+13 octobre 2026. Le détail côté distribution est dans
 [`docs/DISTRIBUTION.md`](DISTRIBUTION.md).
 
-1. **Le nom** : le projet s'appelle `cellforge` ; le renommer ne coûte qu'une
-   commande tant que rien n'est publié.
-2. **Le corpus réel** : 10 à 20 `.xlsx` représentatifs. C'est l'entrée la plus
-   déterminante — c'est ce corpus qui définit « compatible » pour ce projet.
-3. **La signature** : compte Apple Developer (99 $/an) et certificat Windows, oui
-   ou non.
-4. **La CI** : `gh` n'est pas authentifié sur ce poste. Sans dépôt GitHub, seuls
-   les installeurs Windows peuvent être produits localement ; macOS et Linux
-   exigent une machine ou un runner.
-5. **L'icône** : l'application porte aujourd'hui celle d'Electron, dans le Dock
-   comme dans l'image disque. Une icône est une décision de produit ;
-   `docs/DISTRIBUTION.md` dit où la déposer (`build/icon.icns`, `build/icon.ico`,
-   `build/icon.png`) et ce qu'electron-builder en fait.
+1. **Le nom** : **CellForge** est conservé. Aucun renommage.
+2. **Le corpus réel** : **fourni** — `fixtures/private/` contient **21**
+   classeurs `.xlsx` réels (hors dépôt). C'est ce corpus qui définit
+   « compatible » pour ce projet ; la case Corpus de la phase 3 est cochée en
+   conséquence.
+3. **La signature** : **reportée**. Pas de compte Apple Developer ni de
+   certificat Authenticode pour l'instant ; les installeurs se construisent et
+   avertissent (Gatekeeper / SmartScreen).
+4. **La CI** : **pas de dépôt GitHub ni de CI distante**. La CI GitHub est
+   abandonnée pour l'instant ; les vérifications restent locales.
+5. **L'icône** : **reportée** à plus tard. Une icône produit dédiée n'est pas
+   exigée pour l'instant.
+
+### Audit du 13 octobre 2026
+
+Un audit qualité et sécurité a été déposé dans [`AUDITS/`](../AUDITS/)
+([`audit-cellforge-2026-10-13.md`](../AUDITS/audit-cellforge-2026-10-13.md)) ;
+les correctifs associés sont consignés dans
+[`AUDITS/fixes-2026-10-13.md`](../AUDITS/fixes-2026-10-13.md).

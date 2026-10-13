@@ -34,7 +34,11 @@ import {
   type SaveFileResult,
   type SaveTextRequest,
 } from '../shared/ipc.cjs';
+import { allowPath, allowPaths, requireAllowedPath } from './allowed-paths.js';
+import { installAutoUpdate } from './auto-update.js';
+import { allowedExternalUrl } from './external-url.js';
 import { readFileBytes, readTextFile, writeFileAtomic, writeTextFile } from './files.js';
+import { requireIpcBytes, requireIpcText } from './ipc-limits.js';
 import { installApplicationMenu } from './menu.js';
 import { dialogCopyFor, discardButtons, discardChoiceFrom, DISCARD_CHOICES } from './dialog-copy.js';
 import { menuLocaleFromTag, type MenuLocale } from './menu-template.js';
@@ -70,7 +74,9 @@ const AUTOSAVE_CHECK_INTERVAL_MS = 500;
 const smokeCheck: CommandMessage | undefined = (() => {
   const roundTrip = process.argv.find((argument) => argument.startsWith('--smoke-roundtrip='));
   if (roundTrip !== undefined) {
-    return { command: 'check-roundtrip', path: roundTrip.slice('--smoke-roundtrip='.length) };
+    const filePath = path.resolve(roundTrip.slice('--smoke-roundtrip='.length));
+    allowPath(filePath);
+    return { command: 'check-roundtrip', path: filePath };
   }
   if (process.argv.includes('--smoke-autosave')) {
     return { command: 'check-autosave', intervalMs: AUTOSAVE_CHECK_INTERVAL_MS };
@@ -78,7 +84,9 @@ const smokeCheck: CommandMessage | undefined = (() => {
   if (process.argv.includes('--smoke-find')) return { command: 'check-find' };
   const openFile = process.argv.find((argument) => argument.startsWith('--smoke-open='));
   if (openFile !== undefined) {
-    return { command: 'check-open', path: openFile.slice('--smoke-open='.length) };
+    const filePath = path.resolve(openFile.slice('--smoke-open='.length));
+    allowPath(filePath);
+    return { command: 'check-open', path: filePath };
   }
   return process.argv.includes('--smoke-model') ? { command: 'check-model' } : undefined;
 })();
@@ -188,7 +196,11 @@ function sendCommand(message: CommandMessage): void {
 let appLocale: MenuLocale = 'fr';
 
 async function refreshMenu(): Promise<void> {
-  installApplicationMenu(sendCommand, await listRecentFiles(), appLocale);
+  const recent = await listRecentFiles();
+  // Recent entries are paths this process already recorded; the menu opens them
+  // through `openPath`, which refuses anything outside the allowlist.
+  allowPaths(recent.map((file) => file.path));
+  installApplicationMenu(sendCommand, recent, appLocale);
 }
 
 /**
@@ -199,10 +211,12 @@ async function refreshMenu(): Promise<void> {
  * @throws Error when the file cannot be read.
  */
 async function openWorkbook(filePath: string): Promise<OpenedFile> {
-  const bytes = await readFileBytes(filePath);
-  await rememberRecentFile(filePath);
+  const allowed = allowPath(filePath);
+  if (allowed === undefined) throw new Error('Path rejected: expected an absolute filesystem path');
+  const bytes = requireIpcBytes(await readFileBytes(allowed));
+  await rememberRecentFile(allowed);
   await refreshMenu();
-  return { path: filePath, name: path.basename(filePath), bytes };
+  return { path: allowed, name: path.basename(allowed), bytes };
 }
 
 /**
@@ -211,10 +225,11 @@ async function openWorkbook(filePath: string): Promise<OpenedFile> {
  * @param filePath Path to open.
  */
 function requestOpen(filePath: string): void {
-  if (mainWindow === undefined) return;
+  const allowed = allowPath(filePath);
+  if (allowed === undefined || mainWindow === undefined) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
-  mainWindow.webContents.send(IPC.openRequest, filePath);
+  mainWindow.webContents.send(IPC.openRequest, allowed);
 }
 
 /**
@@ -237,9 +252,12 @@ function registerIpc(): void {
     return openWorkbook(chosen);
   });
 
-  ipcMain.handle(IPC.openPath, async (_event, filePath: string): Promise<OpenedFile> => openWorkbook(filePath));
+  ipcMain.handle(IPC.openPath, async (_event, filePath: unknown): Promise<OpenedFile> =>
+    openWorkbook(requireAllowedPath(filePath)),
+  );
 
   ipcMain.handle(IPC.saveFile, async (_event, request: SaveFileRequest): Promise<SaveFileResult> => {
+    const bytes = requireIpcBytes(request?.bytes);
     let target = request.path;
     if (target === undefined) {
       if (mainWindow === undefined) return { canceled: true };
@@ -250,21 +268,29 @@ function registerIpc(): void {
         filters: [{ name: copy.saveWorkbookAsFilter, extensions: ['xlsx'] }],
       });
       if (result.canceled || result.filePath === undefined) return { canceled: true };
-      target = result.filePath;
+      target = allowPath(result.filePath);
+      if (target === undefined) return { canceled: true };
+    } else {
+      target = requireAllowedPath(target);
     }
-    await writeFileAtomic(target, request.bytes);
+    await writeFileAtomic(target, bytes);
     await rememberRecentFile(target);
     await refreshMenu();
     return { canceled: false, path: target };
   });
 
-  ipcMain.handle(IPC.recentFiles, async () => listRecentFiles());
+  ipcMain.handle(IPC.recentFiles, async () => {
+    const recent = await listRecentFiles();
+    allowPaths(recent.map((file) => file.path));
+    return recent;
+  });
 
   ipcMain.handle(IPC.autosave, async (_event, request: AutosaveRequest): Promise<void> => {
     // A recovery copy is a safety net, not a requirement: a profile directory
     // that cannot be written must not interrupt the editing it protects.
     try {
-      await writeRecovery(recoveryDirectory(), request);
+      const bytes = requireIpcBytes(request?.bytes);
+      await writeRecovery(recoveryDirectory(), { ...request, bytes });
     } catch (error) {
       console.warn(`Autosave failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -301,10 +327,13 @@ function registerIpc(): void {
     });
     const chosen = result.filePaths[0];
     if (result.canceled || chosen === undefined) return null;
-    return { path: chosen, name: path.basename(chosen), text: await readTextFile(chosen) };
+    const allowed = allowPath(chosen);
+    if (allowed === undefined) return null;
+    return { path: allowed, name: path.basename(allowed), text: await readTextFile(allowed) };
   });
 
   ipcMain.handle(IPC.exportCsv, async (_event, request: SaveTextRequest): Promise<SaveFileResult> => {
+    const text = requireIpcText(request?.text);
     let target = request.path;
     if (target === undefined) {
       if (mainWindow === undefined) return { canceled: true };
@@ -315,9 +344,12 @@ function registerIpc(): void {
         filters: [{ name: copy.csvFilter, extensions: ['csv'] }],
       });
       if (result.canceled || result.filePath === undefined) return { canceled: true };
-      target = result.filePath;
+      target = allowPath(result.filePath);
+      if (target === undefined) return { canceled: true };
+    } else {
+      target = requireAllowedPath(target);
     }
-    await writeTextFile(target, request.text);
+    await writeTextFile(target, text);
     return { canceled: false, path: target };
   });
 
@@ -383,6 +415,9 @@ async function createWindow(): Promise<void> {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Default is already true; set explicitly so a future Electron change cannot
+      // silently weaken the renderer boundary this process relies on.
+      webSecurity: true,
       spellcheck: false,
     },
   });
@@ -419,9 +454,10 @@ async function createWindow(): Promise<void> {
   });
 
   // A spreadsheet must never navigate away from its own user interface, and any
-  // external link belongs to the user's browser.
+  // external link belongs to the user's browser — after the URL policy accepts it.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
+    const allowed = allowedExternalUrl(url);
+    if (allowed !== undefined) void shell.openExternal(allowed);
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -531,6 +567,8 @@ async function start(): Promise<void> {
   smokeLog('CELLFORGE_SMOKE_STAGE: waiting for the application to be ready');
   await app.whenReady();
   appLocale = menuLocaleFromTag(app.getLocale());
+  // No-op unless CELLFORGE_AUTO_UPDATE=1; unsigned private builds have no feed.
+  installAutoUpdate();
   smokeLog('CELLFORGE_SMOKE_STAGE: creating the window');
   await createWindow();
   smokeLog('CELLFORGE_SMOKE_STAGE: window created');

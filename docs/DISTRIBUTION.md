@@ -1,9 +1,9 @@
 # Distribution
 
 Ce document dit **ce qui est construit**, **ce que l'application installée
-contient**, et **ce qui reste à décider** — en distinguant ce qui a été vérifié
-sur un poste de ce qui est seulement configuré. Les commandes citées sont celles
-qui tournent ; les chiffres sont ceux qui ont été mesurés.
+contient**, et **ce qui a été décidé ou reporté** — en distinguant ce qui a
+été vérifié sur un poste de ce qui est seulement configuré. Les commandes
+citées sont celles qui tournent ; les chiffres sont ceux qui ont été mesurés.
 
 ## Ce qui est construit
 
@@ -72,16 +72,35 @@ Le paquet macOS déclare, dans son `Info.plist` :
 | `LSApplicationCategoryType` | `public.app-category.productivity` |
 | `LSMinimumSystemVersion` | 13.0 |
 
-## Ce qui reste à décider
+## Décisions du propriétaire (2026-10-13)
+
+Le propriétaire a tranché le 13 octobre 2026 (voir aussi
+[`docs/ROADMAP.md`](ROADMAP.md)) :
+
+| Point | Décision |
+| --- | --- |
+| Nom | **CellForge** conservé |
+| Corpus réel | **21** `.xlsx` déjà dans `fixtures/private/` (hors dépôt) |
+| Signature | **Reportée** — pas de notarisation / Authenticode pour l'instant |
+| CI | **Pas de dépôt GitHub ni de CI distante** ; vérifications locales |
+| Icône | **Reportée** à plus tard |
+
+Un audit qualité et sécurité du même jour est dans [`AUDITS/`](../AUDITS/)
+([`audit-cellforge-2026-10-13.md`](../AUDITS/audit-cellforge-2026-10-13.md)) ;
+les correctifs sont dans
+[`AUDITS/fixes-2026-10-13.md`](../AUDITS/fixes-2026-10-13.md).
+
+## Ce qui reste ouvert côté distribution
 
 Une entrée est encore une **mesure qui n'a pas eu lieu**, et non un réglage :
 sans elle, une partie de ce que ce dépôt affirme reste vraie « en principe ». Ce
 document la liste ici, avec les commandes, pour qu'elle ne se perde pas dans un
-README. Le corpus, lui, est arrivé.
+README. Le corpus, lui, est arrivé et tranché.
 
-**Le corpus réel.** Dix à vingt `.xlsx` représentatifs de ce que vous ouvrez
-vraiment — c'est l'entrée la plus déterminante du projet, parce que c'est elle qui
-définit « compatible ». Déposez-les dans `fixtures/private/`, que Git ignore :
+**Le corpus réel — décidé et fourni (21 fichiers).** Des `.xlsx`
+représentatifs de ce que vous ouvrez vraiment — c'est l'entrée la plus
+déterminante du projet, parce que c'est elle qui définit « compatible ». Ils
+vivent dans `fixtures/private/`, que Git ignore :
 
 ```bash
 mkdir -p fixtures/private && cp ~/mes-classeurs/*.xlsx fixtures/private/
@@ -93,12 +112,13 @@ n'annonce aucune perte ne doit pas changer d'un octet. Tant que le dossier est
 vide, ces tests **se sautent** : `pnpm test` reste vert alors que la seule mesure
 qui porte sur vos fichiers n'a pas eu lieu.
 
-**Vingt et un fichiers sont arrivés** — tableaux croisés, MFC, validation,
-protection, graphiques, images, commentaires, types de données, dessins. Treize
-ont fait **refuser** le harnais au premier essai, et les cinq corrections qu'ils
-ont produites sont décrites dans `tools/corpus/README.md` : le corpus a fait en
-une heure ce qu'aucune fixture n'avait fait en trente tours. Les vingt et un
-passent maintenant les trois tours.
+**Vingt et un fichiers sont présents** (comptage des `.xlsx` du dossier, sans
+lecture du contenu) — tableaux croisés, MFC, validation, protection, graphiques,
+images, commentaires, types de données, dessins. Treize ont fait **refuser** le
+harnais au premier essai, et les cinq corrections qu'ils ont produites sont
+décrites dans `tools/corpus/README.md` : le corpus a fait en une heure ce
+qu'aucune fixture n'avait fait en trente tours. Les vingt et un passent
+maintenant les trois tours.
 
 **Le contrôle avec le vrai Excel.** openpyxl n'est pas Excel. Le harnais existe
 (`tools/excel/`) avec deux scripts jumeaux — PowerShell/COM pour Windows,
@@ -143,35 +163,48 @@ privé n'est plus l'un des endroits où la suite est verte **par absence**, puis
 son premier fichier est arrivé ; celui-ci l'est encore, et c'est écrit ici pour
 que ce vert ne soit pas pris pour une preuve.
 
-**Les icônes — décidé et fait.** `apps/desktop/build/` porte `icon.png`
-(1024×1024, avec transparence) et l'`icon.icns` dérivé ; `electron-builder` en
-dérive l'`.ico` de Windows. Le paquet macOS déclare `icon.icns` et le porte :
-`scripts/package.mjs` le vérifie après chaque empaquetage. L'image fournie est
-une **icône de dossier bleue** générique — elle fonctionne, elle n'évoque pas un
-tableur, et la remplacer ne demande que de déposer un autre PNG au même endroit.
+**Les icônes — reportées** (décision du 13 octobre 2026). Une icône produit
+dédiée viendra plus tard. Si `apps/desktop/build/` porte déjà un `icon.png` /
+`icon.icns` de chantier, `electron-builder` peut en dériver l'`.ico` Windows et
+`scripts/package.mjs` peut vérifier qu'une icône déclarée est présente ; ce
+n'est pas une décision de marque. Pour déposer une icône plus tard :
+`build/icon.icns`, `build/icon.ico`, `build/icon.png`.
 
-**La signature — décision prise : non.** macOS demande un compte Apple Developer
-et une notarisation, Windows un certificat Authenticode. Le propriétaire a
-répondu non : les installeurs se construisent et fonctionnent, mais Gatekeeper et
-SmartScreen avertissent au premier lancement. La configuration n'invente aucune
-identité, et c'est un choix écrit plutôt qu'un oubli.
+**La signature — reportée** (décision du 13 octobre 2026). macOS demande un
+compte Apple Developer et une notarisation, Windows un certificat Authenticode.
+Pour l'instant : pas de signature ; les installeurs se construisent et
+fonctionnent, mais Gatekeeper et SmartScreen avertissent au premier lancement.
+La configuration n'invente aucune identité, et c'est un report écrit plutôt
+qu'un oubli.
 
-**La CI — décision prise : tout reste local.** Aucun dépôt distant ne sera créé,
-donc `.github/workflows/ci.yml` ne tournera jamais et les installeurs Windows et
-Linux ne seront pas construits par lui. Ce qui reste vrai est ce qui a été
-mesuré ici, sur macOS, et ce document ne prétend rien d'autre. Le workflow est
-conservé comme la liste ordonnée des commandes à rejouer si un dépôt distant
-existait un jour. Il rejoue sur les trois systèmes exactement les commandes
-vérifiées ici — typage, suite entière (qui relit déjà la matrice avec
-openpyxl et les fichiers écrits ailleurs), les cinq contrôles de fumée, puis
-`pnpm verify:xlsx` — et, sur un tag, construit les trois installeurs,
-**rejoue `smoke:packaged` contre l'installeur qui vient d'être produit**, puis
-téléverse celui-ci comme artefact : ce qui est publié est alors le binaire qui a
-été vérifié, pas seulement un binaire bâti du même commit. Ce workflow **n'a
-jamais tourné** : le dépôt n'a pas de dépôt distant. Ses étapes sont celles qui
-tournent une par une sur ce poste, à une exception près, écrite comme telle dans
-le workflow : sur Windows et Linux, `smoke:packaged` n'a pas été exécuté ici — il
-est configuré, pas mesuré.
+### Modèle de menace — distribution privée
+
+CellForge est prévu pour un cercle de confiance (poste local, partage interne).
+Dans ce modèle :
+
+| Risque | Traitement actuel |
+| --- | --- |
+| Usurpation de l'installeur | Hors périmètre : le destinataire obtient le binaire par un canal déjà de confiance (copie directe, partage authentifié). Aucune signature cryptographique n'est produite. |
+| Gatekeeper / SmartScreen | Avertissement attendu au premier lancement ; documenté, pas contourné. |
+| Mises à jour silencieuses | Absentes. Les correctifs se déploient en redistribuant une nouvelle version versionnée, avec vérification manuelle (checksum) si le canal l'exige. |
+
+La configuration `electron-builder` est **préparée et désactivée** :
+
+- `forceCodeSigning: false`, `mac.identity: null`, `mac.notarize: false` — aucun certificat n'est inventé dans le dépôt.
+- `publish: null` — aucun flux de mise à jour.
+- Activation future **hors git** : `CELLFORGE_CSC_NAME` (identité de signature), variables Authenticode / notaire Apple fournies par l'environnement, `CELLFORGE_UPDATE_URL` (feed generic), dépendance `electron-updater`, et `CELLFORGE_AUTO_UPDATE=1` pour armier le module `auto-update.ts` (aujourd'hui un no-op explicite).
+
+Tant que les binaires restent non signés, activer l'auto-update serait dangereux : un feed non authentifié pourrait pousser un binaire de remplacement. La préparation existe pour ne pas avoir à redécouvrir les points d'extension ; elle ne doit pas être armée sans signature.
+
+**La CI — abandonnée pour l'instant ; tout reste local** (décision du
+13 octobre 2026). Pas de dépôt GitHub ni de CI distante : `.github/workflows/ci.yml`
+ne sera pas une preuve distante, et les installeurs Windows et Linux ne seront
+pas construits par lui. Ce qui reste vrai est ce qui a été mesuré ici, sur
+macOS, et ce document ne prétend rien d'autre. Le workflow peut être conservé
+comme la liste ordonnée des commandes à rejouer à la main (typage, suite
+entière, fumées, `pnpm verify:xlsx`, empaquetage, `smoke:packaged`) ; il n'a
+**jamais tourné** à distance, et ce n'est plus un objectif. Sur Windows et
+Linux, `smoke:packaged` n'a pas été exécuté ici — configuré, pas mesuré.
 
 ## Où l'application écrit
 

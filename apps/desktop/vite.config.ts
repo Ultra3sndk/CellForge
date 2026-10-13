@@ -12,7 +12,27 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * Injects the CSP `connect-src` extras for the current Vite mode.
+ *
+ * Production packages must not allow localhost WebSocket/HTTP; the Vite
+ * development server needs both. Style `'unsafe-inline'` stays in both modes:
+ * Univer applies dynamic styles that a hash/nonce CSP would reject today.
+ *
+ * @param command Vite command being run.
+ * @returns Plugin rewriting the CSP placeholder in `index.html`.
+ */
+function contentSecurityPolicy(command: 'build' | 'serve'): Plugin {
+  const connectExtras = command === 'serve' ? ' ws://localhost:* http://localhost:*' : '';
+  return {
+    name: 'cellforge-csp',
+    transformIndexHtml(html) {
+      return html.replaceAll('__CELLFORGE_CSP_CONNECT__', connectExtras);
+    },
+  };
+}
 
 /**
  * Version of the application being built.
@@ -35,11 +55,11 @@ const packageAliases = [
   ['@cellforge/engine', '../../packages/engine/src/index.ts'],
 ] as const;
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
   // Relative asset URLs, because the packaged application loads the page from disk.
   base: './',
-  plugins: [react()],
+  plugins: [react(), contentSecurityPolicy(command)],
   define: {
     __CELLFORGE_VERSION__: JSON.stringify(version),
   },
@@ -60,4 +80,4 @@ export default defineConfig({
   server: {
     strictPort: true,
   },
-});
+}));

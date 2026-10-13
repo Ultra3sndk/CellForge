@@ -13,11 +13,22 @@
  * fails when either slips back in.
  *
  * The icon is `build/icon.png` (1024×1024, with transparency) and the `.icns`
- * built from it; electron-builder derives the Windows `.ico`. Signing is a
- * decision that was taken and declined — the installers build and run, they are
- * simply unsigned, so SmartScreen and Gatekeeper warn at the first launch, and
- * `docs/DISTRIBUTION.md` says so rather than leaving it to be discovered.
+ * built from it; electron-builder derives the Windows `.ico`.
+ *
+ * Signing and notarisation are a deliberate no: no Apple identity, no Authenticode
+ * certificate, and no secrets are invented here. The prepared fields below stay
+ * disabled so the threat model (private distribution, Gatekeeper/SmartScreen
+ * warnings) remains explicit — see `docs/DISTRIBUTION.md`.
+ *
+ * Auto-update is likewise prepared and disabled: there is no publish feed and no
+ * `electron-updater` dependency until signed builds exist.
  */
+
+/** Set to a non-empty string (and provide real credentials outside the repo) to enable signing. */
+const codeSignIdentity = process.env.CELLFORGE_CSC_NAME ?? null;
+
+/** Set when a signed update feed exists; left null so electron-builder never publishes. */
+const updatePublishUrl = process.env.CELLFORGE_UPDATE_URL ?? null;
 
 export default {
   appId: 'com.cellforge.app',
@@ -32,8 +43,13 @@ export default {
   // from bundles needs none of it.
   files: ['dist/**/*', '!dist/**/*.map', '!node_modules/**/*', 'package.json'],
   asar: true,
+  // Unsigned by decision. Flip only with a real certificate via CELLFORGE_CSC_NAME.
+  forceCodeSigning: false,
+  // No update feed until distribution is signed and a URL is provided.
+  publish: updatePublishUrl === null ? null : [{ provider: 'generic', url: updatePublishUrl }],
   win: {
     icon: 'build/icon.png',
+    // Authenticode: leave unset / unsigned unless CSC_* env vars are provided outside the repo.
     target: [
       { target: 'nsis', arch: ['x64'] },
       { target: 'portable', arch: ['x64'] },
@@ -49,6 +65,12 @@ export default {
   },
   mac: {
     icon: 'build/icon.icns',
+    // `null` forces an unsigned app; a future Apple identity goes through CELLFORGE_CSC_NAME.
+    identity: codeSignIdentity,
+    hardenedRuntime: codeSignIdentity !== null,
+    gatekeeperAssess: false,
+    // Notarisation stays off until an Apple identity and app-specific password exist outside git.
+    notarize: false,
     target: [{ target: 'dmg', arch: ['universal'] }],
     category: 'public.app-category.productivity',
     artifactName: '${productName}-${version}-${arch}.${ext}',

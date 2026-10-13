@@ -69,9 +69,19 @@ feuilles dans l'ordre des onglets. La correspondance se lit donc dans
 relations manquent. Se tromper de partie appliquerait un correctif à la mauvaise
 feuille — pire que de ne rien appliquer.
 
-La couche `ooxml.ts` réécrit une partie du zip après coup. C'est assumé pour
+La couche OOXML réécrit une partie du zip après coup. C'est assumé pour
 l'instant : la phase 4 remplacera l'écriture entière par une couche qui recopie à
-l'octet près ce qu'elle ne comprend pas, et ce coût disparaîtra avec elle.
+l'octet près ce qu'elle ne comprend pas, et ce coût disparaîtra avec elle. Le
+découpage a commencé :
+
+| Module | Rôle |
+| --- | --- |
+| `xlsx-io/src/archive.ts` | Décompression ZIP bornée (`safeUnzip`) |
+| `xlsx-io/src/library-repairs.ts` | Contournements pré-lecture pour les regex de `xlsx-format` |
+| `xlsx-io/src/ooxml.ts` | Styles, structure/vues, parties préservées, relations, patch |
+
+Les extractions suivantes (styles / structure / preserved / relationships) restent
+sur la piste phase 4 ; la surface publique de `@cellforge/xlsx-io` ne change pas.
 
 ## Vérification
 

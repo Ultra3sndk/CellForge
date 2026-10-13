@@ -13,8 +13,13 @@
  * repoints only the cells that ask for them, so the indices the library assigned
  * keep their meaning. Reading recovers the same three attributes off the raw XML.
  *
- * This is the seed of the home-made OOXML layer described in the roadmap; it is
- * deliberately narrow, and it never rewrites a part it does not have to touch.
+ * Split in progress (audit C1 / roadmap phase 4):
+ * - `archive.ts` — bounded ZIP decompression
+ * - `library-repairs.ts` — pre-read workarounds for `xlsx-format` regex gaps
+ * - this file — styles, views/structure, preserved parts, relationships, patch
+ *
+ * Further extractions (styles / structure / preserved / relationships) stay on
+ * the phase-4 track; the public surface is unchanged.
  */
 
 import {
@@ -32,7 +37,11 @@ import {
   type WorkbookModel,
   type SheetViewMode,
 } from '@cellforge/model';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
+
+import { ArchiveLimitError, safeUnzip } from './archive.js';
+
+export { readableArchive } from './library-repairs.js';
 
 /** Italic, underline, and strikethrough of a single cell. */
 export interface FontDecorations {
@@ -1525,64 +1534,6 @@ function readRawStyles(xml: string): RawStyleParts {
   return parts;
 }
 
-/**
- * Repairs the two constructs the library cannot read and Excel tolerates.
- *
- * Both were found by the corpus harness on real workbooks, and both come from
- * the library parsing XML with regular expressions rather than with a parser:
- *
- * - `parseSheetData` splits `<sheetData>` on `</row>`, so a **self-closing row**
- *   (`<row r="4"/>`) is glued to the cells of the row that follows it, and the
- *   parser compares them to the wrong row number. It reports that as
- *   `row does not match containing row` and refuses the whole workbook. Excel
- *   writes the long form; other programs write the short one.
- * - the rich-text run parser knows `<family>` and `<scheme>` but not
- *   `<charset>`, and throws `Unrecognized rich format` — on a file whose text
- *   Excel itself wrote.
- *
- * Nothing is written back: this repairs the bytes handed to the library, not the
- * document. A file with neither construct is returned untouched, and so is
- * anything that is not a ZIP, whose error belongs to the reader.
- *
- * @param bytes Content of the file.
- * @returns Content the library can read, or the original content.
- */
-export function readableArchive(bytes: Uint8Array): Uint8Array {
-  let archive: Record<string, Uint8Array>;
-  try {
-    archive = unzipSync(bytes);
-  } catch {
-    return bytes;
-  }
-
-  let changed = false;
-  for (const [name, content] of Object.entries(archive)) {
-    if (!name.endsWith('.xml')) continue;
-    const xml = strFromU8(content);
-    let repaired = /^xl\/worksheets\/[^/]+\.xml$/.test(name)
-      ? xml.replace(SELF_CLOSING_ROW, '<$1$2></$1>')
-      : xml;
-    if (repaired.includes('charset')) {
-      repaired = repaired.replace(RICH_RUN_PROPERTIES, (block) => block.replace(CHARSET_ELEMENT, ''));
-    }
-    if (repaired !== xml) {
-      archive[name] = strToU8(repaired);
-      changed = true;
-    }
-  }
-
-  return changed ? zipSync(archive) : bytes;
-}
-
-/** A `<row>` element written in its short form. */
-const SELF_CLOSING_ROW = /<((?:\w+:)?row)\b([^>]*?)\/>/g;
-
-/** A rich-text run's properties, which is where a font is described inline. */
-const RICH_RUN_PROPERTIES = /<((?:\w+:)?rPr)\b[^>]*>[\s\S]*?<\/\1>/g;
-
-/** The one font child the library's rich-text parser does not know. */
-const CHARSET_ELEMENT = /<(?:\w+:)?charset\b[^>]*\/?>/g;
-
 /** Where a rich text run can live: shared strings, and inline strings. */
 function RICH_TEXT_PARTS(archive: Record<string, Uint8Array>): string[] {
   return Object.keys(archive).filter(
@@ -1624,8 +1575,9 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     // The whole package is opened, not just the parts this layer interprets:
     // what the writer cannot produce has to be carried, and it cannot carry what
     // it never decompressed.
-    archive = unzipSync(bytes);
-  } catch {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
     return findings;
   }
 
@@ -3568,8 +3520,9 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
 
   let archive: Record<string, Uint8Array>;
   try {
-    archive = unzipSync(bytes);
-  } catch {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
     return undefined;
   }
 

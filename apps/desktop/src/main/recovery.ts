@@ -53,6 +53,38 @@ function manifestPath(directory: string): string {
 }
 
 /**
+ * Reports whether a manifest file name is a plain basename with no traversal.
+ *
+ * @param file Candidate `entry.file` value.
+ * @returns `true` when the value is a single path segment.
+ */
+export function isRecoveryFileName(file: string): boolean {
+  if (file === '' || file === '.' || file === '..') return false;
+  if (file.includes('\0')) return false;
+  return path.basename(file) === file;
+}
+
+/**
+ * Resolves a journal file inside the recovery directory, or refuses it.
+ *
+ * A crafted manifest must not read or delete a file outside the recovery folder.
+ * The name is forced through `basename`, then the resolved path is checked to
+ * still lie under the directory.
+ *
+ * @param directory Recovery directory.
+ * @param file Manifest file name.
+ * @returns Absolute path inside `directory`, or `undefined` when the name escapes it.
+ */
+export function confinedRecoveryPath(directory: string, file: string): string | undefined {
+  if (!isRecoveryFileName(file)) return undefined;
+  const root = path.resolve(directory);
+  const resolved = path.resolve(root, path.basename(file));
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  if (resolved !== root && !resolved.startsWith(prefix)) return undefined;
+  return resolved;
+}
+
+/**
  * Validates a parsed manifest.
  *
  * A file written by an older version, or edited by hand, must not be trusted:
@@ -65,7 +97,7 @@ function manifestPath(directory: string): string {
 function asEntry(value: unknown): RecoveryEntry | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.file !== 'string' || candidate.file === '') return undefined;
+  if (typeof candidate.file !== 'string' || !isRecoveryFileName(candidate.file)) return undefined;
   if (typeof candidate.name !== 'string') return undefined;
   if (typeof candidate.savedAt !== 'string') return undefined;
   if (candidate.documentPath !== undefined && typeof candidate.documentPath !== 'string') return undefined;
@@ -132,7 +164,10 @@ export async function writeRecovery(
   };
   await writeFileAtomic(manifestPath(directory), new TextEncoder().encode(JSON.stringify(entry, null, 2)));
 
-  if (previous !== undefined && previous.file !== file) await remove(path.join(directory, previous.file));
+  if (previous !== undefined && previous.file !== file) {
+    const previousPath = confinedRecoveryPath(directory, previous.file);
+    if (previousPath !== undefined) await remove(previousPath);
+  }
 }
 
 /**
@@ -148,8 +183,10 @@ export async function writeRecovery(
 export async function readRecovery(directory: string): Promise<RecoveredDocument | undefined> {
   const entry = await readManifest(directory);
   if (entry === undefined) return undefined;
+  const target = confinedRecoveryPath(directory, entry.file);
+  if (target === undefined) return undefined;
   try {
-    return { entry, bytes: await readFile(path.join(directory, entry.file)) };
+    return { entry, bytes: await readFile(target) };
   } catch {
     return undefined;
   }
@@ -165,5 +202,7 @@ export async function readRecovery(directory: string): Promise<RecoveredDocument
 export async function clearRecovery(directory: string): Promise<void> {
   const entry = await readManifest(directory);
   await remove(manifestPath(directory));
-  if (entry !== undefined) await remove(path.join(directory, entry.file));
+  if (entry === undefined) return;
+  const target = confinedRecoveryPath(directory, entry.file);
+  if (target !== undefined) await remove(target);
 }

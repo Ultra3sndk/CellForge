@@ -1,9 +1,10 @@
 /**
  * `@cellforge/engine` — the calculation port and its worker protocol.
  *
- * Phase 1 wires the Univer formula engine behind this port from the renderer;
- * the headless Node implementation used by the differential harness against
- * Excel lands with the compatibility phase.
+ * The desktop renderer still computes through Univer in-process. This package
+ * owns the port contract, the worker message shapes, and a {@link NullEngine}
+ * stand-in so Node tests and future worker wiring share one surface. A headless
+ * formula implementation lands with the compatibility phase.
  */
 
 export {
@@ -21,3 +22,5 @@ export {
   type EngineResponse,
   type WorkbookHandoff,
 } from './worker-protocol.js';
+
+export { NullEngine, createNullEngine } from './null-engine.js';

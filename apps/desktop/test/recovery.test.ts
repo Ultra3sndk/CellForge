@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { clearRecovery, readRecovery, writeRecovery } from '../src/main/recovery.js';
+import { clearRecovery, confinedRecoveryPath, isRecoveryFileName, readRecovery, writeRecovery } from '../src/main/recovery.js';
 
 /** Directory the tests work in. */
 let directory: string;
@@ -136,5 +136,52 @@ describe('recovery journal', () => {
     const manifest = JSON.parse(await readFile(path.join(directory, 'recovery.json'), 'utf8')) as { file: string };
 
     expect(await journals()).toEqual([manifest.file]);
+  });
+
+  it('refuses a manifest file name that escapes the recovery directory', async () => {
+    const outside = path.join(directory, '..', 'secret.bin');
+    await writeFile(outside, 'ne-pas-lire');
+    await writeFile(
+      path.join(directory, 'recovery.json'),
+      JSON.stringify({
+        file: `../${path.basename(outside)}`,
+        name: 'Budget.xlsx',
+        savedAt: '2026-01-02T03:04:05.000Z',
+      }),
+    );
+
+    expect(await readRecovery(directory)).toBeUndefined();
+    expect(await readFile(outside, 'utf8')).toBe('ne-pas-lire');
+  });
+
+  it('does not delete a file outside the recovery directory when clearing a crafted manifest', async () => {
+    const outside = path.join(directory, '..', 'garder.bin');
+    await writeFile(outside, 'garder');
+    await writeFile(
+      path.join(directory, 'recovery.json'),
+      JSON.stringify({
+        file: `../${path.basename(outside)}`,
+        name: 'Budget.xlsx',
+        savedAt: '2026-01-02T03:04:05.000Z',
+      }),
+    );
+
+    await clearRecovery(directory);
+
+    expect(await readFile(outside, 'utf8')).toBe('garder');
+    expect(await readRecovery(directory)).toBeUndefined();
+  });
+});
+
+describe('confinedRecoveryPath', () => {
+  it('accepts a plain basename and rejects traversal segments', () => {
+    expect(isRecoveryFileName('recovery-abc.xlsx')).toBe(true);
+    expect(isRecoveryFileName('../secret.xlsx')).toBe(false);
+    expect(isRecoveryFileName('sous/dossier.xlsx')).toBe(false);
+    expect(isRecoveryFileName('')).toBe(false);
+
+    const root = path.resolve('/tmp/cellforge-recovery');
+    expect(confinedRecoveryPath(root, 'recovery-abc.xlsx')).toBe(path.join(root, 'recovery-abc.xlsx'));
+    expect(confinedRecoveryPath(root, '../secret.xlsx')).toBeUndefined();
   });
 });
