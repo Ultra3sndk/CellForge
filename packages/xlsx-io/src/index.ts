@@ -50,6 +50,8 @@ export { applyCharts, extractCharts, workbookHasCharts } from './charts.js';
 
 export { applyPivots, extractPivots, workbookHasPivots } from './pivots.js';
 
+export { applyTables, extractTables, parseTable, serializeTable, workbookHasTables } from './tables.js';
+
 export {
   decorationPlan,
   structurePlan,

@@ -20,6 +20,7 @@ import {
   createChart,
   createEmptyWorkbook,
   createPivotTable,
+  insertTable,
   parseRange,
   resolveStyle,
   setCellValue,
@@ -72,6 +73,7 @@ const SHEET_FIELDS = [
   'splitPanes',
   'charts',
   'pivots',
+  'tables',
 ] as const;
 
 /** Every field of a workbook. */
@@ -157,6 +159,10 @@ function completeWorkbook(): WorkbookModel {
       location: 'F1',
     }),
   ];
+  setCellValue(first, 'H1', 'Col');
+  setCellValue(first, 'H2', 1);
+  setCellValue(first, 'H3', 2);
+  first.tables = [insertTable(workbook, first, { range: 'H1:H3', name: 'TableFixture' })];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

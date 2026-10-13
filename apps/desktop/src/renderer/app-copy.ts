@@ -47,7 +47,8 @@ const FRENCH: AppCopy = {
     images: 'Les images sont conservées telles quelles.',
     macros:
       'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
-    tables: 'Les tableaux structurés sont conservés tels quels.',
+    tables:
+      'Les tableaux structurés créés ici sont lus et réécrits ; ceux d’un autre outil sont conservés à l’identique.',
     comments: 'Les commentaires sont conservés tels quels.',
     externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
     drawings: 'Les formes et les zones de texte sont conservées telles quelles.',
@@ -92,7 +93,8 @@ const ENGLISH: AppCopy = {
     images: 'Images are kept as they are.',
     macros:
       'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',
-    tables: 'Structured tables are kept as they are.',
+    tables:
+      'Structured tables created here are read and rewritten; those written by another tool are kept byte for byte.',
     comments: 'Comments are kept as they are.',
     externalLinks: 'Links to other workbooks are kept as they are.',
     drawings: 'Shapes and text boxes are kept as they are.',

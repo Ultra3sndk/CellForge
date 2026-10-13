@@ -578,6 +578,14 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
       dataFields: pivot.dataFields.map((field) => ({ ...field })),
     }));
   }
+  // Structured tables are metadata over cells Univer already holds: the grid
+  // does not know them, so the model's own copy has to come back.
+  if (source.tables !== undefined) {
+    target.tables = source.tables.map((table) => ({
+      ...table,
+      columns: table.columns.map((column) => ({ ...column })),
+    }));
+  }
 }
 
 /**

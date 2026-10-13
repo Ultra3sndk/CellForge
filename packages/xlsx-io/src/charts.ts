@@ -21,6 +21,7 @@ import {
 } from '@cellforge/model';
 
 import { safeUnzip } from './archive.js';
+import { ensureRootNamespace, insertWorksheetChild, removeWorksheetChildren } from './package-parts.js';
 import {
   attributeOf,
   childElement,
@@ -296,18 +297,13 @@ export function applyCharts(bytes: Uint8Array, model: WorkbookModel): Uint8Array
     );
 
     // Point the sheet at the drawing; drop any previous drawing element first.
-    let sheetXml = strFromU8(archive[sheetPart]!);
-    sheetXml = sheetXml
-      .replace(/<(?:\w+:)?drawing\b[^>]*\/>/g, '')
-      .replace(/<(?:\w+:)?drawing\b[^>]*>[\s\S]*?<\/(?:\w+:)?drawing\s*>/g, '');
-    if (!/\bxmlns:r=/.test(sheetXml)) {
-      sheetXml = sheetXml.replace(/<(\w+:)?worksheet\b/, `<$1worksheet xmlns:r="${NS_R}"`);
-    }
-    const drawingElement = `<drawing r:id="cfc${sheetIndex + 1}"/>`;
-    const closing = sheetXml.lastIndexOf('</');
-    archive[sheetPart] = strToU8(
-      closing < 0 ? `${sheetXml}${drawingElement}` : `${sheetXml.slice(0, closing)}${drawingElement}${sheetXml.slice(closing)}`,
-    );
+    // The element goes where CT_Worksheet puts it — before `legacyDrawing`,
+    // `tableParts` and `extLst` — not at the end: Excel refuses a sheet whose
+    // children are out of order.
+    let sheetXml = removeWorksheetChildren(strFromU8(archive[sheetPart]!), 'drawing');
+    sheetXml = ensureRootNamespace(sheetXml, 'r', NS_R);
+    sheetXml = insertWorksheetChild(sheetXml, 'drawing', `<drawing r:id="cfc${sheetIndex + 1}"/>`);
+    archive[sheetPart] = strToU8(sheetXml);
 
     const sheetRelsName = relationshipsPartOf(sheetPart);
     const drawingFile = drawingPartName.slice(drawingPartName.lastIndexOf('/') + 1);

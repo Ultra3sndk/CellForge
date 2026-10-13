@@ -108,6 +108,33 @@ export {
 } from './pivots.js';
 
 export {
+  DEFAULT_TABLE_STYLE,
+  TABLE_TOTALS_FUNCTIONS,
+  addTable,
+  cloneTable,
+  createTable,
+  expandStructuredReferences,
+  findTableByName,
+  insertTable,
+  isValidTableName,
+  nextTableId,
+  removeTable,
+  renameTable,
+  resizeTable,
+  resolveStructuredReference,
+  setTableTotals,
+  syncTableCells,
+  tableAt,
+  tableRange,
+  tableRows,
+  totalsFormulaFor,
+  uniqueColumnNames,
+  uniqueTableName,
+  updateTable,
+  type StructuredReferenceContext,
+} from './tables.js';
+
+export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
   type BorderEdgeModel,
@@ -125,6 +152,9 @@ export {
   type PivotAggregation,
   type PivotDataFieldModel,
   type PivotTableModel,
+  type TableColumnModel,
+  type TableModel,
+  type TableTotalsFunction,
   type DefinedNameModel,
   type DocumentPropsModel,
   type ErrorValue,

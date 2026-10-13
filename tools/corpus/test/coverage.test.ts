@@ -178,6 +178,19 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  tables: (sheet) => {
+    sheet.tables = [
+      {
+        id: 'table-broken',
+        name: 'TableBroken',
+        ref: 'J1:K3',
+        columns: [{ name: 'A' }, { name: 'B' }],
+        headerRow: true,
+        totalsRow: false,
+        styleName: 'TableStyleLight1',
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -288,6 +301,18 @@ function completeWorkbook(): WorkbookModel {
       pageFields: [],
       dataFields: [{ name: 'Field2', aggregation: 'sum' }],
       editable: true,
+    },
+  ];
+  first.tables = [
+    {
+      id: 'table-fixture',
+      name: 'TableFixture',
+      ref: 'H1:I3',
+      columns: [{ name: 'H' }, { name: 'I', totalsRowFunction: 'sum' }],
+      headerRow: true,
+      totalsRow: false,
+      styleName: 'TableStyleMedium2',
+      showRowStripes: true,
     },
   ];
 

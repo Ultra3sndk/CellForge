@@ -327,6 +327,66 @@ export interface SheetModel {
    * does not reshape keep their parts verbatim on the model.
    */
   pivots?: PivotTableModel[];
+  /**
+   * Structured tables (`ListObject`s) on this sheet.
+   *
+   * Only tables this application wrote — stamped and re-serializable byte for
+   * byte — are lifted here and regenerated on save. Every other table stays in
+   * the carried archive parts and is written back unchanged.
+   */
+  tables?: TableModel[];
+}
+
+/** Totals-row function of a table column, as `totalsRowFunction` states it. */
+export type TableTotalsFunction =
+  | 'none'
+  | 'sum'
+  | 'min'
+  | 'max'
+  | 'average'
+  | 'count'
+  | 'countNums'
+  | 'stdDev'
+  | 'var'
+  | 'custom';
+
+/** One column of a structured table. */
+export interface TableColumnModel {
+  /**
+   * Column header. It is also the text of the header cell: Excel repairs a
+   * file whose header cells disagree with the column names.
+   */
+  name: string;
+  /** Function the totals row applies to this column; absent means `none`. */
+  totalsRowFunction?: TableTotalsFunction;
+  /** Text shown in the totals row instead of a function (usually the first column). */
+  totalsRowLabel?: string;
+  /** Formula of a `custom` totals function, without its leading `=`. */
+  totalsRowFormula?: string;
+}
+
+/** One structured table on a worksheet. */
+export interface TableModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Table name, unique in the workbook; written as `name` and `displayName`. */
+  name: string;
+  /** Range of the whole table in A1 (`A1:C5`), header and totals rows included. */
+  ref: string;
+  columns: TableColumnModel[];
+  /** Whether the first row is a header row (the default). */
+  headerRow: boolean;
+  /** Whether the last row is a totals row. */
+  totalsRow: boolean;
+  /** Built-in or custom table style, for example `TableStyleMedium2`; empty means none. */
+  styleName?: string;
+  showFirstColumn?: boolean;
+  showLastColumn?: boolean;
+  /** Banded rows; absent means the format's default for a new table (shown). */
+  showRowStripes?: boolean;
+  showColumnStripes?: boolean;
+  /** Whether the header row carries filter buttons; absent means it does. */
+  autoFilter?: boolean;
 }
 
 /**

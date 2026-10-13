@@ -14,7 +14,18 @@ Les macros VBA restent exclues par décision.
       dialogue dédiée dans l'UI (les pivots traversent la grille). Reste :
       filtres page avec items sélectionnés, UI d'insertion, caches partagés
       multi-TCD plus riches.
-- [ ] **Lot 2 — Tableaux structurés** : création, style, ligne de total, références structurées.
+- [x] **Lot 2 — Tableaux structurés** : `TableModel` sur `SheetModel.tables`, création
+      depuis une plage (`createTable` / `insertTable`), noms validés et uniques,
+      colonnes, style intégré, ligne de total (`SUBTOTAL` en A1), redimensionnement,
+      résolution des références structurées (`Table1[Col]`, `[#Headers]`, `[@Col]`)
+      en A1, I/O `xl/tables/tableN.xml` relue par openpyxl. Seuls les tableaux
+      estampillés CellForge **et** réécrits à l'identique sont remontés dans le
+      modèle ; ceux d'Excel / LibreOffice restent recopiés à l'octet près. Reste :
+      rendu du style de tableau dans la grille, UI d'insertion, extension
+      automatique à la saisie, colonnes calculées, noms de colonnes dans le moteur
+      de formules (l'expansion existe côté modèle, pas encore branchée), tableaux
+      importés listés dans le modèle (nécessaire pour détecter un chevauchement
+      avant l'écriture).
 - [ ] **Lot 3 — Commentaires et notes** : création, édition, suppression, affichage.
 - [ ] **Lot 4 — Images et formes** : insertion, déplacement, redimensionnement, suppression.
 - [ ] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D**.

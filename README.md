@@ -15,9 +15,13 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > aires, nuage de points) et les **tableaux croisés dynamiques** (création depuis
 > une plage, champs lignes/colonnes/valeurs/filtres, agrégations, actualisation)
 > se créent et s'enregistrent en vrais parties Excel ; les TCD importés non
-> remodelables restent recopiés à l'octet près. Images, dessins hors graphiques,
-> tableaux structurés, commentaires et liaisons externes restent transportés tels
-> quels (lots suivants). L'édition collaborative temps réel est **hors périmètre**
+> remodelables restent recopiés à l'octet près. Les **tableaux structurés** se
+> créent depuis une plage (en-têtes, ligne de total, style, références
+> `Table1[Col]` résolues en A1) et s'écrivent en `xl/tables` ; seuls ceux que
+> CellForge a écrits (estampillés, réécrits à l'identique) sont remontés dans le
+> modèle, les autres restent recopiés à l'octet près. Images, dessins hors
+> graphiques, commentaires et liaisons externes restent transportés tels quels
+> (lots suivants). L'édition collaborative temps réel est **hors périmètre**
 > (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 

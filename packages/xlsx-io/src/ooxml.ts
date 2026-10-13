@@ -363,7 +363,7 @@ const STYLES_SEQUENCE = [
  * Getting this wrong produces a file that Excel may refuse to open, which is a
  * worse outcome than the loss the layer exists to prevent.
  */
-const WORKSHEET_SEQUENCE = [
+export const WORKSHEET_SEQUENCE = [
   'sheetPr',
   'dimension',
   'sheetViews',

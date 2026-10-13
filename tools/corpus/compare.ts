@@ -325,6 +325,26 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('pivots'), detail: `${pivotsOf(left)} became ${pivotsOf(right)}` });
   }
 
+  const tablesOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.tables ?? []).map((table) => ({
+        name: table.name,
+        ref: table.ref,
+        columns: table.columns,
+        headerRow: table.headerRow,
+        totalsRow: table.totalsRow,
+        styleName: table.styleName ?? '',
+        showFirstColumn: table.showFirstColumn === true,
+        showLastColumn: table.showLastColumn === true,
+        showRowStripes: table.showRowStripes !== false,
+        showColumnStripes: table.showColumnStripes === true,
+        autoFilter: table.autoFilter !== false,
+      })),
+    );
+  if (tablesOf(left) !== tablesOf(right)) {
+    into.push({ where: where('tables'), detail: `${tablesOf(left)} became ${tablesOf(right)}` });
+  }
+
   // The elements carried verbatim are compared by what their references *mean*,
   // not by the relationship ids they use: those ids are internal names, and a
   // save renames them on purpose so they cannot collide with the writer's own.
