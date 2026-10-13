@@ -40,7 +40,23 @@ Les macros VBA restent exclues par décision.
       fils de discussion modernes éditables, commentaires conservés listés dans le
       modèle (pour pouvoir les modifier ou les supprimer), déplacement des notes
       quand des lignes sont insérées.
-- [ ] **Lot 4 — Images et formes** : insertion, déplacement, redimensionnement, suppression.
+- [x] **Lot 4 — Images et formes** : `DrawingObjectModel` sur `SheetModel.drawings`
+      (image PNG/JPEG/GIF/BMP reconnue à ses octets, ou forme prédéfinie avec fond,
+      contour et texte), fonctions `createImage`, `createShape`, `addDrawing`,
+      `moveDrawing`, `resizeDrawing`, `restyleDrawing`, `updateDrawing`,
+      `removeDrawing`, `listDrawings`. Les objets sont ajoutés à la partie
+      `drawingN.xml` de la feuille **après** les graphiques (qui la créent ou la
+      partagent) : ids `cNvPr` uniques, médias `xl/media/imageN.ext` dédupliqués,
+      un seul `<drawing>` à sa place du schéma. Même règle de fidélité que les
+      lots 2 et 3 : seul un ancrage estampillé CellForge et réécrit à l'identique
+      est remonté ; les dessins d'un autre outil restent recopiés ancrage par
+      ancrage, avec leurs médias, et nos objets s'ajoutent à la suite sans les
+      toucher. Vérifié par openpyxl (Pillow installé : images relues). Reste :
+      affichage, sélection, glisser-déposer et poignées dans la grille ; rotation,
+      recadrage, groupes, connecteurs, zones de texte riches, SVG ; ancrage
+      « déplacer et dimensionner avec les cellules » (`editAs`) ; objets d'un autre
+      outil listés dans le modèle ; taille d'un ancrage à deux cellules en
+      unités de cellule (le redimensionnement passe en ancrage à une cellule).
 - [ ] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D**.
 - [ ] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice, couleurs de thème.
 - [ ] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE, XLOOKUP, LET, LAMBDA) + débordement.

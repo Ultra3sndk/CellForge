@@ -20,6 +20,8 @@ import {
   createChart,
   createEmptyWorkbook,
   createComment,
+  createImage,
+  createShape,
   createPivotTable,
   insertTable,
   parseRange,
@@ -34,6 +36,12 @@ import { describe, expect, it } from 'vitest';
 import { fromUniverWorkbook, toUniverWorkbook } from '../src/univer-adapter.js';
 import type { SizeUnit } from '../src/sizes.js';
 import { withinRounding } from '../src/sizes.js';
+
+/** A valid 1 × 1 PNG. */
+const PNG_1X1 = Uint8Array.from(
+  atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+  (character) => character.charCodeAt(0),
+);
 
 /** Every field of a worksheet, so that a new one cannot go unnoticed. */
 const SHEET_FIELDS = [
@@ -76,6 +84,7 @@ const SHEET_FIELDS = [
   'pivots',
   'tables',
   'comments',
+  'drawings',
 ] as const;
 
 /** Every field of a workbook. */
@@ -166,6 +175,10 @@ function completeWorkbook(): WorkbookModel {
   setCellValue(first, 'H3', 2);
   first.tables = [insertTable(workbook, first, { range: 'H1:H3', name: 'TableFixture' })];
   first.comments = [createComment({ ref: 'B2', text: 'Une note', author: 'Moi', visible: true })];
+  first.drawings = [
+    createImage(first, { data: PNG_1X1, at: 'M2', description: 'Logo' }),
+    createShape(first, { preset: 'ellipse', at: 'M10', fill: '4472C4', text: 'Forme' }),
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

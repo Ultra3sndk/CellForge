@@ -24,6 +24,7 @@ import {
   type IWorksheetData,
 } from '@univerjs/core';
 import {
+  cloneDrawing,
   createStyleTable,
   internStyle,
   isValidSheetName,
@@ -589,6 +590,9 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   // Notes are drawn by the shell, not by Univer's snapshot, and they are anchored
   // to a cell address rather than to a cell object: the model's copy is the truth.
   if (source.comments !== undefined) target.comments = source.comments.map((comment) => ({ ...comment }));
+  // Pictures and shapes are floating objects the grid does not draw yet; the
+  // picture bytes are shared, never copied (they are not edited in place).
+  if (source.drawings !== undefined) target.drawings = source.drawings.map((drawing) => cloneDrawing(drawing));
 }
 
 /**

@@ -22,6 +22,7 @@ import { cloneChart } from './charts.js';
 import { clonePivot } from './pivots.js';
 import { cloneTable } from './tables.js';
 import { cloneComment } from './comments.js';
+import { cloneDrawing } from './drawings.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -565,6 +566,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     }
     if (sheet.comments !== undefined) {
       copy.comments = sheet.comments.map((comment) => cloneComment(comment));
+    }
+    if (sheet.drawings !== undefined) {
+      copy.drawings = sheet.drawings.map((drawing) => cloneDrawing(drawing));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };

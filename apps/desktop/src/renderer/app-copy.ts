@@ -44,7 +44,8 @@ const FRENCH: AppCopy = {
     charts: 'Les graphiques sont lus et réécrits (DrawingML) ; les types non supportés sont conservés à l’identique.',
     pivotTables:
       'Les tableaux croisés dynamiques sont lus et réécrits (pivotTable / pivotCache) ; les tables importées non remodelables sont conservées à l’identique.',
-    images: 'Les images sont conservées telles quelles.',
+    images:
+      'Les images insérées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
     macros:
       'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
     tables:
@@ -52,7 +53,8 @@ const FRENCH: AppCopy = {
     comments:
       'Les notes créées ici sont lues et réécrites ; les commentaires d’un autre outil, fils de discussion compris, sont conservés à l’identique.',
     externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
-    drawings: 'Les formes et les zones de texte sont conservées telles quelles.',
+    drawings:
+      'Les formes simples créées ici sont lues et réécrites ; les autres formes et zones de texte sont conservées à l’identique.',
     conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
     dataValidation: 'Les listes déroulantes et les règles de saisie sont conservées telles quelles, non éditables ici.',
     sheetProtection: 'La protection de feuille est conservée telle quelle, non éditable ici.',
@@ -91,7 +93,7 @@ const ENGLISH: AppCopy = {
     charts: 'Charts are read and rewritten (DrawingML); unsupported kinds are kept byte for byte.',
     pivotTables:
       'Pivot tables are read and rewritten (pivotTable / pivotCache); imported tables that cannot be reshaped are kept byte for byte.',
-    images: 'Images are kept as they are.',
+    images: 'Pictures inserted here are read and rewritten; those from another tool are kept byte for byte.',
     macros:
       'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',
     tables:
@@ -99,7 +101,8 @@ const ENGLISH: AppCopy = {
     comments:
       'Notes created here are read and rewritten; comments written by another tool, threaded ones included, are kept byte for byte.',
     externalLinks: 'Links to other workbooks are kept as they are.',
-    drawings: 'Shapes and text boxes are kept as they are.',
+    drawings:
+      'Simple shapes created here are read and rewritten; other shapes and text boxes are kept byte for byte.',
     conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',
     dataValidation: 'Drop-down lists and input rules are kept as they are, and cannot be edited here.',
     sheetProtection: 'Sheet protection is kept as it is, and cannot be edited here.',

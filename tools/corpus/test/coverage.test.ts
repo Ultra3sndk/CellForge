@@ -194,6 +194,17 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   comments: (sheet) => {
     sheet.comments = [{ id: 'comment-broken', ref: 'C3', text: 'Note ajoutée' }];
   },
+  drawings: (sheet) => {
+    sheet.drawings = [
+      {
+        id: 'drawing-broken',
+        kind: 'shape',
+        name: 'Forme ajoutée',
+        anchor: { kind: 'oneCell', from: { col: 20, row: 20, colOff: 0, rowOff: 0 }, ext: { cx: 100, cy: 100 } },
+        shape: { preset: 'rect' },
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -319,6 +330,15 @@ function completeWorkbook(): WorkbookModel {
     },
   ];
   first.comments = [{ id: 'comment-fixture', ref: 'B2', author: 'Moi', text: 'Une note', visible: true }];
+  first.drawings = [
+    {
+      id: 'drawing-fixture',
+      kind: 'shape',
+      name: 'Forme',
+      anchor: { kind: 'oneCell', from: { col: 12, row: 1, colOff: 0, rowOff: 0 }, ext: { cx: 1_828_800, cy: 914_400 } },
+      shape: { preset: 'ellipse', fill: '4472C4', text: 'Forme' },
+    },
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

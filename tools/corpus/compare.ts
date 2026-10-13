@@ -363,6 +363,44 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('comments'), detail: `${commentsOf(left)} became ${commentsOf(right)}` });
   }
 
+  const drawingsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.drawings ?? []).map((drawing) => ({
+        kind: drawing.kind,
+        name: drawing.name,
+        description: drawing.description ?? '',
+        // Spelled out field by field: the order of keys must not matter.
+        anchor: {
+          kind: drawing.anchor.kind,
+          from: [drawing.anchor.from.col, drawing.anchor.from.row, drawing.anchor.from.colOff, drawing.anchor.from.rowOff],
+          to:
+            drawing.anchor.to === undefined
+              ? null
+              : [drawing.anchor.to.col, drawing.anchor.to.row, drawing.anchor.to.colOff, drawing.anchor.to.rowOff],
+          ext: drawing.anchor.ext === undefined ? null : [drawing.anchor.ext.cx, drawing.anchor.ext.cy],
+        },
+        // A picture is compared by what it holds: format, size and a hash of its
+        // bytes, so a re-encoded or truncated picture is not mistaken for the same one.
+        image:
+          drawing.image === undefined
+            ? null
+            : { format: drawing.image.format, bytes: drawing.image.data.length, hash: fingerprint(drawing.image.data) },
+        shape:
+          drawing.shape === undefined
+            ? null
+            : {
+                preset: drawing.shape.preset,
+                fill: drawing.shape.fill ?? '',
+                line: drawing.shape.line ?? '',
+                lineWidth: drawing.shape.lineWidth ?? 0,
+                text: drawing.shape.text ?? '',
+              },
+      })),
+    );
+  if (drawingsOf(left) !== drawingsOf(right)) {
+    into.push({ where: where('drawings'), detail: `${drawingsOf(left)} became ${drawingsOf(right)}` });
+  }
+
   // The elements carried verbatim are compared by what their references *mean*,
   // not by the relationship ids they use: those ids are internal names, and a
   // save renames them on purpose so they cannot collide with the writer's own.
@@ -588,4 +626,19 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   }
 
   return into;
+}
+
+/**
+ * Hashes bytes (FNV-1a, 32 bits) so two pictures can be compared without keeping both.
+ *
+ * @param data Bytes to hash.
+ * @returns Eight hex digits.
+ */
+function fingerprint(data: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (const byte of data) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
 }

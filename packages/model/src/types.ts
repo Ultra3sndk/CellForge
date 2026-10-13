@@ -344,6 +344,59 @@ export interface SheetModel {
    * ones included, stay in the carried parts and are written back unchanged.
    */
   comments?: CommentModel[];
+  /**
+   * Pictures and shapes placed on this sheet.
+   *
+   * Charts are modelled apart (`charts`) and share the sheet's drawing part with
+   * these on save. Only pictures and shapes this application wrote — stamped
+   * and re-serializable byte for byte — are lifted here; whatever Excel or
+   * another tool drew (grouped shapes, connectors, SmartArt, form controls,
+   * pictures with effects) stays in the carried drawing and its media, unchanged.
+   */
+  drawings?: DrawingObjectModel[];
+}
+
+/** Raster formats a picture can be embedded in. */
+export type DrawingImageFormat = 'png' | 'jpeg' | 'gif' | 'bmp';
+
+/** Preset geometries a shape can take (`prstGeom` of DrawingML). */
+export type DrawingShapePreset =
+  | 'rect'
+  | 'roundRect'
+  | 'ellipse'
+  | 'triangle'
+  | 'diamond'
+  | 'rightArrow'
+  | 'leftArrow'
+  | 'upArrow'
+  | 'downArrow'
+  | 'star5';
+
+/** One picture or shape placed on a sheet. */
+export interface DrawingObjectModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  kind: 'image' | 'shape';
+  /** Name shown in Excel's selection pane. */
+  name: string;
+  /** Alternative text. */
+  description?: string;
+  /** Where the object sits; the same anchoring as a chart. */
+  anchor: ChartAnchorModel;
+  /** Picture content; present when `kind` is `image`. Treated as immutable. */
+  image?: { format: DrawingImageFormat; data: Uint8Array };
+  /** Shape appearance; present when `kind` is `shape`. */
+  shape?: {
+    preset: DrawingShapePreset;
+    /** Fill as RGB hex (`4472C4`); absent means no fill. */
+    fill?: string;
+    /** Outline colour as RGB hex; absent means no outline. */
+    line?: string;
+    /** Outline width in EMU. */
+    lineWidth?: number;
+    /** Text inside the shape. Line breaks are `\n`. */
+    text?: string;
+  };
 }
 
 /** One note attached to a cell. */

@@ -23,9 +23,14 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > classiques) se créent, se modifient et se suppriment par cellule et s'écrivent
 > en `comments` + dessin VML, avec la même règle de fidélité ; une note ajoutée
 > sur une feuille qui porte déjà des commentaires d'un autre outil est fusionnée
-> dans leur partie. Images, dessins hors graphiques et liaisons externes restent
-> transportés tels quels (lot suivant). L'édition collaborative temps réel est **hors périmètre**
-> (documentée seulement). Le tout est vérifié par openpyxl et le harnais
+> dans leur partie. Les **images** (PNG, JPEG, GIF, BMP, reconnues à leur contenu)
+> et les **formes simples** (rectangle, ellipse, flèches, étoile…, avec fond,
+> contour et texte) s'insèrent, se déplacent, se redimensionnent et se suppriment
+> par des fonctions du modèle, et s'écrivent dans la partie dessin de la feuille,
+> à côté des graphiques ; tout dessin d'un autre outil (formes groupées,
+> connecteurs, SmartArt, images retouchées) reste recopié à l'octet près avec ses
+> médias. Les liaisons externes restent transportées telles quelles.
+> L'édition collaborative temps réel est **hors périmètre** (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »

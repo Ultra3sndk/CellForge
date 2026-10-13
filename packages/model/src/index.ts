@@ -108,6 +108,29 @@ export {
 } from './pivots.js';
 
 export {
+  DEFAULT_SHAPE_EXTENT,
+  DRAWING_SHAPE_PRESETS,
+  EMU_PER_PIXEL,
+  MAX_IMAGE_BYTES,
+  MAX_INSERTED_IMAGE_SIDE,
+  addDrawing,
+  cloneDrawing,
+  createImage,
+  createShape,
+  getDrawing,
+  listDrawings,
+  moveDrawing,
+  nextDrawingId,
+  removeDrawing,
+  resizeDrawing,
+  restyleDrawing,
+  sniffImage,
+  uniqueDrawingName,
+  updateDrawing,
+  type ImageInfo,
+} from './drawings.js';
+
+export {
   DEFAULT_COMMENT_SIZE,
   addComment,
   cloneComment,
@@ -168,6 +191,9 @@ export {
   type PivotDataFieldModel,
   type PivotTableModel,
   type CommentModel,
+  type DrawingImageFormat,
+  type DrawingObjectModel,
+  type DrawingShapePreset,
   type TableColumnModel,
   type TableModel,
   type TableTotalsFunction,

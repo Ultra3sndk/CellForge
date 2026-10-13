@@ -24,6 +24,7 @@ import { applyCharts, workbookHasCharts } from './charts.js';
 import { applyPivots, workbookHasPivots } from './pivots.js';
 import { applyTables, workbookHasTables } from './tables.js';
 import { applyComments, workbookHasComments } from './comments.js';
+import { applyDrawings, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import {
@@ -130,10 +131,12 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     fullRecalculation: true,
   });
   const base = patched ?? written;
-  // Charts, pivots, tables and comments are written after the hybrid patches: they need a complete
+  // Charts, drawings, pivots, tables and comments are written after the hybrid patches: they need a complete
   // package (content types, sheet parts, relationships) to hang onto.
   let output = base;
   if (workbookHasCharts(model)) output = applyCharts(output, model);
+  // Pictures and shapes share the sheet's drawing part with the charts just written.
+  if (workbookHasDrawings(model)) output = applyDrawings(output, model, report);
   if (workbookHasPivots(model)) output = applyPivots(output, model);
   if (workbookHasTables(model)) output = applyTables(output, model, report);
   if (workbookHasComments(model)) output = applyComments(output, model, report);
@@ -141,7 +144,8 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     workbookHasCharts(model) ||
     workbookHasPivots(model) ||
     workbookHasTables(model) ||
-    workbookHasComments(model)
+    workbookHasComments(model) ||
+    workbookHasDrawings(model)
   ) {
     return output;
   }
