@@ -42,6 +42,8 @@ export interface MenuCopy {
   paste: string;
   find: string;
   selectAll: string;
+  insert: string;
+  insertChart: string;
   view: string;
   reload: string;
   developerTools: string;
@@ -75,6 +77,8 @@ const FRENCH: MenuCopy = {
   paste: 'Coller',
   find: 'Rechercher…',
   selectAll: 'Tout sélectionner',
+  insert: 'Insertion',
+  insertChart: 'Graphique…',
   view: 'Affichage',
   reload: 'Recharger',
   developerTools: 'Outils de développement',
@@ -108,6 +112,8 @@ const ENGLISH: MenuCopy = {
   paste: 'Paste',
   find: 'Find…',
   selectAll: 'Select all',
+  insert: 'Insert',
+  insertChart: 'Chart…',
   view: 'View',
   reload: 'Reload',
   developerTools: 'Developer tools',
@@ -225,6 +231,12 @@ export function applicationMenu(
         { type: 'separator' },
         { label: copy.find, accelerator: 'CmdOrCtrl+F', click: () => send({ command: 'find' }) },
         { role: 'selectAll', label: copy.selectAll },
+      ],
+    },
+    {
+      label: copy.insert,
+      submenu: [
+        { label: copy.insertChart, accelerator: 'CmdOrCtrl+Shift+G', click: () => send({ command: 'insert-chart' }) },
       ],
     },
     {

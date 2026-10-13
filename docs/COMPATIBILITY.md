@@ -58,7 +58,9 @@ phrase accentuée hors dictionnaire.
 | **Couleur d'onglet** | Écrite dans `<sheetPr><tabColor/></sheetPr>`, relue (`preserved-parts.test.ts`) |
 | **Filtre automatique** | Écrit et relu — il était lu dans le modèle et jamais réécrit : perte silencieuse corrigée |
 | **Un classeur macro enregistré** (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`) | Les macros ne sont pas conservées, et l'enregistrement **n'écrase plus** le fichier d'origine : il écrit une copie `.xlsx` et le dit. Avant, ⌘S remplaçait le classeur et les macros disparaissaient — annoncé, mais après coup, et sans retour possible |
-| **Graphiques, images, formes, tableaux structurés, commentaires, liens hypertexte** | Les parties du zip sont recopiées **à l'octet près**, déclarées dans `[Content_Types].xml`, et la référence qui les nomme est restaurée (voir la phase 4) |
+| **Graphiques DrawingML éditables** (histogramme/colonnes, barres, lignes, secteurs, anneau, aires, nuage de points) | Lus depuis le dessin de la feuille, portés par `SheetModel.charts`, affichés et modifiés dans la grille, réécrits en `xl/charts/chartN.xml` + ancre dans le drawing. Vérifiés par aller-retour, openpyxl (`verify_charts.py`) et LibreOffice headless |
+| **Graphiques d'un type non supporté** (radar, surface, bulles, 3D, …) | Conservés **à l'octet près** (`ChartModel.rawXml`) et réécrits tels quels ; affichés comme objet non éditable |
+| **Images, formes, tableaux structurés, commentaires, liens hypertexte** | Les parties du zip sont recopiées **à l'octet près**, déclarées dans `[Content_Types].xml`, et la référence qui les nomme est restaurée (voir la phase 4) |
 | **Tableaux croisés dynamiques** | La table est nommée depuis la feuille, le cache depuis `workbook.xml` : les deux références sont restaurées |
 | **Liaisons vers d'autres classeurs** | Conservées telles quelles : `<externalReferences>` de `workbook.xml` est restauré avec sa relation |
 | Fusions | Test d'aller-retour |
@@ -162,6 +164,7 @@ pour vingt-trois, sept pour dix — sans que rien ne le signale. Le fichier, lui
 | Niveau | Outil | Où |
 | --- | --- | --- |
 | Aller-retour | `round-trip.test.ts` : un classeur de synthèse, dont le périmètre des noms définis | CI, 3 OS |
+| **Graphiques DrawingML** | `packages/xlsx-io/test/charts.test.ts` (création des 7 types + fixture openpyxl), `tools/xlsx-verify/verify_charts.py` (relecture openpyxl), `tools/libreoffice/test/charts.test.ts` (re-save headless) | CI + poste avec openpyxl / LibreOffice |
 | **Sens inverse (modèle → fichier → modèle)** | Le harnais de corpus compare aussi le modèle **construit** à celui qui revient : les trois tours partent d'un fichier, donc ils ne peuvent pas voir ce que l'écriture oublie. C'est cette comparaison qui a trouvé les dimensions par défaut, la feuille active, la visibilité et le drapeau de tableau dynamique | CI, 3 OS |
 | Polices décorées | `font-decorations.test.ts` : l'archive produite est lue en XML, l'indice de style réutilisé | CI, 3 OS |
 | Styles refusés par la bibliothèque | `style-extras.test.ts` : bordures, motifs, alignements, correspondance feuille ⇄ partie, et trois aller-retours consécutifs | CI, 3 OS |

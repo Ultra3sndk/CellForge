@@ -17,6 +17,7 @@
 import { LocaleType, type IWorkbookData } from '@univerjs/core';
 import {
   addSheet,
+  createChart,
   createEmptyWorkbook,
   parseRange,
   resolveStyle,
@@ -68,6 +69,7 @@ const SHEET_FIELDS = [
   'preservedViewAttributes',
   'selections',
   'splitPanes',
+  'charts',
 ] as const;
 
 /** Every field of a workbook. */
@@ -139,6 +141,9 @@ function completeWorkbook(): WorkbookModel {
   first.preservedViewAttributes = new Map([['showRuler', '0']]);
   first.selections = [{ pane: 'bottomRight', activeCell: 'C7', sqref: 'C7' }];
   first.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4', activePane: 'bottomRight' };
+  setCellValue(first, 'A2', 1);
+  setCellValue(first, 'A3', 2);
+  first.charts = [createChart(first, { type: 'col', title: 'Histo', dataRange: 'A2:A3' })];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

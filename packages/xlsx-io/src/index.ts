@@ -46,6 +46,8 @@ export {
 
 export { readableArchive } from './library-repairs.js';
 
+export { applyCharts, extractCharts, workbookHasCharts } from './charts.js';
+
 export {
   decorationPlan,
   structurePlan,

@@ -41,7 +41,7 @@ export interface AppCopy {
 
 const FRENCH: AppCopy = {
   reportLosses: {
-    charts: 'Les graphiques ne sont pas réécrits : ils sont conservés tels quels, et non éditables ici.',
+    charts: 'Les graphiques sont lus et réécrits (DrawingML) ; les types non supportés sont conservés à l’identique.',
     pivotTables:
       'Les tableaux croisés dynamiques ne sont pas réécrits : la table et son cache sont conservés et nommés par le fichier.',
     images: 'Les images sont conservées telles quelles.',
@@ -86,7 +86,7 @@ const FRENCH: AppCopy = {
 
 const ENGLISH: AppCopy = {
   reportLosses: {
-    charts: 'Charts are not rewritten: they are kept as they are, and cannot be edited here.',
+    charts: 'Charts are read and rewritten (DrawingML); unsupported kinds are kept byte for byte.',
     pivotTables: 'Pivot tables are not rewritten: the table and its cache are kept and named by the file.',
     images: 'Images are kept as they are.',
     macros:

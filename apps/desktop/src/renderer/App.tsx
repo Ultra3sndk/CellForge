@@ -692,6 +692,9 @@ export function App(): ReactElement {
         case 'find':
           setFindRequest((request) => request + 1);
           return;
+        case 'insert-chart':
+          handleRef.current?.insertChart();
+          return;
         default:
           return;
       }

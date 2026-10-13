@@ -113,6 +113,14 @@ entièrement.
 
 ## Phase 3 — Compatibilité mesurée (en cours)
 
+- [x] **Graphiques DrawingML** : création et édition depuis une plage (histogramme,
+      barres, lignes, secteurs, anneau, aires, nuage de points) — commande
+      Insertion ▸ Graphique… / barre d'outils, objet déplaçable et redimensionnable
+      dans la grille, mise à jour quand les données changent, écriture en vrais
+      graphiques Excel (`xl/charts/` + drawing). Les types non supportés d'un
+      fichier importé restent recopiés à l'octet près. Mesuré par
+      `packages/xlsx-io/test/charts.test.ts`, `verify_charts.py` (openpyxl) et
+      `tools/libreoffice/test/charts.test.ts`.
 - [x] **Lecteur indépendant** : `tools/xlsx-verify/` fait relire un classeur écrit
       par l'application par **openpyxl**, une implémentation Python sans lien avec
       SheetJS. 69 propriétés vérifiées, plus un test négatif qui prouve que le

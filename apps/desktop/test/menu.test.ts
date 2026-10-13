@@ -89,6 +89,7 @@ describe('the shortcuts the documentation lists', () => {
       ['undo', 'undo', 'CmdOrCtrl+Z'],
       ['redo', 'redo', isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y'],
       ['find', 'find', 'CmdOrCtrl+F'],
+      ['insertChart', 'insert-chart', 'CmdOrCtrl+Shift+G'],
     ];
 
     for (const locale of LOCALES) {
@@ -149,7 +150,7 @@ describe('the commands the menu sends', () => {
       const commands = commandsSent([], locale).map((message) => message.command);
 
       expect([...commands].sort(), locale).toEqual(
-        ['export-csv', 'find', 'import-csv', 'new', 'open', 'redo', 'save', 'save-as', 'undo'].sort(),
+        ['export-csv', 'find', 'import-csv', 'insert-chart', 'new', 'open', 'redo', 'save', 'save-as', 'undo'].sort(),
       );
     }
   });
