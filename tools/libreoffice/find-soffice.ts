@@ -8,17 +8,27 @@
 
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
-/** Well-known install locations, checked before PATH. */
-const CANDIDATES = [
-  '/Applications/LibreOffice.app/Contents/MacOS/soffice',
-  '/usr/bin/soffice',
-  '/usr/bin/libreoffice',
-  '/usr/lib/libreoffice/program/soffice',
-  'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
-  'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
-];
+/**
+ * Well-known install locations, checked before PATH.
+ *
+ * macOS Homebrew and user installs often land under `~/Applications` rather than
+ * `/Applications`; both are listed.
+ */
+function candidatePaths(): string[] {
+  const home = homedir();
+  return [
+    path.join(home, 'Applications/LibreOffice.app/Contents/MacOS/soffice'),
+    '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+    '/usr/bin/soffice',
+    '/usr/bin/libreoffice',
+    '/usr/lib/libreoffice/program/soffice',
+    'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+    'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+  ];
+}
 
 /**
  * Resolves the soffice executable, or `undefined` when LibreOffice is absent.
@@ -31,7 +41,7 @@ export function findSoffice(): string | undefined {
   const fromEnv = process.env.CELLFORGE_SOFFICE;
   if (fromEnv !== undefined && fromEnv !== '' && existsSync(fromEnv)) return path.resolve(fromEnv);
 
-  for (const candidate of CANDIDATES) {
+  for (const candidate of candidatePaths()) {
     if (existsSync(candidate)) return candidate;
   }
 

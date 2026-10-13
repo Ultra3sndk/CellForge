@@ -41,23 +41,34 @@ export function recalcWithLibreOffice(bytes: Uint8Array): LibreOfficeRecalcResul
   const root = mkdtempSync(path.join(tmpdir(), 'cellforge-lo-'));
   const input = path.join(root, 'input.xlsx');
   const outDir = path.join(root, 'out');
+  const profile = path.join(root, 'profile');
   mkdirSync(outDir);
+  mkdirSync(profile);
   writeFileSync(input, bytes);
+
+  // A dedicated user profile per conversion: sharing the default profile across
+  // sequential headless runs makes LibreOffice reuse locks / caches and produce
+  // non-deterministic cell values on the corpus. Absolute `file://` URI required.
+  const userInstallation = `file://${profile.split(path.sep).join('/')}`;
 
   const run = spawnSync(
     soffice,
     [
       '--headless',
+      '--invisible',
       '--nologo',
+      '--nodefault',
       '--nofirststartwizard',
+      '--nolockcheck',
       '--norestore',
+      `-env:UserInstallation=${userInstallation}`,
       '--convert-to',
       'xlsx',
       '--outdir',
       outDir,
       input,
     ],
-    { encoding: 'utf8', timeout: 120_000 },
+    { encoding: 'utf8', timeout: 180_000 },
   );
 
   if (run.status !== 0) {
