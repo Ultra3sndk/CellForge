@@ -81,6 +81,18 @@ export {
 } from './workbook.js';
 
 export {
+  DEFAULT_CHART_EXTENT,
+  EDITABLE_CHART_TYPES,
+  addChart,
+  cloneChart,
+  createChart,
+  nextChartId,
+  removeChart,
+  seriesFromRange,
+  updateChart,
+} from './charts.js';
+
+export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
   type BorderEdgeModel,
@@ -88,6 +100,12 @@ export {
   type CellModel,
   type CellStyleModel,
   type CellType,
+  type ChartAnchorModel,
+  type ChartAnchorPoint,
+  type ChartLegendPosition,
+  type ChartModel,
+  type ChartSeriesModel,
+  type ChartType,
   type DateSystem,
   type DefinedNameModel,
   type DocumentPropsModel,

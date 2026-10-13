@@ -311,6 +311,85 @@ export interface SheetModel {
    * carries as the file wrote it — no grid shown by this application draws one.
    */
   splitPanes?: SplitPanesModel;
+  /**
+   * Charts drawn on this sheet.
+   *
+   * Supported types are editable; unsupported ones keep their DrawingML chart
+   * part verbatim and are rewritten byte for byte. Anchors are always modelled
+   * so the grid can show every chart as a movable object.
+   */
+  charts?: ChartModel[];
+}
+
+/**
+ * Chart kinds this application can create and edit.
+ *
+ * `col` is a vertical column / histogram chart (`barChart` with `barDir=col`);
+ * `bar` is horizontal. Unsupported kinds from an imported file use
+ * {@link ChartModel.rawXml} instead of this discriminant.
+ */
+export type ChartType = 'col' | 'bar' | 'line' | 'pie' | 'doughnut' | 'area' | 'scatter';
+
+/** Where the legend sits relative to the plot. */
+export type ChartLegendPosition = 'r' | 'l' | 't' | 'b' | 'tr';
+
+/** One data series inside a chart. */
+export interface ChartSeriesModel {
+  /** Series title, or a cell reference that holds it. */
+  title?: string;
+  /** Categories (X labels) as an A1 formula, sheet-qualified when needed. */
+  categories?: string;
+  /** Values as an A1 formula. */
+  values: string;
+  /** Scatter X values; ignored for other chart kinds. */
+  xValues?: string;
+}
+
+/** Cell anchor offset, in English Metric Units (EMU). */
+export interface ChartAnchorPoint {
+  col: number;
+  row: number;
+  /** Offset from the left of the cell, in EMU. */
+  colOff: number;
+  /** Offset from the top of the cell, in EMU. */
+  rowOff: number;
+}
+
+/**
+ * Where a chart sits on the sheet.
+ *
+ * `twoCell` pins both corners (Excel's usual form when the user resizes);
+ * `oneCell` pins the top-left and states a size, which is what openpyxl writes.
+ */
+export interface ChartAnchorModel {
+  kind: 'twoCell' | 'oneCell';
+  from: ChartAnchorPoint;
+  /** Present for `twoCell` anchors. */
+  to?: ChartAnchorPoint;
+  /** Extent in EMU, present for `oneCell` anchors. */
+  ext?: { cx: number; cy: number };
+}
+
+/** One chart on a worksheet. */
+export interface ChartModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Kind when editable; omitted when only {@link ChartModel.rawXml} is known. */
+  type?: ChartType;
+  title?: string;
+  showLegend: boolean;
+  legendPosition?: ChartLegendPosition;
+  series: ChartSeriesModel[];
+  anchor: ChartAnchorModel;
+  /**
+   * Whether the type is one this application edits.
+   *
+   * When false, {@link ChartModel.rawXml} is the chart part and is written back
+   * unchanged — the same fidelity rule as a preserved archive entry.
+   */
+  editable: boolean;
+  /** DrawingML chart part kept verbatim for unsupported kinds. */
+  rawXml?: string;
 }
 
 /** Where a split view divides a sheet. */

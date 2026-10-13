@@ -18,6 +18,7 @@ import {
   type CellRef,
 } from './address.js';
 import { createStyleTable, internStyle } from './styles.js';
+import { cloneChart } from './charts.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -549,6 +550,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     if (sheet.autoFilter !== undefined) copy.autoFilter = normalizeRange(sheet.autoFilter);
     if (sheet.preservedRelationships !== undefined) {
       copy.preservedRelationships = sheet.preservedRelationships.map((entry) => ({ ...entry }));
+    }
+    if (sheet.charts !== undefined) {
+      copy.charts = sheet.charts.map((chart) => cloneChart(chart));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
