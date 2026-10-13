@@ -18,8 +18,9 @@
  *
  * Classic XXE is unlikely (no DOM parser, no external entities). ReDoS and
  * hostile ZIP payloads are bounded by `safeUnzip` (see `archive-limits.test.ts`)
- * before any regex walks the warehouse XML. A full XML parser without external
- * entities remains a phase-4 follow-up.
+ * before any regex walks the warehouse XML; attribute lookup is a linear scan
+ * and each part is refused above `MAX_XML_PART_CHARS` (`xml-text.test.ts`). A
+ * full XML parser without external entities remains a phase-4 follow-up.
  */
 
 import { describe, expect, it } from 'vitest';
