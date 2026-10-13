@@ -335,6 +335,33 @@ export interface SheetModel {
    * the carried archive parts and is written back unchanged.
    */
   tables?: TableModel[];
+  /**
+   * Notes (legacy comments) attached to cells of this sheet.
+   *
+   * Only notes this application wrote — stamped and re-serializable byte for
+   * byte, with a drawing that holds nothing but their boxes — are lifted here
+   * and regenerated on save. Comments written by Excel or another tool, threaded
+   * ones included, stay in the carried parts and are written back unchanged.
+   */
+  comments?: CommentModel[];
+}
+
+/** One note attached to a cell. */
+export interface CommentModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Cell the note is attached to, as an A1 key (`B2`). One note per cell. */
+  ref: string;
+  /** Who wrote it; absent for an anonymous note. */
+  author?: string;
+  /** Plain text of the note. Line breaks are `\n`. */
+  text: string;
+  /** Whether the note stays shown instead of appearing on hover. */
+  visible?: boolean;
+  /** Width of the note box in points; absent means Excel's default. */
+  width?: number;
+  /** Height of the note box in points; absent means Excel's default. */
+  height?: number;
 }
 
 /** Totals-row function of a table column, as `totalsRowFunction` states it. */

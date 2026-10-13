@@ -26,6 +26,7 @@ import { read } from 'xlsx-format';
 import { extractCharts } from './charts.js';
 import { extractPivots } from './pivots.js';
 import { extractTables } from './tables.js';
+import { extractComments } from './comments.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
@@ -145,6 +146,8 @@ export async function readWorkbook(
   // Tables are lifted only when this application wrote them (stamped, and
   // byte-identical once re-serialized); every other table stays carried.
   extractTables(model);
+  // Notes follow the same rule: lifted only when written by this application.
+  extractComments(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }

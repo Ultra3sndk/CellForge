@@ -19,6 +19,7 @@
  */
 
 import {
+  DEFAULT_COMMENT_SIZE,
   normalizeRange,
   resolveStyle,
   styleKey,
@@ -343,6 +344,23 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     );
   if (tablesOf(left) !== tablesOf(right)) {
     into.push({ where: where('tables'), detail: `${tablesOf(left)} became ${tablesOf(right)}` });
+  }
+
+  const commentsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      [...(sheet.comments ?? [])]
+        .map((comment) => ({
+          ref: comment.ref,
+          author: comment.author ?? '',
+          text: comment.text,
+          visible: comment.visible === true,
+          width: comment.width ?? DEFAULT_COMMENT_SIZE.width,
+          height: comment.height ?? DEFAULT_COMMENT_SIZE.height,
+        }))
+        .sort((a, b) => a.ref.localeCompare(b.ref)),
+    );
+  if (commentsOf(left) !== commentsOf(right)) {
+    into.push({ where: where('comments'), detail: `${commentsOf(left)} became ${commentsOf(right)}` });
   }
 
   // The elements carried verbatim are compared by what their references *mean*,

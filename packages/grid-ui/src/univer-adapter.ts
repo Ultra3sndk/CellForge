@@ -586,6 +586,9 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
       columns: table.columns.map((column) => ({ ...column })),
     }));
   }
+  // Notes are drawn by the shell, not by Univer's snapshot, and they are anchored
+  // to a cell address rather than to a cell object: the model's copy is the truth.
+  if (source.comments !== undefined) target.comments = source.comments.map((comment) => ({ ...comment }));
 }
 
 /**

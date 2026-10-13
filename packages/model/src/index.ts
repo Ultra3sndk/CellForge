@@ -108,6 +108,21 @@ export {
 } from './pivots.js';
 
 export {
+  DEFAULT_COMMENT_SIZE,
+  addComment,
+  cloneComment,
+  createComment,
+  getComment,
+  listComments,
+  moveComment,
+  nextCommentId,
+  removeComment,
+  removeCommentAt,
+  setComment,
+  updateComment,
+} from './comments.js';
+
+export {
   DEFAULT_TABLE_STYLE,
   TABLE_TOTALS_FUNCTIONS,
   addTable,
@@ -152,6 +167,7 @@ export {
   type PivotAggregation,
   type PivotDataFieldModel,
   type PivotTableModel,
+  type CommentModel,
   type TableColumnModel,
   type TableModel,
   type TableTotalsFunction,

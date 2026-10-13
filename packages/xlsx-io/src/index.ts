@@ -50,6 +50,16 @@ export { applyCharts, extractCharts, workbookHasCharts } from './charts.js';
 
 export { applyPivots, extractPivots, workbookHasPivots } from './pivots.js';
 
+export {
+  applyComments,
+  extractComments,
+  parseCommentsPart,
+  parseVml,
+  serializeCommentsPart,
+  serializeVml,
+  workbookHasComments,
+} from './comments.js';
+
 export { applyTables, extractTables, parseTable, serializeTable, workbookHasTables } from './tables.js';
 
 export {

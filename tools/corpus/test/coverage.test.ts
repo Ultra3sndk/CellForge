@@ -191,6 +191,9 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  comments: (sheet) => {
+    sheet.comments = [{ id: 'comment-broken', ref: 'C3', text: 'Note ajoutée' }];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -315,6 +318,7 @@ function completeWorkbook(): WorkbookModel {
       showRowStripes: true,
     },
   ];
+  first.comments = [{ id: 'comment-fixture', ref: 'B2', author: 'Moi', text: 'Une note', visible: true }];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

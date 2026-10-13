@@ -49,7 +49,8 @@ const FRENCH: AppCopy = {
       'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
     tables:
       'Les tableaux structurés créés ici sont lus et réécrits ; ceux d’un autre outil sont conservés à l’identique.',
-    comments: 'Les commentaires sont conservés tels quels.',
+    comments:
+      'Les notes créées ici sont lues et réécrites ; les commentaires d’un autre outil, fils de discussion compris, sont conservés à l’identique.',
     externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
     drawings: 'Les formes et les zones de texte sont conservées telles quelles.',
     conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
@@ -95,7 +96,8 @@ const ENGLISH: AppCopy = {
       'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',
     tables:
       'Structured tables created here are read and rewritten; those written by another tool are kept byte for byte.',
-    comments: 'Comments are kept as they are.',
+    comments:
+      'Notes created here are read and rewritten; comments written by another tool, threaded ones included, are kept byte for byte.',
     externalLinks: 'Links to other workbooks are kept as they are.',
     drawings: 'Shapes and text boxes are kept as they are.',
     conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',

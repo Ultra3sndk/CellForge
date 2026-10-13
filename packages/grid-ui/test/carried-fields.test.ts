@@ -19,6 +19,7 @@ import {
   addSheet,
   createChart,
   createEmptyWorkbook,
+  createComment,
   createPivotTable,
   insertTable,
   parseRange,
@@ -74,6 +75,7 @@ const SHEET_FIELDS = [
   'charts',
   'pivots',
   'tables',
+  'comments',
 ] as const;
 
 /** Every field of a workbook. */
@@ -163,6 +165,7 @@ function completeWorkbook(): WorkbookModel {
   setCellValue(first, 'H2', 1);
   setCellValue(first, 'H3', 2);
   first.tables = [insertTable(workbook, first, { range: 'H1:H3', name: 'TableFixture' })];
+  first.comments = [createComment({ ref: 'B2', text: 'Une note', author: 'Moi', visible: true })];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

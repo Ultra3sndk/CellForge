@@ -26,7 +26,20 @@ Les macros VBA restent exclues par décision.
       de formules (l'expansion existe côté modèle, pas encore branchée), tableaux
       importés listés dans le modèle (nécessaire pour détecter un chevauchement
       avant l'écriture).
-- [ ] **Lot 3 — Commentaires et notes** : création, édition, suppression, affichage.
+- [x] **Lot 3 — Commentaires et notes** : `CommentModel` sur `SheetModel.comments`,
+      helpers CRUD (`createComment`, `setComment`, `getComment`, `listComments`,
+      `updateComment`, `moveComment`, `removeComment[At]`), écriture de
+      `commentsN.xml` + dessin VML + `<legacyDrawing>` relue par openpyxl. Mêmes
+      règles de fidélité que les tableaux : seules les notes estampillées
+      CellForge, dont le dessin ne contient que des notes et se resérialise à
+      l'identique, sont remontées ; les commentaires d'Excel (texte riche, fils de
+      discussion `threadedComments`) restent recopiés à l'octet près, et une note
+      ajoutée sur une feuille qui en porte déjà est **fusionnée** dans la partie
+      conservée (une feuille n'a qu'une partie de commentaires). Reste : affichage
+      et édition dans la grille (infobulle, indicateur de coin), texte riche,
+      fils de discussion modernes éditables, commentaires conservés listés dans le
+      modèle (pour pouvoir les modifier ou les supprimer), déplacement des notes
+      quand des lignes sont insérées.
 - [ ] **Lot 4 — Images et formes** : insertion, déplacement, redimensionnement, suppression.
 - [ ] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D**.
 - [ ] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice, couleurs de thème.

@@ -19,9 +19,12 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > créent depuis une plage (en-têtes, ligne de total, style, références
 > `Table1[Col]` résolues en A1) et s'écrivent en `xl/tables` ; seuls ceux que
 > CellForge a écrits (estampillés, réécrits à l'identique) sont remontés dans le
-> modèle, les autres restent recopiés à l'octet près. Images, dessins hors
-> graphiques, commentaires et liaisons externes restent transportés tels quels
-> (lots suivants). L'édition collaborative temps réel est **hors périmètre**
+> modèle, les autres restent recopiés à l'octet près. Les **notes** (commentaires
+> classiques) se créent, se modifient et se suppriment par cellule et s'écrivent
+> en `comments` + dessin VML, avec la même règle de fidélité ; une note ajoutée
+> sur une feuille qui porte déjà des commentaires d'un autre outil est fusionnée
+> dans leur partie. Images, dessins hors graphiques et liaisons externes restent
+> transportés tels quels (lot suivant). L'édition collaborative temps réel est **hors périmètre**
 > (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 

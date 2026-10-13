@@ -23,6 +23,7 @@ import { write } from 'xlsx-format';
 import { applyCharts, workbookHasCharts } from './charts.js';
 import { applyPivots, workbookHasPivots } from './pivots.js';
 import { applyTables, workbookHasTables } from './tables.js';
+import { applyComments, workbookHasComments } from './comments.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import {
@@ -129,13 +130,21 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     fullRecalculation: true,
   });
   const base = patched ?? written;
-  // Charts, pivots and tables are written after the hybrid patches: they need a complete
+  // Charts, pivots, tables and comments are written after the hybrid patches: they need a complete
   // package (content types, sheet parts, relationships) to hang onto.
   let output = base;
   if (workbookHasCharts(model)) output = applyCharts(output, model);
   if (workbookHasPivots(model)) output = applyPivots(output, model);
   if (workbookHasTables(model)) output = applyTables(output, model, report);
-  if (workbookHasCharts(model) || workbookHasPivots(model) || workbookHasTables(model)) return output;
+  if (workbookHasComments(model)) output = applyComments(output, model, report);
+  if (
+    workbookHasCharts(model) ||
+    workbookHasPivots(model) ||
+    workbookHasTables(model) ||
+    workbookHasComments(model)
+  ) {
+    return output;
+  }
   if (patched !== undefined) return patched;
 
   // A patch that could not be applied is the one failure that must not pass in

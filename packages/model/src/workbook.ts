@@ -21,6 +21,7 @@ import { createStyleTable, internStyle } from './styles.js';
 import { cloneChart } from './charts.js';
 import { clonePivot } from './pivots.js';
 import { cloneTable } from './tables.js';
+import { cloneComment } from './comments.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -561,6 +562,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     }
     if (sheet.tables !== undefined) {
       copy.tables = sheet.tables.map((table) => cloneTable(table));
+    }
+    if (sheet.comments !== undefined) {
+      copy.comments = sheet.comments.map((comment) => cloneComment(comment));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
