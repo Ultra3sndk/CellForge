@@ -28,5 +28,17 @@ export default defineConfig({
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'tools/**/test/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30_000,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      include: ['packages/model/src/**/*.ts', 'packages/xlsx-io/src/**/*.ts', 'packages/engine/src/**/*.ts'],
+      exclude: ['**/*.d.ts', '**/xlsx-types.ts'],
+      thresholds: {
+        // Floors, not aspirations: raise them as the suites grow. Critical IO
+        // and model packages must not regress below these lines unnoticed.
+        'packages/model/src/**/*.ts': { lines: 70, functions: 70, statements: 70 },
+        'packages/xlsx-io/src/**/*.ts': { lines: 60, functions: 60, statements: 60 },
+      },
+    },
   },
 });
