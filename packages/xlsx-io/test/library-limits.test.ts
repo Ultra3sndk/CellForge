@@ -15,6 +15,11 @@
  * that loses a detail, so both are repaired before the library sees the bytes —
  * and, as with every other reduction, the repair is not silent: the second is
  * covered by the `fontAttributes` finding the report already raises.
+ *
+ * Classic XXE is unlikely (no DOM parser, no external entities). ReDoS and
+ * hostile ZIP payloads are bounded by `safeUnzip` (see `archive-limits.test.ts`)
+ * before any regex walks the warehouse XML. A full XML parser without external
+ * entities remains a phase-4 follow-up.
  */
 
 import { describe, expect, it } from 'vitest';

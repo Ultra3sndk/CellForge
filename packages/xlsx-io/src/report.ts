@@ -7,7 +7,9 @@
  * so that nothing is lost silently.
  */
 
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8 } from 'fflate';
+
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 
 /**
  * One capability of a workbook, and what happened to it.
@@ -94,9 +96,10 @@ export interface InventoryOptions {
  */
 function holdsStrictNamespaces(bytes: Uint8Array): boolean {
   try {
-    const part = unzipSync(bytes, { filter: (file) => file.name === 'xl/workbook.xml' })['xl/workbook.xml'];
+    const part = safeUnzip(bytes, { filter: (file) => file.name === 'xl/workbook.xml' })['xl/workbook.xml'];
     return part !== undefined && strFromU8(part).includes('purl.oclc.org');
-  } catch {
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
     return false;
   }
 }
@@ -184,13 +187,14 @@ export function inventoryWorkbook(bytes: Uint8Array, options: InventoryOptions =
 
   let archive: Record<string, Uint8Array> = {};
   try {
-    archive = unzipSync(bytes, {
+    archive = safeUnzip(bytes, {
       filter: (file) => {
         parts.push(file.name);
         return options.scanSheetXml === true && file.name.startsWith('xl/worksheets/') && file.name.endsWith('.xml');
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
     // A file that is not a ZIP cannot be inspected; the reader reports the error.
   }
 
