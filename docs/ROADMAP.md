@@ -140,9 +140,11 @@ entièrement.
       Localisateur : `CELLFORGE_SOFFICE`, puis `~/Applications/...` et
       `/Applications/LibreOffice.app/...`, puis `PATH`. Pas de CI distante
       (décision du 13 octobre 2026). **Exécuté le 13 octobre 2026** sur la
-      matrice (8) + `fixtures/private/` (21) avec LibreOffice 26.8.1 : voir
-      `AUDITS/finish-2026-10-13.md` et `tools/libreoffice/README.md` (écarts LO
-      documentés ; bug CellForge CRLF→`_x000d_` corrigé).
+      matrice (8) + `fixtures/private/` (21) avec LibreOffice 26.8.1.1 : 29
+      classeurs, ~191k cellules, 903 écarts CF↔LO (recalcul/pivots LO), 8
+      `loRoundtrip` (fichier 13, libellés pivot) ; bug CellForge CRLF→`_x000d_`
+      corrigé — détail dans `AUDITS/finish-2026-10-13.md` et
+      `tools/libreoffice/README.md`.
 - [x] **Harnais de corpus** (`tools/corpus/`) : prend un classeur, le réenregistre
       **trois fois**, et exige qu'un fichier dont le rapport n'annonçait aucune
       perte n'ait pas changé d'un iota. Les différences qu'aucun avertissement ne

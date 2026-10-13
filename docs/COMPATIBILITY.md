@@ -214,8 +214,8 @@ se trompent de la même façon ne se contredisent pas ; une troisième, si.
 
 Les runners GitHub n'ont pas Excel : le différentiel contre le vrai Excel tourne
 donc en local, et la CI assure le reste. Le contrôle croisé indépendant
-(LibreOffice headless) est préparé dans `tools/libreoffice/` et tourne localement
-dès que `soffice` est installé.
+(LibreOffice headless) vit dans `tools/libreoffice/` et tourne localement dès que
+`soffice` est installé (exécuté le 13 octobre 2026 sur matrice + corpus privé).
 
 ## Presse-papiers
 
