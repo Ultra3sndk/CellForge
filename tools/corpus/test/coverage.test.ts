@@ -146,6 +146,22 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   splitPanes: (sheet) => {
     sheet.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4' };
   },
+  charts: (sheet) => {
+    sheet.charts = [
+      {
+        id: 'chart-broken',
+        type: 'col',
+        showLegend: true,
+        series: [{ values: 'A1:A2' }],
+        editable: true,
+        anchor: {
+          kind: 'oneCell',
+          from: { col: 5, row: 5, colOff: 0, rowOff: 0 },
+          ext: { cx: 1_000_000, cy: 1_000_000 },
+        },
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -230,6 +246,20 @@ function completeWorkbook(): WorkbookModel {
   first.preservedViewAttributes = new Map([['showRuler', '0']]);
   first.selections = [{ pane: 'bottomRight', activeCell: 'C7', sqref: 'C7' }];
   first.splitPanes = { x: 2000, y: 1200, topLeftCell: 'C4', activePane: 'bottomRight' };
+  first.charts = [
+    {
+      id: 'chart-fixture',
+      type: 'col',
+      showLegend: true,
+      series: [{ values: "'Une'!$B$2" }],
+      editable: true,
+      anchor: {
+        kind: 'oneCell',
+        from: { col: 4, row: 1, colOff: 0, rowOff: 0 },
+        ext: { cx: 5_400_000, cy: 2_700_000 },
+      },
+    },
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

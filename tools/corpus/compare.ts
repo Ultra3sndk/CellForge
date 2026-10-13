@@ -287,6 +287,23 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('tabColor'), detail: `${describe(left.tabColor)} became ${describe(right.tabColor)}` });
   }
 
+  const chartsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.charts ?? []).map((chart) => ({
+        type: chart.type,
+        title: chart.title,
+        showLegend: chart.showLegend,
+        legendPosition: chart.legendPosition,
+        editable: chart.editable,
+        series: chart.series,
+        anchor: chart.anchor,
+        rawXml: chart.rawXml,
+      })),
+    );
+  if (chartsOf(left) !== chartsOf(right)) {
+    into.push({ where: where('charts'), detail: `${chartsOf(left)} became ${chartsOf(right)}` });
+  }
+
   // The elements carried verbatim are compared by what their references *mean*,
   // not by the relationship ids they use: those ids are internal names, and a
   // save renames them on purpose so they cannot collide with the writer's own.

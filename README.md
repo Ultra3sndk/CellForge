@@ -10,22 +10,24 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > traits, bordure diagonale, remplissages à motif, alignements exotiques, rotation
 > de texte — les regroupements de lignes et de colonnes, la mise en forme
 > conditionnelle, la validation de données et la protection sont écrits et relus
-> par une couche OOXML maison ; les parties que l'écrivain ne sait pas produire —
-> graphiques, images, dessins, tableaux structurés, commentaires, tableaux croisés
-> dynamiques, liaisons externes — sont recopiées à l'octet près avec les relations
-> qui les nomment. Le tout est vérifié par deux lecteurs indépendants. Les phases
-> restantes sont décrites dans `docs/ROADMAP.md`.
+> par une couche OOXML maison. Les **graphiques** (histogramme, barres, lignes,
+> secteurs, anneau, aires, nuage de points) se créent et s'éditent depuis une plage
+> sélectionnée, s'affichent dans la grille, et s'enregistrent en vrais DrawingML
+> Excel ; les types non supportés d'un fichier importé restent recopiés à l'octet
+> près. Images, dessins hors graphiques, tableaux structurés, commentaires,
+> tableaux croisés et liaisons externes restent transportés tels quels. Le tout
+> est vérifié par openpyxl et le harnais LibreOffice. Les phases restantes sont
+> décrites dans `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »
 
 Personne ne l'est, pas même LibreOffice après vingt-cinq ans. « Compatible » n'est
 pas une affirmation mais une **mesure** : ce dépôt produit cette mesure
 (`@cellforge/xlsx-io` renvoie un `CompatibilityReport` à chaque lecture et à
-chaque écriture) au lieu de la promettre. Le périmètre visé est le **niveau N1** :
-fichiers `.xlsx` du quotidien — valeurs, formules usuelles, formats numériques,
-mise en forme, fusions, volets figés, noms définis — sans macros, tableaux croisés
-ni graphiques ; ces derniers sont **détectés et signalés** plutôt que perdus en
-silence.
+chaque écriture) au lieu de la promettre. Le périmètre visé est le **niveau N1**
+étendu aux graphiques courants : valeurs, formules usuelles, formats numériques,
+mise en forme, fusions, volets figés, noms définis, graphiques DrawingML
+éditables — sans macros ni tableaux croisés.
 
 ## Démarrer
 
