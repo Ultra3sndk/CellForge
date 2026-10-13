@@ -48,6 +48,8 @@ export { readableArchive } from './library-repairs.js';
 
 export { applyCharts, extractCharts, workbookHasCharts } from './charts.js';
 
+export { applyPivots, extractPivots, workbookHasPivots } from './pivots.js';
+
 export {
   decorationPlan,
   structurePlan,

@@ -567,6 +567,17 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
       },
     }));
   }
+  // Pivot tables are not drawn by Univer's snapshot; they must survive a grid
+  // round trip the same way charts and preserved relationships do.
+  if (source.pivots !== undefined) {
+    target.pivots = source.pivots.map((pivot) => ({
+      ...pivot,
+      rowFields: [...pivot.rowFields],
+      colFields: [...pivot.colFields],
+      pageFields: [...pivot.pageFields],
+      dataFields: pivot.dataFields.map((field) => ({ ...field })),
+    }));
+  }
 }
 
 /**

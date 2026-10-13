@@ -162,6 +162,22 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  pivots: (sheet) => {
+    sheet.pivots = [
+      {
+        id: 'pivot-broken',
+        name: 'PivotBroken',
+        cacheId: 99,
+        sourceRef: 'A1:B2',
+        location: 'F1',
+        rowFields: ['A'],
+        colFields: [],
+        pageFields: [],
+        dataFields: [{ name: 'B', aggregation: 'sum' }],
+        editable: true,
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -258,6 +274,20 @@ function completeWorkbook(): WorkbookModel {
         from: { col: 4, row: 1, colOff: 0, rowOff: 0 },
         ext: { cx: 5_400_000, cy: 2_700_000 },
       },
+    },
+  ];
+  first.pivots = [
+    {
+      id: 'pivot-fixture',
+      name: 'PivotFixture',
+      cacheId: 1,
+      sourceRef: "'Une'!$A$1:$B$2",
+      location: 'F1',
+      rowFields: ['texte'],
+      colFields: [],
+      pageFields: [],
+      dataFields: [{ name: 'Field2', aggregation: 'sum' }],
+      editable: true,
     },
   ];
 

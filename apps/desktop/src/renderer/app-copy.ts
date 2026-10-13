@@ -43,7 +43,7 @@ const FRENCH: AppCopy = {
   reportLosses: {
     charts: 'Les graphiques sont lus et réécrits (DrawingML) ; les types non supportés sont conservés à l’identique.',
     pivotTables:
-      'Les tableaux croisés dynamiques ne sont pas réécrits : la table et son cache sont conservés et nommés par le fichier.',
+      'Les tableaux croisés dynamiques sont lus et réécrits (pivotTable / pivotCache) ; les tables importées non remodelables sont conservées à l’identique.',
     images: 'Les images sont conservées telles quelles.',
     macros:
       'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
@@ -87,7 +87,8 @@ const FRENCH: AppCopy = {
 const ENGLISH: AppCopy = {
   reportLosses: {
     charts: 'Charts are read and rewritten (DrawingML); unsupported kinds are kept byte for byte.',
-    pivotTables: 'Pivot tables are not rewritten: the table and its cache are kept and named by the file.',
+    pivotTables:
+      'Pivot tables are read and rewritten (pivotTable / pivotCache); imported tables that cannot be reshaped are kept byte for byte.',
     images: 'Images are kept as they are.',
     macros:
       'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',

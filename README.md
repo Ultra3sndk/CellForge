@@ -3,21 +3,23 @@
 Tableur desktop pour **Windows 11, macOS et Linux**, avec import/export `.xlsx`
 fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est perdu.
 
-> État : **phases 2 et 4 livrées, phase 3 en cours**. L'application démarre, ouvre,
-> édite et réenregistre des `.xlsx` avec sa barre d'outils de mise en forme, sa
-> poignée de recopie et son presse-papiers compatible Excel ; elle importe et
-> exporte aussi des CSV. Les styles que `xlsx-format` refuse — bordures de tous les
-> traits, bordure diagonale, remplissages à motif, alignements exotiques, rotation
-> de texte — les regroupements de lignes et de colonnes, la mise en forme
-> conditionnelle, la validation de données et la protection sont écrits et relus
-> par une couche OOXML maison. Les **graphiques** (histogramme, barres, lignes,
-> secteurs, anneau, aires, nuage de points) se créent et s'éditent depuis une plage
-> sélectionnée, s'affichent dans la grille, et s'enregistrent en vrais DrawingML
-> Excel ; les types non supportés d'un fichier importé restent recopiés à l'octet
-> près. Images, dessins hors graphiques, tableaux structurés, commentaires,
-> tableaux croisés et liaisons externes restent transportés tels quels. Le tout
-> est vérifié par openpyxl et le harnais LibreOffice. Les phases restantes sont
-> décrites dans `docs/ROADMAP.md`.
+> État : **phases 2 et 4 livrées, phase 3 en cours** — parité Excel/LibreOffice
+> hors macros VBA, par lots. L'application démarre, ouvre, édite et réenregistre
+> des `.xlsx` avec sa barre d'outils de mise en forme, sa poignée de recopie et
+> son presse-papiers compatible Excel ; elle importe et exporte aussi des CSV.
+> Les styles que `xlsx-format` refuse — bordures de tous les traits, bordure
+> diagonale, remplissages à motif, alignements exotiques, rotation de texte — les
+> regroupements de lignes et de colonnes, la mise en forme conditionnelle, la
+> validation de données et la protection sont écrits et relus par une couche
+> OOXML maison. Les **graphiques** (histogramme, barres, lignes, secteurs, anneau,
+> aires, nuage de points) et les **tableaux croisés dynamiques** (création depuis
+> une plage, champs lignes/colonnes/valeurs/filtres, agrégations, actualisation)
+> se créent et s'enregistrent en vrais parties Excel ; les TCD importés non
+> remodelables restent recopiés à l'octet près. Images, dessins hors graphiques,
+> tableaux structurés, commentaires et liaisons externes restent transportés tels
+> quels (lots suivants). L'édition collaborative temps réel est **hors périmètre**
+> (documentée seulement). Le tout est vérifié par openpyxl et le harnais
+> LibreOffice. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »
 

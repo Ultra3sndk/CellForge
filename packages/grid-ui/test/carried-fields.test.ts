@@ -19,6 +19,7 @@ import {
   addSheet,
   createChart,
   createEmptyWorkbook,
+  createPivotTable,
   parseRange,
   resolveStyle,
   setCellValue,
@@ -70,6 +71,7 @@ const SHEET_FIELDS = [
   'selections',
   'splitPanes',
   'charts',
+  'pivots',
 ] as const;
 
 /** Every field of a workbook. */
@@ -144,6 +146,17 @@ function completeWorkbook(): WorkbookModel {
   setCellValue(first, 'A2', 1);
   setCellValue(first, 'A3', 2);
   first.charts = [createChart(first, { type: 'col', title: 'Histo', dataRange: 'A2:A3' })];
+  setCellValue(first, 'B1', 'Val');
+  setCellValue(first, 'B2', 10);
+  setCellValue(first, 'B3', 20);
+  first.pivots = [
+    createPivotTable(workbook, first, {
+      sourceRange: 'A1:B3',
+      rowFields: ['texte'],
+      dataFields: ['Val'],
+      location: 'F1',
+    }),
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);

@@ -24,6 +24,7 @@ import {
 import { read } from 'xlsx-format';
 
 import { extractCharts } from './charts.js';
+import { extractPivots } from './pivots.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
@@ -137,6 +138,9 @@ export async function readWorkbook(
   // Charts are lifted out of the carried parts so the grid can show and edit
   // them; unsupported kinds keep their DrawingML verbatim on the model.
   extractCharts(model);
+  // Pivot tables and their caches are lifted the same way: editable ones are
+  // regenerated on save; imported ones keep their parts on the model.
+  extractPivots(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }

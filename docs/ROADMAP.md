@@ -1,8 +1,29 @@
 # Feuille de route
 
-Périmètre visé : **N1** — fichiers `.xlsx` du quotidien, mono-utilisateur, trois OS.
-Les niveaux supérieurs (N2 : tableaux dynamiques et pivots éditables ; N3 :
-macros et rendu identique) sont hors de cette trajectoire.
+Périmètre visé : **N1** étendu — fichiers `.xlsx` du quotidien, mono-utilisateur,
+trois OS, plus la parité Excel/LibreOffice hors macros VBA (lots ci-dessous).
+L'**édition collaborative en temps réel** est hors périmètre (documentée seulement).
+Les macros VBA restent exclues par décision.
+
+## Parité Excel / LibreOffice (hors VBA)
+
+- [x] **Lot 1 — Tableaux croisés dynamiques** : création depuis une plage, champs
+      lignes / colonnes / valeurs / filtres, agrégations, actualisation, I/O
+      `pivotTable` / `pivotCache` relue par Excel, LibreOffice et openpyxl.
+      Première version utile : modèle + I/O + refresh ; pas encore de boîte de
+      dialogue dédiée dans l'UI (les pivots traversent la grille). Reste :
+      filtres page avec items sélectionnés, UI d'insertion, caches partagés
+      multi-TCD plus riches.
+- [ ] **Lot 2 — Tableaux structurés** : création, style, ligne de total, références structurées.
+- [ ] **Lot 3 — Commentaires et notes** : création, édition, suppression, affichage.
+- [ ] **Lot 4 — Images et formes** : insertion, déplacement, redimensionnement, suppression.
+- [ ] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D**.
+- [ ] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice, couleurs de thème.
+- [ ] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE, XLOOKUP, LET, LAMBDA) + débordement.
+- [ ] **Lot 8 — Liaisons vers d'autres classeurs** : lecture, mise à jour, conservation.
+- [ ] **Lot 9 — Solveur et valeur cible**.
+- [ ] **Lot 10 — Import type Power Query** : CSV, JSON, web, étapes simples.
+- [ ] **Lot 11 — Mise en page et impression** : aperçu, zone d'impression, en-têtes/pieds, export PDF.
 
 ## Phase 0 — Socle ✅
 

@@ -19,6 +19,7 @@ import {
 } from './address.js';
 import { createStyleTable, internStyle } from './styles.js';
 import { cloneChart } from './charts.js';
+import { clonePivot } from './pivots.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -553,6 +554,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     }
     if (sheet.charts !== undefined) {
       copy.charts = sheet.charts.map((chart) => cloneChart(chart));
+    }
+    if (sheet.pivots !== undefined) {
+      copy.pivots = sheet.pivots.map((pivot) => clonePivot(pivot));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };

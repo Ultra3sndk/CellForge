@@ -21,6 +21,7 @@ import {
 import { write } from 'xlsx-format';
 
 import { applyCharts, workbookHasCharts } from './charts.js';
+import { applyPivots, workbookHasPivots } from './pivots.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import {
@@ -127,9 +128,12 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     fullRecalculation: true,
   });
   const base = patched ?? written;
-  // Charts are written after the hybrid patches: they need a complete package
-  // (content types, sheet parts, relationships) to hang DrawingML onto.
-  if (workbookHasCharts(model)) return applyCharts(base, model);
+  // Charts and pivots are written after the hybrid patches: they need a complete
+  // package (content types, sheet parts, relationships) to hang onto.
+  let output = base;
+  if (workbookHasCharts(model)) output = applyCharts(output, model);
+  if (workbookHasPivots(model)) output = applyPivots(output, model);
+  if (workbookHasCharts(model) || workbookHasPivots(model)) return output;
   if (patched !== undefined) return patched;
 
   // A patch that could not be applied is the one failure that must not pass in

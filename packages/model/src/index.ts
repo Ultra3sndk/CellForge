@@ -93,6 +93,21 @@ export {
 } from './charts.js';
 
 export {
+  addPivot,
+  aggregatePivotValues,
+  clonePivot,
+  createPivotTable,
+  nextPivotCacheId,
+  nextPivotId,
+  parsePivotSourceRange,
+  pivotFieldNames,
+  refreshPivot,
+  removePivot,
+  resolvePivotSourceSheet,
+  updatePivot,
+} from './pivots.js';
+
+export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
   type BorderEdgeModel,
@@ -107,6 +122,9 @@ export {
   type ChartSeriesModel,
   type ChartType,
   type DateSystem,
+  type PivotAggregation,
+  type PivotDataFieldModel,
+  type PivotTableModel,
   type DefinedNameModel,
   type DocumentPropsModel,
   type ErrorValue,

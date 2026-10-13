@@ -319,6 +319,14 @@ export interface SheetModel {
    * so the grid can show every chart as a movable object.
    */
   charts?: ChartModel[];
+  /**
+   * Pivot tables on this sheet.
+   *
+   * Editable ones are created or reshaped here and written as real
+   * `pivotTable` / `pivotCache` parts. Imported tables that this application
+   * does not reshape keep their parts verbatim on the model.
+   */
+  pivots?: PivotTableModel[];
 }
 
 /**
@@ -368,6 +376,64 @@ export interface ChartAnchorModel {
   to?: ChartAnchorPoint;
   /** Extent in EMU, present for `oneCell` anchors. */
   ext?: { cx: number; cy: number };
+}
+
+/** Aggregation Excel accepts on a pivot data field. */
+export type PivotAggregation =
+  | 'sum'
+  | 'count'
+  | 'average'
+  | 'max'
+  | 'min'
+  | 'product'
+  | 'countNums'
+  | 'stdDev'
+  | 'stdDevp'
+  | 'var'
+  | 'varp';
+
+/** One data field of a pivot table. */
+export interface PivotDataFieldModel {
+  /** Source column header. */
+  name: string;
+  aggregation: PivotAggregation;
+  /** Caption shown in the pivot layout; defaults to a localized aggregation label. */
+  caption?: string;
+}
+
+/** One pivot table on a worksheet. */
+export interface PivotTableModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Display name written as `name` on `<pivotTableDefinition>`. */
+  name: string;
+  /** Cache identifier shared with `workbook.xml` `<pivotCache cacheId="…">`. */
+  cacheId: number;
+  /**
+   * Source range in A1, optionally sheet-qualified (`Sheet1!$A$1:$D$20`).
+   *
+   * The first row is the header row that names the fields.
+   */
+  sourceRef: string;
+  /** Top-left of the pivot layout in A1 on this sheet. */
+  location: string;
+  rowFields: string[];
+  colFields: string[];
+  pageFields: string[];
+  dataFields: PivotDataFieldModel[];
+  /**
+   * Whether the layout is one this application edits.
+   *
+   * When false, the OOXML parts on {@link PivotTableModel.rawXml} and the cache
+   * companions are written back unchanged.
+   */
+  editable: boolean;
+  /** Pivot table definition kept verbatim for imported tables. */
+  rawXml?: string;
+  /** Cache definition kept verbatim when present. */
+  rawCacheDefinitionXml?: string;
+  /** Cache records kept verbatim when present. */
+  rawCacheRecordsXml?: string;
 }
 
 /** One chart on a worksheet. */
