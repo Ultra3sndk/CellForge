@@ -136,11 +136,13 @@ entièrement.
       un Mac qui peut ouvrir le fichier. Comparaison : tolérance 1e-9, égalité
       stricte texte/erreurs — voir aussi LibreOffice ci-dessous.
 - [x] **Contrôle croisé LibreOffice headless (local)** : `tools/libreoffice/`
-      (`soffice --headless --convert-to xlsx`, comparaison de valeurs). Pas de CI
-      distante (décision du 13 octobre 2026). LibreOffice absent sur ce poste :
-      le harnais est prêt, les tests de comparaison tournent, le passage
-      différentiel se saute jusqu'à installation (`CELLFORGE_SOFFICE` ou
-      `/Applications/LibreOffice.app/...`).
+      (`soffice --headless --convert-to xlsx`, comparaison de valeurs 1e-9).
+      Localisateur : `CELLFORGE_SOFFICE`, puis `~/Applications/...` et
+      `/Applications/LibreOffice.app/...`, puis `PATH`. Pas de CI distante
+      (décision du 13 octobre 2026). **Exécuté le 13 octobre 2026** sur la
+      matrice (8) + `fixtures/private/` (21) avec LibreOffice 26.8.1 : voir
+      `AUDITS/finish-2026-10-13.md` et `tools/libreoffice/README.md` (écarts LO
+      documentés ; bug CellForge CRLF→`_x000d_` corrigé).
 - [x] **Harnais de corpus** (`tools/corpus/`) : prend un classeur, le réenregistre
       **trois fois**, et exige qu'un fichier dont le rapport n'annonçait aucune
       perte n'ait pas changé d'un iota. Les différences qu'aucun avertissement ne
@@ -823,3 +825,5 @@ Un audit qualité et sécurité a été déposé dans [`AUDITS/`](../AUDITS/)
 ([`audit-cellforge-2026-10-13.md`](../AUDITS/audit-cellforge-2026-10-13.md)) ;
 les correctifs associés sont consignés dans
 [`AUDITS/fixes-2026-10-13.md`](../AUDITS/fixes-2026-10-13.md).
+Le finish de roadmap, dont le **différentiel LibreOffice exécuté** sur le corpus
+privé, est dans [`AUDITS/finish-2026-10-13.md`](../AUDITS/finish-2026-10-13.md).

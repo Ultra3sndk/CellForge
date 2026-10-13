@@ -126,10 +126,10 @@ maintenant les trois tours.
 
 **LibreOffice headless (contrôle différentiel local).** `tools/libreoffice/`
 réenregistre un classeur via `soffice --headless --convert-to xlsx` et compare
-les valeurs (tolérance `1e-9`). Absent sur ce poste en octobre 2026 : la suite
-saute le passage différentiel et documente l'absence ; dès que LibreOffice est
-installé (ou `CELLFORGE_SOFFICE` pointé), `pnpm verify:libreoffice` l'exerce.
-Ce n'est **pas** de la CI distante.
+les valeurs (tolérance `1e-9`), y compris sur `fixtures/private/`. Localisateur :
+`CELLFORGE_SOFFICE`, puis `~/Applications` / `/Applications` (macOS), puis
+`PATH`. Sans binaire, le passage se saute ; avec LibreOffice,
+`pnpm verify:libreoffice` l'exerce. Ce n'est **pas** de la CI distante.
 
 **Le contrôle avec le vrai Excel.** openpyxl n'est pas Excel. Le harnais existe
 (`tools/excel/`) avec deux scripts jumeaux — PowerShell/COM pour Windows,
