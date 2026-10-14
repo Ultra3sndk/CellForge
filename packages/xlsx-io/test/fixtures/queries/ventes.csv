@@ -1,0 +1,6 @@
+Région;Produit;Quantité;Prix;Actif
+Nord;Café;12;3,50;vrai
+Sud;Thé;5;2,25;faux
+Nord;Chocolat;7;4,00;vrai
+Est;Café;;3,50;vrai
+Sud;Café;20;3,40;vrai

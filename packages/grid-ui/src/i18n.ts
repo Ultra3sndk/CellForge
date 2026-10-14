@@ -78,6 +78,11 @@ export interface GridCopy {
   chartTypeDoughnut: string;
   chartTypeArea: string;
   chartTypeScatter: string;
+  chartTypeRadar: string;
+  chartTypeBubble: string;
+  chartTypeSurface: string;
+  chart3D: string;
+  chartRadarFilled: string;
   chartNeedSelection: string;
 }
 
@@ -145,6 +150,11 @@ const FRENCH: GridCopy = {
   chartTypeDoughnut: 'Anneau',
   chartTypeArea: 'Aires',
   chartTypeScatter: 'Nuage de points',
+  chartTypeRadar: 'Radar',
+  chartTypeBubble: 'Bulles',
+  chartTypeSurface: 'Surface',
+  chart3D: 'Rendu 3D',
+  chartRadarFilled: 'Radar rempli',
   chartNeedSelection: 'Sélectionnez une plage de données avant d’insérer un graphique.',
 };
 
@@ -211,6 +221,11 @@ const ENGLISH: GridCopy = {
   chartTypeDoughnut: 'Doughnut',
   chartTypeArea: 'Area',
   chartTypeScatter: 'Scatter',
+  chartTypeRadar: 'Radar',
+  chartTypeBubble: 'Bubble',
+  chartTypeSurface: 'Surface',
+  chart3D: '3D rendering',
+  chartRadarFilled: 'Filled radar',
   chartNeedSelection: 'Select a data range before inserting a chart.',
 };
 

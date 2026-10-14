@@ -5,12 +5,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  EDITABLE_CHART_TYPES,
   addChart,
+  cloneChart,
   createChart,
   createEmptyWorkbook,
+  defaultView3D,
   removeChart,
   seriesFromRange,
   setCellValue,
+  supportsView3D,
   updateChart,
 } from '../src/index.js';
 import { parseRange } from '../src/address.js';
@@ -71,5 +75,82 @@ describe('createChart / update / remove', () => {
 
     expect(removeChart(sheet, chart.id)).toBe(true);
     expect(sheet.charts).toBeUndefined();
+  });
+});
+
+describe('radar, bubble, surface and 3D', () => {
+  function bubbleSheet() {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'S' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 'X');
+    setCellValue(sheet, 'B1', 'Y1');
+    setCellValue(sheet, 'C1', 'Size1');
+    setCellValue(sheet, 'D1', 'Y2');
+    setCellValue(sheet, 'A2', 1);
+    setCellValue(sheet, 'B2', 2);
+    setCellValue(sheet, 'C2', 3);
+    setCellValue(sheet, 'D2', 4);
+    setCellValue(sheet, 'A3', 2);
+    setCellValue(sheet, 'B3', 5);
+    setCellValue(sheet, 'C3', 6);
+    setCellValue(sheet, 'D3', 7);
+    return sheet;
+  }
+
+  it('offers the new kinds for creation', () => {
+    expect(EDITABLE_CHART_TYPES).toEqual(expect.arrayContaining(['radar', 'bubble', 'surface']));
+  });
+
+  it('reads bubbles as X, then (Y, size) pairs', () => {
+    const sheet = bubbleSheet();
+    const series = seriesFromRange(sheet, parseRange('A1:D3')!, 'bubble');
+    expect(series).toHaveLength(2);
+    expect(series[0]).toEqual({
+      title: 'Y1',
+      xValues: 'S!$A$2:$A$3',
+      values: 'S!$B$2:$B$3',
+      sizes: 'S!$C$2:$C$3',
+    });
+    // A trailing Y without a size column reuses itself as the size.
+    expect(series[1]!.values).toBe('S!$D$2:$D$3');
+    expect(series[1]!.sizes).toBe('S!$D$2:$D$3');
+  });
+
+  it('reads radar and surface like a category chart', () => {
+    const sheet = bubbleSheet();
+    for (const type of ['radar', 'surface'] as const) {
+      const series = seriesFromRange(sheet, parseRange('A1:C3')!, type);
+      expect(series.map((entry) => entry.title)).toEqual(['Y1', 'Size1']);
+      expect(series[0]!.categories).toBe('S!$A$2:$A$3');
+    }
+  });
+
+  it('knows which kinds have a 3D variant', () => {
+    for (const type of ['col', 'bar', 'line', 'area', 'pie', 'surface'] as const) {
+      expect(supportsView3D(type)).toBe(true);
+    }
+    for (const type of ['doughnut', 'scatter', 'radar', 'bubble'] as const) {
+      expect(supportsView3D(type)).toBe(false);
+    }
+  });
+
+  it('creates 3D charts only where a 3D variant exists', () => {
+    const sheet = bubbleSheet();
+    const three = createChart(sheet, { type: 'col', dataRange: 'A1:C3', view3D: true });
+    expect(three.view3D).toEqual(defaultView3D('col'));
+    expect(createChart(sheet, { type: 'scatter', dataRange: 'A1:C3', view3D: true }).view3D).toBeUndefined();
+    expect(createChart(sheet, { type: 'col', dataRange: 'A1:C3', view3D: false }).view3D).toBeUndefined();
+    const custom = createChart(sheet, { type: 'pie', dataRange: 'A1:B3', view3D: { rotX: 40 } });
+    expect(custom.view3D).toEqual({ rotX: 40 });
+  });
+
+  it('flags a filled radar and clones the camera independently', () => {
+    const sheet = bubbleSheet();
+    const radar = createChart(sheet, { type: 'radar', dataRange: 'A1:C3', radarFilled: true });
+    expect(radar.radarFilled).toBe(true);
+    const chart = createChart(sheet, { type: 'surface', dataRange: 'A1:C3', view3D: true });
+    const copy = cloneChart(chart);
+    copy.view3D!.rotX = 80;
+    expect(chart.view3D!.rotX).toBe(defaultView3D('surface').rotX);
   });
 });

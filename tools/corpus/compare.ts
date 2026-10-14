@@ -19,6 +19,7 @@
  */
 
 import {
+  DEFAULT_COMMENT_SIZE,
   normalizeRange,
   resolveStyle,
   styleKey,
@@ -287,6 +288,21 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('tabColor'), detail: `${describe(left.tabColor)} became ${describe(right.tabColor)}` });
   }
 
+  // How the sheet prints, compared by meaning: keys in a fixed order, so a file that
+  // states the same attributes in another order is not reported as a change.
+  // A relationship id (`r:id` of the printer settings) is renumbered by the writer: its
+  // presence is compared, not its spelling — the relationship itself is compared elsewhere.
+  const stable = (value: unknown): string =>
+    JSON.stringify(value, (key, entry: unknown) => {
+      if (key === 'r:id') return '<relationship>';
+      return entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+        ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
+        : entry;
+    });
+  if (stable(left.pageSetup) !== stable(right.pageSetup)) {
+    into.push({ where: where('pageSetup'), detail: `${stable(left.pageSetup)} became ${stable(right.pageSetup)}` });
+  }
+
   const chartsOf = (sheet: SheetModel): string =>
     JSON.stringify(
       (sheet.charts ?? []).map((chart) => ({
@@ -296,12 +312,110 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
         legendPosition: chart.legendPosition,
         editable: chart.editable,
         series: chart.series,
+        view3D: chart.view3D,
+        radarFilled: chart.radarFilled,
         anchor: chart.anchor,
         rawXml: chart.rawXml,
       })),
     );
   if (chartsOf(left) !== chartsOf(right)) {
     into.push({ where: where('charts'), detail: `${chartsOf(left)} became ${chartsOf(right)}` });
+  }
+
+  const pivotsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.pivots ?? []).map((pivot) => ({
+        name: pivot.name,
+        cacheId: pivot.cacheId,
+        sourceRef: pivot.sourceRef,
+        location: pivot.location,
+        rowFields: pivot.rowFields,
+        colFields: pivot.colFields,
+        pageFields: pivot.pageFields,
+        dataFields: pivot.dataFields,
+        editable: pivot.editable,
+        rawXml: pivot.rawXml,
+        rawCacheDefinitionXml: pivot.rawCacheDefinitionXml,
+        rawCacheRecordsXml: pivot.rawCacheRecordsXml,
+      })),
+    );
+  if (pivotsOf(left) !== pivotsOf(right)) {
+    into.push({ where: where('pivots'), detail: `${pivotsOf(left)} became ${pivotsOf(right)}` });
+  }
+
+  const tablesOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.tables ?? []).map((table) => ({
+        name: table.name,
+        ref: table.ref,
+        columns: table.columns,
+        headerRow: table.headerRow,
+        totalsRow: table.totalsRow,
+        styleName: table.styleName ?? '',
+        showFirstColumn: table.showFirstColumn === true,
+        showLastColumn: table.showLastColumn === true,
+        showRowStripes: table.showRowStripes !== false,
+        showColumnStripes: table.showColumnStripes === true,
+        autoFilter: table.autoFilter !== false,
+      })),
+    );
+  if (tablesOf(left) !== tablesOf(right)) {
+    into.push({ where: where('tables'), detail: `${tablesOf(left)} became ${tablesOf(right)}` });
+  }
+
+  const commentsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      [...(sheet.comments ?? [])]
+        .map((comment) => ({
+          ref: comment.ref,
+          author: comment.author ?? '',
+          text: comment.text,
+          visible: comment.visible === true,
+          width: comment.width ?? DEFAULT_COMMENT_SIZE.width,
+          height: comment.height ?? DEFAULT_COMMENT_SIZE.height,
+        }))
+        .sort((a, b) => a.ref.localeCompare(b.ref)),
+    );
+  if (commentsOf(left) !== commentsOf(right)) {
+    into.push({ where: where('comments'), detail: `${commentsOf(left)} became ${commentsOf(right)}` });
+  }
+
+  const drawingsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.drawings ?? []).map((drawing) => ({
+        kind: drawing.kind,
+        name: drawing.name,
+        description: drawing.description ?? '',
+        // Spelled out field by field: the order of keys must not matter.
+        anchor: {
+          kind: drawing.anchor.kind,
+          from: [drawing.anchor.from.col, drawing.anchor.from.row, drawing.anchor.from.colOff, drawing.anchor.from.rowOff],
+          to:
+            drawing.anchor.to === undefined
+              ? null
+              : [drawing.anchor.to.col, drawing.anchor.to.row, drawing.anchor.to.colOff, drawing.anchor.to.rowOff],
+          ext: drawing.anchor.ext === undefined ? null : [drawing.anchor.ext.cx, drawing.anchor.ext.cy],
+        },
+        // A picture is compared by what it holds: format, size and a hash of its
+        // bytes, so a re-encoded or truncated picture is not mistaken for the same one.
+        image:
+          drawing.image === undefined
+            ? null
+            : { format: drawing.image.format, bytes: drawing.image.data.length, hash: fingerprint(drawing.image.data) },
+        shape:
+          drawing.shape === undefined
+            ? null
+            : {
+                preset: drawing.shape.preset,
+                fill: drawing.shape.fill ?? '',
+                line: drawing.shape.line ?? '',
+                lineWidth: drawing.shape.lineWidth ?? 0,
+                text: drawing.shape.text ?? '',
+              },
+      })),
+    );
+  if (drawingsOf(left) !== drawingsOf(right)) {
+    into.push({ where: where('drawings'), detail: `${drawingsOf(left)} became ${drawingsOf(right)}` });
   }
 
   // The elements carried verbatim are compared by what their references *mean*,
@@ -478,6 +592,49 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
     });
   }
 
+  // Links to other workbooks, compared by what they mean: where they point, which
+  // sheets they list and the values they cache. The carried original is not
+  // compared — it is a fidelity device, not content.
+  const linksOf = (model: WorkbookModel): string =>
+    JSON.stringify(
+      (model.externalLinks ?? []).map((link) => ({
+        target: link.target,
+        sheetNames: link.sheetNames,
+        cache: link.cache.map((sheet) => ({
+          sheet: sheet.sheet,
+          refreshError: sheet.refreshError === true,
+          cells: [...sheet.cells].sort((a, b) => a.ref.localeCompare(b.ref)),
+        })),
+        definedNames: link.definedNames ?? [],
+      })),
+    );
+  if (linksOf(left) !== linksOf(right)) {
+    into.push({ where: 'workbook (externalLinks)', detail: `${linksOf(left)} became ${linksOf(right)}` });
+  }
+
+  // Saved imports, compared by definition: source, steps, destination, and what the
+  // last load wrote. Order matters (it is the order they are listed in).
+  const queriesOf = (model: WorkbookModel): string => JSON.stringify(model.queries ?? []);
+  if (queriesOf(left) !== queriesOf(right)) {
+    into.push({ where: 'workbook (queries)', detail: `${queriesOf(left)} became ${queriesOf(right)}` });
+  }
+
+  // The theme's colours: a themed colour is stored as a slot number, so a palette
+  // that changed between the two reads recolours every cell that uses it without a
+  // single style differing. Compared only when the first read found one — the
+  // writer states the default theme by itself, so a file that had none would
+  // otherwise report a gain.
+  if (left.themePalette !== undefined) {
+    const returned = right.themePalette ?? [];
+    left.themePalette.forEach((color, slot) => {
+      if (returned[slot] === color) return;
+      into.push({
+        where: 'workbook (themePalette)',
+        detail: `theme colour ${slot} was ${color} and came back ${returned[slot] ?? 'absent'}`,
+      });
+    });
+  }
+
   const beforeRelationships = new Set((left.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   const afterRelationships = new Set((right.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   for (const target of beforeRelationships) {
@@ -529,4 +686,19 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   }
 
   return into;
+}
+
+/**
+ * Hashes bytes (FNV-1a, 32 bits) so two pictures can be compared without keeping both.
+ *
+ * @param data Bytes to hash.
+ * @returns Eight hex digits.
+ */
+function fingerprint(data: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (const byte of data) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
 }

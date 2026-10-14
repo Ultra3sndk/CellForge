@@ -9,8 +9,10 @@
 
 import {
   applyStyleToRange,
+  addDrawing,
   cloneWorkbook,
   createEmptyWorkbook,
+  createImage,
   parseRange,
   setCellValue,
   type WorkbookModel,
@@ -177,5 +179,27 @@ describe('comparing two workbooks', () => {
     expect(differencesAfter((workbook) => {
       workbook.sheets = [];
     })).toContainEqual(expect.stringContaining('1 sheets became 0'));
+  });
+});
+
+describe('comparing pictures', () => {
+  const header = (width: number): Uint8Array => {
+    const data = new Uint8Array(40);
+    data.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(data.buffer).setUint32(16, width);
+    new DataView(data.buffer).setUint32(20, 10);
+    return data;
+  };
+
+  it('sees a picture whose bytes changed even though its format and size did not', () => {
+    const left = baseWorkbook();
+    addDrawing(left.sheets[0]!, createImage(left.sheets[0]!, { data: header(10), at: 'A1' }));
+    const right = cloneWorkbook(left);
+    expect(compareWorkbooks(left, right)).toEqual([]);
+
+    const changed = header(10);
+    changed[35] = 7;
+    right.sheets[0]!.drawings![0]!.image = { format: 'png', data: changed };
+    expect(compareWorkbooks(left, right).map((difference) => difference.where)).toContainEqual(expect.stringContaining('drawings'));
   });
 });

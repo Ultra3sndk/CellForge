@@ -17,7 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl",
+    "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl pillow",
     "verify:xlsx": "vitest run tools/xlsx-verify/test/independent-reader.test.ts",
     "verify:libreoffice": "vitest run tools/libreoffice/test",
     "checksum:release": "node scripts/checksum-release.mjs",

@@ -23,6 +23,13 @@ export interface ComputedCell {
   display: string;
   /** Formula text without its leading `=`, when the cell holds one. */
   formula?: string;
+  /**
+   * Range the formula in this cell spilled into, in A1 text (`C1:C3`), including the
+   * cell itself. Present on the anchor of a dynamic array result only.
+   */
+  spill?: string;
+  /** Anchor of the spill this cell was filled by, on a cell that holds no formula of its own. */
+  spilledFrom?: CellKey;
 }
 
 /** One cell that changed and must be recalculated. */

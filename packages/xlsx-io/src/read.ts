@@ -24,8 +24,15 @@ import {
 import { read } from 'xlsx-format';
 
 import { extractCharts } from './charts.js';
+import { extractPivots } from './pivots.js';
+import { extractTables } from './tables.js';
+import { extractExternalLinks } from './external-links.js';
+import { extractQueries } from './queries.js';
+import { extractComments } from './comments.js';
+import { extractDrawings } from './drawings.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
+import { fromFileFormula } from './formula-names.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
 import { normalizeSpreadsheetNewlines } from './xml-text.js';
 import {
@@ -137,6 +144,20 @@ export async function readWorkbook(
   // Charts are lifted out of the carried parts so the grid can show and edit
   // them; unsupported kinds keep their DrawingML verbatim on the model.
   extractCharts(model);
+  // Pivot tables and their caches are lifted the same way: editable ones are
+  // regenerated on save; imported ones keep their parts on the model.
+  extractPivots(model);
+  // Tables are lifted only when this application wrote them (stamped, and
+  // byte-identical once re-serialized); every other table stays carried.
+  extractTables(model);
+  // Links to other workbooks: lifted only when every one is a plain workbook link.
+  extractExternalLinks(model);
+  // Saved imports (CSV, JSON, web): lifted only from the part this application wrote.
+  extractQueries(model);
+  // Notes follow the same rule: lifted only when written by this application.
+  extractComments(model);
+  // Pictures and shapes likewise — after the charts, whose extraction leaves them the drawing.
+  extractDrawings(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }
@@ -274,7 +295,7 @@ function cellFromXlsx(
   const formula =
     source.f === undefined || source.f === ''
       ? undefined
-      : normalizeSpreadsheetNewlines(source.f);
+      : fromFileFormula(normalizeSpreadsheetNewlines(source.f));
   if (type === undefined) {
     // Excel omits `t` on a cell whose result is a number and on one that holds
     // nothing but a format, so the formula and the style decide between them.

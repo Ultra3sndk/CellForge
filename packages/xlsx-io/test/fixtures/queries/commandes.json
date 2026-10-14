@@ -1,0 +1,10 @@
+{
+  "total": 4,
+  "generated": "2026-01-15",
+  "orders": [
+    { "id": 1, "client": { "name": "Alice", "city": "Lyon" }, "amount": 120.5, "paid": true, "tags": ["a", "b"] },
+    { "id": 2, "client": { "name": "Bob", "city": "Nantes" }, "amount": 80, "paid": false },
+    { "id": 3, "client": { "name": "Chloé", "city": "Lyon" }, "amount": 45.25, "paid": true, "note": "à rappeler" },
+    { "id": 4, "client": { "name": "Dan", "city": "Lille" }, "amount": null, "paid": false }
+  ]
+}

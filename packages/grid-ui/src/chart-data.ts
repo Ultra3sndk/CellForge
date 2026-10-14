@@ -16,8 +16,10 @@ export interface ResolvedSeries {
   title: string;
   categories: string[];
   values: number[];
-  /** Scatter X values, when present. */
+  /** Scatter / bubble X values, when present. */
   xValues?: number[];
+  /** Bubble sizes, when present. */
+  sizes?: number[];
 }
 
 /**
@@ -44,6 +46,7 @@ function resolveSeries(
       ? values.map((_, offset) => String(offset + 1))
       : textValues(workbook, sheet, series.categories);
   const xValues = series.xValues === undefined ? undefined : numericValues(workbook, sheet, series.xValues);
+  const sizes = series.sizes === undefined ? undefined : numericValues(workbook, sheet, series.sizes);
   const title =
     series.title === undefined || series.title === ''
       ? `S${index + 1}`
@@ -55,6 +58,7 @@ function resolveSeries(
     categories: categories.length >= values.length ? categories : values.map((_, offset) => categories[offset] ?? String(offset + 1)),
     values,
     ...(xValues === undefined ? {} : { xValues }),
+    ...(sizes === undefined ? {} : { sizes }),
   };
 }
 

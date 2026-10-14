@@ -74,7 +74,13 @@ export interface CellModel {
   f?: string;
   /** Array formula range for legacy CSE formulas (`F` in SheetJS terms). */
   F?: string;
-  /** `true` for a dynamic-array formula, which spills from the anchor cell. */
+  /**
+   * `true` for a dynamic-array formula, which spills from the anchor cell. The
+   * anchor states its spill range in `F` (its own cell when the result is a single
+   * value), and the cells it filled hold plain values; a file writes it as an array
+   * formula marked `cm="1"`. A `D` cell without `F` is kept, but Excel reads it as an
+   * ordinary formula.
+   */
   D?: boolean;
   /** Number format code applied to this cell, for example `#,##0.00`. */
   z?: string;
@@ -85,16 +91,71 @@ export interface CellModel {
   l?: HyperlinkModel;
 }
 
+/**
+ * A colour taken from the workbook theme.
+ *
+ * Excel names it by slot rather than by value, so changing the theme recolours
+ * every cell that uses it. `theme` is the file's own index: 0 light 1, 1 dark 1,
+ * 2 light 2, 3 dark 2, 4–9 accents 1–6, 10 hyperlink, 11 followed hyperlink.
+ * Wherever a theme reference is stored, the sibling `color` / `fgColor` /
+ * `bgColor` holds the value it resolved to when it was read or set, so a view
+ * that does not know themes still draws the right colour.
+ */
+export interface ThemeColorModel {
+  /** Theme slot, 0–11. */
+  theme: number;
+  /** Lightening (positive) or darkening (negative), -1…1; absent means none. */
+  tint?: number;
+}
+
+/** Underline styles beyond the single line `FontModel.underline` states. */
+export type UnderlineStyle = 'double' | 'singleAccounting' | 'doubleAccounting';
+
 /** Font attributes of a style. */
 export interface FontModel {
   name?: string;
   size?: number;
   bold?: boolean;
   italic?: boolean;
+  /** Underlined; the line is single unless {@link FontModel.underlineStyle} says otherwise. */
   underline?: boolean;
+  /** Double and accounting underlines; only meaningful with `underline: true`. */
+  underlineStyle?: UnderlineStyle;
   strike?: boolean;
+  /** Superscript or subscript (`vertAlign`); absent means the text sits on the baseline. */
+  vertAlign?: 'superscript' | 'subscript';
   /** ARGB or RGB hex, for example `FFFF0000`. */
   color?: string;
+  /** Theme slot the colour comes from, when it does; `color` then holds its resolved value. */
+  colorTheme?: ThemeColorModel;
+}
+
+/** One colour stop of a gradient. */
+export interface GradientStopModel {
+  /** Position along the gradient, 0…1. */
+  position: number;
+  /** ARGB hex (the resolved value when the stop uses the theme). */
+  color?: string;
+  /** Theme slot, when the stop takes its colour from the theme. */
+  theme?: ThemeColorModel;
+}
+
+/**
+ * A gradient fill (`<gradientFill>`).
+ *
+ * A `linear` gradient runs along `degree`; a `path` gradient radiates from the
+ * rectangle `left`/`right`/`top`/`bottom` (fractions of the cell).
+ */
+export interface GradientFillModel {
+  /** `linear` when absent, as in the file. */
+  type?: 'linear' | 'path';
+  /** Angle of a linear gradient, in degrees. */
+  degree?: number;
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+  stops: GradientStopModel[];
 }
 
 /** Fill attributes of a style. */
@@ -103,6 +164,15 @@ export interface FillModel {
   pattern?: string;
   fgColor?: string;
   bgColor?: string;
+  /** Theme slot of the foreground colour, with `fgColor` as its resolved value. */
+  fgTheme?: ThemeColorModel;
+  /** Theme slot of the background colour, with `bgColor` as its resolved value. */
+  bgTheme?: ThemeColorModel;
+  /**
+   * Gradient, instead of a pattern. `fgColor` then holds the first stop, which
+   * is what a view that cannot draw gradients shows.
+   */
+  gradient?: GradientFillModel;
 }
 
 /** One side of a cell border. */
@@ -110,6 +180,8 @@ export interface BorderEdgeModel {
   /** Border line style, for example `thin`, `medium`, `dashed`. */
   style?: string;
   color?: string;
+  /** Theme slot the colour comes from; `color` holds its resolved value. */
+  colorTheme?: ThemeColorModel;
 }
 
 /** Border attributes of a style. */
@@ -319,6 +391,251 @@ export interface SheetModel {
    * so the grid can show every chart as a movable object.
    */
   charts?: ChartModel[];
+  /**
+   * Pivot tables on this sheet.
+   *
+   * Editable ones are created or reshaped here and written as real
+   * `pivotTable` / `pivotCache` parts. Imported tables that this application
+   * does not reshape keep their parts verbatim on the model.
+   */
+  pivots?: PivotTableModel[];
+  /**
+   * Structured tables (`ListObject`s) on this sheet.
+   *
+   * Only tables this application wrote — stamped and re-serializable byte for
+   * byte — are lifted here and regenerated on save. Every other table stays in
+   * the carried archive parts and is written back unchanged.
+   */
+  tables?: TableModel[];
+  /**
+   * Notes (legacy comments) attached to cells of this sheet.
+   *
+   * Only notes this application wrote — stamped and re-serializable byte for
+   * byte, with a drawing that holds nothing but their boxes — are lifted here
+   * and regenerated on save. Comments written by Excel or another tool, threaded
+   * ones included, stay in the carried parts and are written back unchanged.
+   */
+  comments?: CommentModel[];
+  /**
+   * Pictures and shapes placed on this sheet.
+   *
+   * Charts are modelled apart (`charts`) and share the sheet's drawing part with
+   * these on save. Only pictures and shapes this application wrote — stamped
+   * and re-serializable byte for byte — are lifted here; whatever Excel or
+   * another tool drew (grouped shapes, connectors, SmartArt, form controls,
+   * pictures with effects) stays in the carried drawing and its media, unchanged.
+   */
+  drawings?: DrawingObjectModel[];
+  /**
+   * How the sheet prints: orientation, paper, scale, margins, headers and footers,
+   * manual page breaks.
+   *
+   * Lifted from `pageSetup`, `pageMargins`, `printOptions`, `headerFooter`,
+   * `rowBreaks` and `colBreaks` (and `pageSetUpPr` of `sheetPr`) when the file
+   * states them in a form this model can regenerate. The print area and the rows
+   * and columns repeated on every page are defined names (`_xlnm.Print_Area`,
+   * `_xlnm.Print_Titles`) and stay in {@link WorkbookModel.definedNames}, where
+   * `getPrintArea` and `getPrintTitles` read them.
+   */
+  pageSetup?: PageSetupModel;
+}
+
+/** Paper orientation. */
+export type PageOrientation = 'portrait' | 'landscape';
+
+/** Page margins in inches, as the file states them. */
+export interface PageMarginsModel {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  /** Distance from the top edge to the header. */
+  header: number;
+  /** Distance from the bottom edge to the footer. */
+  footer: number;
+}
+
+/**
+ * Headers and footers, in Excel's code language (`&L`, `&C`, `&R`, `&P`, `&N`,
+ * `&D`, `&F`, `&A`…). The text is kept as written: `parseHeaderFooter` and
+ * `renderHeaderFooter` read it.
+ */
+export interface HeaderFooterModel {
+  oddHeader?: string;
+  oddFooter?: string;
+  evenHeader?: string;
+  evenFooter?: string;
+  firstHeader?: string;
+  firstFooter?: string;
+  /** Even pages use `evenHeader` / `evenFooter`. */
+  differentOddEven?: boolean;
+  /** The first page uses `firstHeader` / `firstFooter`. */
+  differentFirst?: boolean;
+  scaleWithDoc?: boolean;
+  alignWithMargins?: boolean;
+}
+
+/** Order the pages of a sheet that spans several are numbered in. */
+export type PageOrder = 'downThenOver' | 'overThenDown';
+
+/** Page setup of one worksheet. Every field is optional: absent means the file did not state it. */
+export interface PageSetupModel {
+  orientation?: PageOrientation;
+  /** Excel paper size code (`1` Letter, `9` A4, `8` A3, `5` Legal…). */
+  paperSize?: number;
+  /** Percentage, 10 to 400. Ignored by Excel when `fitToPage` is on. */
+  scale?: number;
+  /** Fit the print to `fitToWidth` by `fitToHeight` pages (`pageSetUpPr` of `sheetPr`). */
+  fitToPage?: boolean;
+  /** Pages across; `0` is as many as needed. */
+  fitToWidth?: number;
+  /** Pages down; `0` is as many as needed. */
+  fitToHeight?: number;
+  /** Number of the first page. */
+  firstPageNumber?: number;
+  pageOrder?: PageOrder;
+  blackAndWhite?: boolean;
+  draft?: boolean;
+  margins?: PageMarginsModel;
+  /** Print the gridlines (`printOptions gridLines`). */
+  printGridlines?: boolean;
+  /** Print the row and column headings (`printOptions headings`). */
+  printHeadings?: boolean;
+  centerHorizontally?: boolean;
+  centerVertically?: boolean;
+  headerFooter?: HeaderFooterModel;
+  /**
+   * Manual page breaks before these 0-based rows, ascending: a break before row
+   * index 20 starts a page with the 21st row (Excel's `brk id="20"`).
+   */
+  rowBreaks?: number[];
+  /** Manual page breaks before these 0-based columns, ascending. */
+  colBreaks?: number[];
+  /**
+   * `autoPageBreaks="0"` of `pageSetUpPr`: whether Excel shows automatic breaks
+   * (`false` hides them).
+   */
+  autoPageBreaks?: boolean;
+  /**
+   * Attributes of `<pageSetup>` this model does not interpret (`horizontalDpi`,
+   * `verticalDpi`, `copies`, `paperWidth`, and `r:id` of the printer settings),
+   * written back as they were. The relationship an `r:id` names is carried with
+   * the sheet's other relationships.
+   */
+  preservedAttributes?: Record<string, string>;
+}
+
+/** Raster formats a picture can be embedded in. */
+export type DrawingImageFormat = 'png' | 'jpeg' | 'gif' | 'bmp';
+
+/** Preset geometries a shape can take (`prstGeom` of DrawingML). */
+export type DrawingShapePreset =
+  | 'rect'
+  | 'roundRect'
+  | 'ellipse'
+  | 'triangle'
+  | 'diamond'
+  | 'rightArrow'
+  | 'leftArrow'
+  | 'upArrow'
+  | 'downArrow'
+  | 'star5';
+
+/** One picture or shape placed on a sheet. */
+export interface DrawingObjectModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  kind: 'image' | 'shape';
+  /** Name shown in Excel's selection pane. */
+  name: string;
+  /** Alternative text. */
+  description?: string;
+  /** Where the object sits; the same anchoring as a chart. */
+  anchor: ChartAnchorModel;
+  /** Picture content; present when `kind` is `image`. Treated as immutable. */
+  image?: { format: DrawingImageFormat; data: Uint8Array };
+  /** Shape appearance; present when `kind` is `shape`. */
+  shape?: {
+    preset: DrawingShapePreset;
+    /** Fill as RGB hex (`4472C4`); absent means no fill. */
+    fill?: string;
+    /** Outline colour as RGB hex; absent means no outline. */
+    line?: string;
+    /** Outline width in EMU. */
+    lineWidth?: number;
+    /** Text inside the shape. Line breaks are `\n`. */
+    text?: string;
+  };
+}
+
+/** One note attached to a cell. */
+export interface CommentModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Cell the note is attached to, as an A1 key (`B2`). One note per cell. */
+  ref: string;
+  /** Who wrote it; absent for an anonymous note. */
+  author?: string;
+  /** Plain text of the note. Line breaks are `\n`. */
+  text: string;
+  /** Whether the note stays shown instead of appearing on hover. */
+  visible?: boolean;
+  /** Width of the note box in points; absent means Excel's default. */
+  width?: number;
+  /** Height of the note box in points; absent means Excel's default. */
+  height?: number;
+}
+
+/** Totals-row function of a table column, as `totalsRowFunction` states it. */
+export type TableTotalsFunction =
+  | 'none'
+  | 'sum'
+  | 'min'
+  | 'max'
+  | 'average'
+  | 'count'
+  | 'countNums'
+  | 'stdDev'
+  | 'var'
+  | 'custom';
+
+/** One column of a structured table. */
+export interface TableColumnModel {
+  /**
+   * Column header. It is also the text of the header cell: Excel repairs a
+   * file whose header cells disagree with the column names.
+   */
+  name: string;
+  /** Function the totals row applies to this column; absent means `none`. */
+  totalsRowFunction?: TableTotalsFunction;
+  /** Text shown in the totals row instead of a function (usually the first column). */
+  totalsRowLabel?: string;
+  /** Formula of a `custom` totals function, without its leading `=`. */
+  totalsRowFormula?: string;
+}
+
+/** One structured table on a worksheet. */
+export interface TableModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Table name, unique in the workbook; written as `name` and `displayName`. */
+  name: string;
+  /** Range of the whole table in A1 (`A1:C5`), header and totals rows included. */
+  ref: string;
+  columns: TableColumnModel[];
+  /** Whether the first row is a header row (the default). */
+  headerRow: boolean;
+  /** Whether the last row is a totals row. */
+  totalsRow: boolean;
+  /** Built-in or custom table style, for example `TableStyleMedium2`; empty means none. */
+  styleName?: string;
+  showFirstColumn?: boolean;
+  showLastColumn?: boolean;
+  /** Banded rows; absent means the format's default for a new table (shown). */
+  showRowStripes?: boolean;
+  showColumnStripes?: boolean;
+  /** Whether the header row carries filter buttons; absent means it does. */
+  autoFilter?: boolean;
 }
 
 /**
@@ -328,7 +645,39 @@ export interface SheetModel {
  * `bar` is horizontal. Unsupported kinds from an imported file use
  * {@link ChartModel.rawXml} instead of this discriminant.
  */
-export type ChartType = 'col' | 'bar' | 'line' | 'pie' | 'doughnut' | 'area' | 'scatter';
+export type ChartType =
+  | 'col'
+  | 'bar'
+  | 'line'
+  | 'pie'
+  | 'doughnut'
+  | 'area'
+  | 'scatter'
+  | 'radar'
+  | 'bubble'
+  | 'surface';
+
+/**
+ * 3D camera of a chart (`<c:view3D>`).
+ *
+ * Its presence on {@link ChartModel.view3D} is what makes a chart three-dimensional:
+ * the writer then emits the `*3DChart` plot element of the kind (`bar3DChart`,
+ * `pie3DChart`, `surface3DChart`…). Angles are degrees, as in OOXML.
+ */
+export interface ChartView3DModel {
+  /** Elevation of the camera, -90…90. */
+  rotX?: number;
+  /** Rotation around the vertical axis, 0…360. */
+  rotY?: number;
+  /** Height as a percentage of the width (`hPercent`), 5…500. */
+  heightPercent?: number;
+  /** Depth as a percentage of the width (`depthPercent`), 20…2000. */
+  depthPercent?: number;
+  /** Right-angle axes (oblique projection) rather than a perspective camera. */
+  rightAngleAxes?: boolean;
+  /** Perspective field of view, 0…240, when `rightAngleAxes` is off. */
+  perspective?: number;
+}
 
 /** Where the legend sits relative to the plot. */
 export type ChartLegendPosition = 'r' | 'l' | 't' | 'b' | 'tr';
@@ -341,8 +690,10 @@ export interface ChartSeriesModel {
   categories?: string;
   /** Values as an A1 formula. */
   values: string;
-  /** Scatter X values; ignored for other chart kinds. */
+  /** Scatter / bubble X values; ignored for other chart kinds. */
   xValues?: string;
+  /** Bubble sizes as an A1 formula; ignored for other chart kinds. */
+  sizes?: string;
 }
 
 /** Cell anchor offset, in English Metric Units (EMU). */
@@ -370,6 +721,64 @@ export interface ChartAnchorModel {
   ext?: { cx: number; cy: number };
 }
 
+/** Aggregation Excel accepts on a pivot data field. */
+export type PivotAggregation =
+  | 'sum'
+  | 'count'
+  | 'average'
+  | 'max'
+  | 'min'
+  | 'product'
+  | 'countNums'
+  | 'stdDev'
+  | 'stdDevp'
+  | 'var'
+  | 'varp';
+
+/** One data field of a pivot table. */
+export interface PivotDataFieldModel {
+  /** Source column header. */
+  name: string;
+  aggregation: PivotAggregation;
+  /** Caption shown in the pivot layout; defaults to a localized aggregation label. */
+  caption?: string;
+}
+
+/** One pivot table on a worksheet. */
+export interface PivotTableModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Display name written as `name` on `<pivotTableDefinition>`. */
+  name: string;
+  /** Cache identifier shared with `workbook.xml` `<pivotCache cacheId="…">`. */
+  cacheId: number;
+  /**
+   * Source range in A1, optionally sheet-qualified (`Sheet1!$A$1:$D$20`).
+   *
+   * The first row is the header row that names the fields.
+   */
+  sourceRef: string;
+  /** Top-left of the pivot layout in A1 on this sheet. */
+  location: string;
+  rowFields: string[];
+  colFields: string[];
+  pageFields: string[];
+  dataFields: PivotDataFieldModel[];
+  /**
+   * Whether the layout is one this application edits.
+   *
+   * When false, the OOXML parts on {@link PivotTableModel.rawXml} and the cache
+   * companions are written back unchanged.
+   */
+  editable: boolean;
+  /** Pivot table definition kept verbatim for imported tables. */
+  rawXml?: string;
+  /** Cache definition kept verbatim when present. */
+  rawCacheDefinitionXml?: string;
+  /** Cache records kept verbatim when present. */
+  rawCacheRecordsXml?: string;
+}
+
 /** One chart on a worksheet. */
 export interface ChartModel {
   /** Stable identity inside the open document. */
@@ -381,6 +790,13 @@ export interface ChartModel {
   legendPosition?: ChartLegendPosition;
   series: ChartSeriesModel[];
   anchor: ChartAnchorModel;
+  /**
+   * 3D camera. Present means the chart is drawn and written as its 3D variant;
+   * only meaningful for `col`, `bar`, `line`, `area`, `pie` and `surface`.
+   */
+  view3D?: ChartView3DModel;
+  /** Radar only: fill the polygons (`radarStyle=filled`) instead of drawing lines. */
+  radarFilled?: boolean;
   /**
    * Whether the type is one this application edits.
    *
@@ -458,6 +874,149 @@ export interface PreservedRelationshipModel {
   external: boolean;
 }
 
+/** A value a query table holds; `null` is an empty cell. */
+export type QueryValue = string | number | boolean | null;
+
+/** Where a query reads its data. */
+export interface QuerySourceModel {
+  /** `file` is read by the host from a path, `web` is fetched over HTTP(S). */
+  kind: 'file' | 'web';
+  /** A path or `file:///` URL for `file`, an `http(s)://` URL for `web`. */
+  location: string;
+  /** How the text is parsed. */
+  format: 'csv' | 'json';
+  /** CSV delimiter; detected from the text when omitted. */
+  delimiter?: string;
+  /**
+   * JSON only: where the records are, as a dotted path with optional indices
+   * (`data.items`, `results[0].rows`). Omitted, the root is used, or its only array.
+   */
+  path?: string;
+  /** CSV and JSON arrays of arrays: whether the first row names the columns. Default `true`. */
+  headers?: boolean;
+}
+
+/** Comparison a `filterRows` step applies to one column. */
+export type QueryFilterOperator =
+  | 'eq'
+  | 'ne'
+  | 'gt'
+  | 'ge'
+  | 'lt'
+  | 'le'
+  | 'contains'
+  | 'startsWith'
+  | 'endsWith'
+  | 'isEmpty'
+  | 'notEmpty';
+
+/** One transformation of a query, applied in order to the table the previous step left. */
+export type QueryStepModel =
+  | { kind: 'selectColumns'; columns: string[] }
+  | { kind: 'removeColumns'; columns: string[] }
+  | { kind: 'renameColumns'; renames: { from: string; to: string }[] }
+  | {
+      kind: 'filterRows';
+      column: string;
+      op: QueryFilterOperator;
+      value?: QueryValue;
+      /** Text comparisons; default `false`, as an Excel formula compares. */
+      caseSensitive?: boolean;
+    }
+  | { kind: 'sortRows'; column: string; descending?: boolean }
+  | { kind: 'keepRows'; count: number }
+  | { kind: 'skipRows'; count: number }
+  | { kind: 'changeType'; column: string; to: 'number' | 'text' | 'boolean' }
+  | { kind: 'removeDuplicates'; columns?: string[] };
+
+/** Where a query's result is written. */
+export interface QueryLoadModel {
+  /** Name of the destination worksheet; created when missing. */
+  sheet: string;
+  /** Top-left cell of the result, such as `A1`. Default `A1`. */
+  anchor?: string;
+  /** Whether the column names are written above the rows. Default `true`. */
+  header?: boolean;
+}
+
+/** What the last successful refresh wrote, so the next one can clear exactly that. */
+export interface QueryLoadedModel {
+  sheet: string;
+  /** Range written, header included, such as `A1:C10`. */
+  range: string;
+  /** When it was written, as the host stated it. */
+  refreshedAt?: string;
+}
+
+/**
+ * A saved import: a source, a list of steps and a destination.
+ *
+ * It is a definition, not data: loading it again re-reads the source. Excel's own
+ * Power Query definitions (`DataMashup`, M code) are a different format and stay
+ * carried as they are.
+ */
+export interface QueryModel {
+  /** Unique name, compared without regard to case. */
+  name: string;
+  source: QuerySourceModel;
+  steps: QueryStepModel[];
+  load: QueryLoadModel;
+  loaded?: QueryLoadedModel;
+}
+
+/** Value kinds an external link caches: number, string, boolean, error. */
+export type ExternalCellType = 'n' | 's' | 'b' | 'e';
+
+/** One cached cell of a linked workbook. */
+export interface ExternalCellModel {
+  /** Cell address in the linked sheet, such as `B2`. */
+  ref: string;
+  t: ExternalCellType;
+  /** Cached value; an error is its text (`#REF!`), a boolean is `true` or `false`. */
+  v: number | string | boolean;
+}
+
+/** The cached cells of one sheet of a linked workbook. */
+export interface ExternalSheetCacheModel {
+  /** Name of the sheet in the linked workbook. */
+  sheet: string;
+  cells: ExternalCellModel[];
+  /** Set when the last refresh of this sheet failed, as the file states it. */
+  refreshError?: boolean;
+}
+
+/** A name defined in the linked workbook, as `[1]!Name` reaches it. */
+export interface ExternalDefinedNameModel {
+  name: string;
+  refersTo?: string;
+  /** Index into {@link ExternalLinkModel.sheetNames} when the name is sheet-scoped. */
+  sheetId?: number;
+}
+
+/**
+ * A link to another workbook (`xl/externalLinks/externalLinkN.xml`).
+ *
+ * Formulas reach it as `[n]Sheet1!A1`, where `n` is the 1-based position of the
+ * link in {@link WorkbookModel.externalLinks}; the values Excel shows without
+ * opening the other file are the cached cells held here.
+ */
+export interface ExternalLinkModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Path or URL of the linked workbook, as the file states it (relative paths stay relative). */
+  target: string;
+  /** Every sheet name of the linked workbook, in order. */
+  sheetNames: string[];
+  /** Cached values, by sheet. */
+  cache: ExternalSheetCacheModel[];
+  definedNames?: ExternalDefinedNameModel[];
+  /**
+   * The part as the file carried it, written back untouched while the fields
+   * above still match `fingerprint`; once they change the part is regenerated.
+   */
+  source?: { xml: string; rels: string; fingerprint: string };
+}
+
 /** A whole workbook. */
 export interface WorkbookModel {
   /**
@@ -481,6 +1040,15 @@ export interface WorkbookModel {
   activeSheet: number;
   definedNames: DefinedNameModel[];
   props: DocumentPropsModel;
+  /**
+   * The twelve colours of the file's theme, in the order styles index them
+   * (light 1, dark 1, light 2, dark 2, accents 1–6, hyperlink, followed
+   * hyperlink), as ARGB hex.
+   *
+   * Absent when the document has no theme of its own, in which case Office's
+   * default palette applies. Used to resolve {@link ThemeColorModel} references.
+   */
+  themePalette?: string[];
   /**
    * Archive entries this application cannot produce, kept byte for byte.
    *
@@ -521,4 +1089,14 @@ export interface WorkbookModel {
   preservedWorkbookNamespaces?: Record<string, string>;
   /** Relationships the workbook part declared, for the same reason. */
   preservedWorkbookRelationships?: PreservedRelationshipModel[];
+  /**
+   * Links to other workbooks, in the order `[1]`, `[2]`… name them in formulas.
+   *
+   * Lifted from the package only when every link is a plain workbook link this
+   * application can regenerate; otherwise all of them stay in the carried parts
+   * (their order is what the formulas refer to, so they are never split).
+   */
+  externalLinks?: ExternalLinkModel[];
+  /** Saved imports (CSV, JSON, web) with their transform steps; see {@link QueryModel}. */
+  queries?: QueryModel[];
 }

@@ -1,8 +1,265 @@
 # Feuille de route
 
-Périmètre visé : **N1** — fichiers `.xlsx` du quotidien, mono-utilisateur, trois OS.
-Les niveaux supérieurs (N2 : tableaux dynamiques et pivots éditables ; N3 :
-macros et rendu identique) sont hors de cette trajectoire.
+Périmètre visé : **N1** étendu — fichiers `.xlsx` du quotidien, mono-utilisateur,
+trois OS, plus la parité Excel/LibreOffice hors macros VBA (lots ci-dessous).
+L'**édition collaborative en temps réel** est hors périmètre (documentée seulement).
+Les macros VBA restent exclues par décision.
+
+## Parité Excel / LibreOffice (hors VBA)
+
+- [x] **Lot 1 — Tableaux croisés dynamiques** : création depuis une plage, champs
+      lignes / colonnes / valeurs / filtres, agrégations, actualisation, I/O
+      `pivotTable` / `pivotCache` relue par Excel, LibreOffice et openpyxl.
+      Première version utile : modèle + I/O + refresh ; pas encore de boîte de
+      dialogue dédiée dans l'UI (les pivots traversent la grille). Reste :
+      filtres page avec items sélectionnés, UI d'insertion, caches partagés
+      multi-TCD plus riches.
+- [x] **Lot 2 — Tableaux structurés** : `TableModel` sur `SheetModel.tables`, création
+      depuis une plage (`createTable` / `insertTable`), noms validés et uniques,
+      colonnes, style intégré, ligne de total (`SUBTOTAL` en A1), redimensionnement,
+      résolution des références structurées (`Table1[Col]`, `[#Headers]`, `[@Col]`)
+      en A1, I/O `xl/tables/tableN.xml` relue par openpyxl. Seuls les tableaux
+      estampillés CellForge **et** réécrits à l'identique sont remontés dans le
+      modèle ; ceux d'Excel / LibreOffice restent recopiés à l'octet près. Reste :
+      rendu du style de tableau dans la grille, UI d'insertion, extension
+      automatique à la saisie, colonnes calculées, noms de colonnes dans le moteur
+      de formules (l'expansion existe côté modèle, pas encore branchée), tableaux
+      importés listés dans le modèle (nécessaire pour détecter un chevauchement
+      avant l'écriture).
+- [x] **Lot 3 — Commentaires et notes** : `CommentModel` sur `SheetModel.comments`,
+      helpers CRUD (`createComment`, `setComment`, `getComment`, `listComments`,
+      `updateComment`, `moveComment`, `removeComment[At]`), écriture de
+      `commentsN.xml` + dessin VML + `<legacyDrawing>` relue par openpyxl. Mêmes
+      règles de fidélité que les tableaux : seules les notes estampillées
+      CellForge, dont le dessin ne contient que des notes et se resérialise à
+      l'identique, sont remontées ; les commentaires d'Excel (texte riche, fils de
+      discussion `threadedComments`) restent recopiés à l'octet près, et une note
+      ajoutée sur une feuille qui en porte déjà est **fusionnée** dans la partie
+      conservée (une feuille n'a qu'une partie de commentaires). Reste : affichage
+      et édition dans la grille (infobulle, indicateur de coin), texte riche,
+      fils de discussion modernes éditables, commentaires conservés listés dans le
+      modèle (pour pouvoir les modifier ou les supprimer), déplacement des notes
+      quand des lignes sont insérées.
+- [x] **Lot 4 — Images et formes** : `DrawingObjectModel` sur `SheetModel.drawings`
+      (image PNG/JPEG/GIF/BMP reconnue à ses octets, ou forme prédéfinie avec fond,
+      contour et texte), fonctions `createImage`, `createShape`, `addDrawing`,
+      `moveDrawing`, `resizeDrawing`, `restyleDrawing`, `updateDrawing`,
+      `removeDrawing`, `listDrawings`. Les objets sont ajoutés à la partie
+      `drawingN.xml` de la feuille **après** les graphiques (qui la créent ou la
+      partagent) : ids `cNvPr` uniques, médias `xl/media/imageN.ext` dédupliqués,
+      un seul `<drawing>` à sa place du schéma. Même règle de fidélité que les
+      lots 2 et 3 : seul un ancrage estampillé CellForge et réécrit à l'identique
+      est remonté ; les dessins d'un autre outil restent recopiés ancrage par
+      ancrage, avec leurs médias, et nos objets s'ajoutent à la suite sans les
+      toucher. Vérifié par openpyxl (Pillow installé : images relues). Reste :
+      affichage, sélection, glisser-déposer et poignées dans la grille ; rotation,
+      recadrage, groupes, connecteurs, zones de texte riches, SVG ; ancrage
+      « déplacer et dimensionner avec les cellules » (`editAs`) ; objets d'un autre
+      outil listés dans le modèle ; taille d'un ancrage à deux cellules en
+      unités de cellule (le redimensionnement passe en ancrage à une cellule).
+- [x] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D** : `ChartType` gagne
+      `radar`, `bubble` (`ChartSeriesModel.sizes`) et `surface` ; `ChartModel.view3D`
+      (`ChartView3DModel`) rend 3D les colonnes, barres, lignes, aires, secteurs et
+      surfaces (`bar3DChart`, `line3DChart`, `area3DChart`, `pie3DChart`,
+      `surface3DChart` + `<c:view3D>` + `serAx`), `radarFilled` pour le radar
+      rempli. Lecture et écriture dans `packages/xlsx-io/src/charts.ts`, tracé SVG
+      dans la grille (`chart-geometry.ts`, `chart-svg.tsx`), boîte de dialogue avec
+      les trois types, la case « Rendu 3D » et « Radar rempli ». Un graphique qui
+      mêle plusieurs éléments de tracé (combiné) ou un type exotique (boursier,
+      secteur de secteur) reste **brut** : plus de séries perdues en silence.
+      Vérifié par openpyxl (les 15 graphiques relus avec leur classe) ; le test
+      LibreOffice est écrit mais saute sans `soffice` (absent ici). Reste : histogramme
+      empilé / 100 %, barres groupées 3D (`standard`), `wireframe`, `bubble3D`,
+      `bubbleScale`, `sizeRepresents`, axes (titres, bornes, échelle log), étiquettes
+      de données, courbes de tendance, styles `c14/c16`, caméra 3D tournante
+      interactive (le rendu ignore `rotY`), édition de la caméra dans la boîte de
+      dialogue, vérification dans Excel lui-même.
+- [x] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice,
+      couleurs de thème. Portés par le modèle (`ThemeColorModel`, `GradientFillModel`,
+      `FontModel.underlineStyle` / `vertAlign`, `WorkbookModel.themePalette`), lus et
+      écrits par `ooxml.ts` (qui écrit aussi `<vertAlign>` à sa place dans le schéma),
+      conservés à l'aller-retour — la couleur de thème est gardée **comme référence**
+      (numéro + teinte) à côté de sa valeur résolue contre le thème du fichier. Les
+      couleurs indexées sont résolues vers leur valeur. Grille : exposant, indice et
+      double soulignement s'affichent ; le dégradé s'affiche en aplat (première
+      couleur), et la référence de thème, le dégradé, le motif et le soulignement
+      comptable sont **restitués** tant que la couleur ou le trait que la grille sait
+      montrer n'a pas changé (recolorier une cellule abandonne la référence).
+      Mesuré par `theme-styles.test.ts`, `degradations.test.ts`, `theme-colors.test.ts`,
+      `style-round-trip.test.ts`, `verify_styles.py` (openpyxl) et le harnais
+      d'écrivain étranger. Reste : sélecteur de couleur de thème et de dégradé dans
+      l'interface (le modèle les édite par `themeFill`, `gradientFill`, `patchStyle`),
+      rendu réel du dégradé dans la grille, dégradés sur les formats différentiels
+      (mise en forme conditionnelle), thèmes à `sysClr` exotiques, effets de police
+      `outline` / `shadow` / `condense` / `extend` (toujours signalés), recalcul des
+      teintes à l'entier près d'Excel (écart d'un cran sur certaines teintes).
+- [x] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE,
+      XLOOKUP, LET, LAMBDA) + débordement.
+      **Dans la grille** : Univer 1.0.3 calcule déjà les sept (vérifié en le faisant
+      tourner sans interface : `SEQUENCE`, `SORT`, `UNIQUE`, `FILTER`, `XLOOKUP`, `LET`,
+      `LAMBDA(x,x+1)(4)`, avec `#SPILL!` quand une cellule gêne). Il garde le résultat
+      d'un débordement dans ses données de formule, **pas dans l'instantané** : une
+      formule saisie dans la grille revenait donc sans `D`, sans plage et sans les
+      cellules remplies — et Excel ouvre une telle formule avec l'intersection
+      implicite. `univer-adapter.ts` relève maintenant le débordement
+      (`SpillSource`, passé par `CellForgeGrid.readWorkbook`) : ancre marquée `D`, plage
+      dans `F`, valeurs des cellules remplies, restes d'un ancien débordement retirés.
+      **Dans `packages/engine`** : `FormulaEngine` (port `IEnginePort`) évalue en
+      JavaScript pur `SEQUENCE`, `SORT`, `SORTBY`, `UNIQUE`, `FILTER`, `XLOOKUP`
+      (mode de correspondance, de recherche, jokers, valeurs multiples), `LET`,
+      `LAMBDA` et `MAP` / `REDUCE` / `SCAN` / `BYROW` / `BYCOL` / `MAKEARRAY`, plus de
+      quoi les composer (`IF`, `SUM`, `INDEX`, `HSTACK`, `A1#`…). Le débordement est
+      calculé (`#SPILL!` si un contenu, une formule, un autre débordement ou le bord de
+      la feuille gêne) et reporté dans le modèle par `applyCalculation`. **À
+      l'écriture** : `xlsx-io` ajoute les préfixes que le fichier exige
+      (`_xlfn._xlws.SORT`, `_xlfn.UNIQUE`, `_xlpm.x` pour les noms de `LET` et
+      `LAMBDA`, `_xlfn.ANCHORARRAY` pour `A1#`) et les retire à la lecture — sans eux,
+      Excel affichait `#NAME?`. Mesuré par `packages/engine/test/formula-*.test.ts`,
+      `packages/grid-ui/test/spill.test.ts`, `packages/xlsx-io/test/dynamic-arrays.test.ts`
+      et `formula-names.test.ts`, et `verify_dynamic_arrays.py` (openpyxl). Reste :
+      Univer ne calcule pas un `LAMBDA` rangé dans un nom de `LET` (`LET(f,LAMBDA(…),f(1))`
+      donne `#NAME?` dans la grille, alors que `FormulaEngine` le calcule) et ne connaît
+      pas `A1#` (la forme `ANCHORARRAY(A1)` qu'un fichier contient, si) ; l'évaluateur
+      n'est pas branché sur la grille (il ne remplace pas Univer) et ne couvre qu'une
+      partie des fonctions (pas de `TAKE`, `DROP`, `TOCOL`, `RANDARRAY`, `XMATCH`,
+      références de colonnes entières, noms définis, références structurées) ;
+      `@` (intersection implicite) et `_xlfn.SINGLE` ; vérification dans Excel
+      lui-même.
+- [x] **Lot 8 — Liaisons vers d'autres classeurs** : `ExternalLinkModel` sur
+      `WorkbookModel.externalLinks` (cible, noms de feuilles, cellules en cache typées,
+      noms définis du classeur lié). `packages/model/src/external-links.ts` :
+      `createExternalLink`, `addExternalLink`, `setExternalLinkTarget`,
+      `removeExternalLink` (les références deviennent `#REF!`, les liens suivants sont
+      renumérotés), `findExternalReferences` / `rewriteExternalReferences` (`[1]Feuil1!A1`,
+      `'[2]Deux mots'!A1:B2`, `[1]!Nom`, sans se laisser prendre par une chaîne ou une
+      référence structurée), `refreshExternalLink` (ne relit que les cellules que les
+      formules nomment, plus celles déjà en cache ; une formule qui n'est qu'une
+      référence reçoit la valeur). `packages/xlsx-io` : `xl/externalLinks/externalLinkN.xml`
+      + relation `externalLinkPath` + `<externalReferences>` à sa place du schéma, relus
+      par openpyxl (`verify_links.py`, dans les deux sens : un lien écrit par openpyxl est
+      remonté, actualisé, réécrit). Fidélité : tous les liens sont remontés ou aucun (une
+      formule désigne un lien par son rang) ; un lien non modifié est réécrit **tel que
+      le fichier le portait** (`ExternalLinkModel.source`, valable tant que l'empreinte
+      des champs ne change pas). `refreshExternalLinks(model, { resolve })` : l'hôte dit
+      comment aller chercher une cible (chemin local, `file:///`, relatif au classeur, URL),
+      une cible indisponible laisse le cache intact. Reste : branchement dans l'application
+      (commande « Modifier les liens » et lecture disque côté Electron — `resolve` n'a pas
+      encore d'implémentation hôte), recalcul des formules composées (seule la référence
+      seule est mise à jour ; Excel recalcule à l'ouverture, `fullCalcOnLoad`), prise en
+      charge des références de la grille Univer (`[1]Feuil1!A1` n'y est pas évalué), liens
+      DDE / OLE (restent recopiés), `refreshError` par feuille en lecture seule, cibles
+      relatives à d'autres systèmes (UNC), sécurité d'une actualisation automatique à
+      l'ouverture (désactivée : aucune lecture de fichier sans demande).
+- [x] **Lot 9 — Solveur et valeur cible** : `packages/engine/src/solver/`, sans état
+      ni dépendance autre que le modèle.
+      **Valeur cible** — `goalSeek(f, { target, guess, min, max, method })` : Newton
+      (pente par différence centrée, bornée à l'intervalle permis), puis, si Newton
+      s'écarte, recherche d'un changement de signe autour de l'hypothèse et bissection ;
+      résultat `converged` / `reason` (`no-root`, `max-evaluations`, `invalid-function`),
+      jamais une approximation présentée comme une réponse. `goalSeekWorkbook(workbook,
+      { target, value, changing })` l'applique à un classeur : copie privée, recalcul par
+      `FormulaEngine`, écriture de la réponse seulement avec `apply` et seulement si elle
+      converge (les dépendantes sont recalculées).
+      **Solveur** — `solveLinearProgram` (simplexe en deux phases, règle de Bland qui ne
+      boucle pas, bornes, variables libres, `<=` `>=` `=`, entières et binaires par
+      séparation-évaluation) et `solveNonlinear` (Lagrangien augmenté sur Nelder–Mead,
+      sans dérivées, multi-départs déterministes : optimum **local**). `solveWorkbook` lit
+      un modèle `{ objectif, max | min | valeur, variables, contraintes, entier | binaire }`
+      sur des cellules, **mesure** s'il est linéaire (origine, vecteurs unités, quelques points
+      de contrôle) et choisit le simplexe (exact) ou la recherche non linéaire ; le résultat
+      dit laquelle a tourné, l'état de chaque contrainte (écart) et ne touche le classeur
+      qu'avec `apply`. `FormulaEngine` gagne `SUMPRODUCT`, qu'un modèle linéaire utilise
+      presque toujours. Mesuré par `goal-seek.test.ts`, `solver.test.ts` et
+      `formula-functions.test.ts`. Reste : boîtes de dialogue « Valeur cible » et « Solveur »
+      dans le bureau (aucune commande de menu n'appelle encore ces fonctions), sauvegarde
+      d'un modèle de Solveur dans le classeur (Excel le range dans des noms `solver_*`),
+      GRG / évolutionnaire d'Excel (la recherche non linéaire est plus lente et moins
+      robuste), entiers avec modèle non linéaire, rapports de sensibilité et de limites,
+      rapidité sur un gros classeur (chaque évaluation recalcule tout le classeur),
+      fonctions que `FormulaEngine` ne connaît pas encore (une cellule en `#NAME?` rend le
+      modèle inutilisable) — la grille Univer n'est pas utilisée pour chercher.
+- [x] **Lot 10 — Import type Power Query** : requêtes d'import enregistrées dans le classeur.
+      **Modèle** (`packages/model/src/queries.ts`) : `QueryModel { name, source, steps,
+      load, loaded? }` sur `WorkbookModel.queries` ; source `file` ou `web`, format `csv`
+      ou `json`, délimiteur, chemin JSON (`data.items`, `results[0].rows`), en-têtes ;
+      étapes `selectColumns`, `removeColumns`, `renameColumns`, `filterRows` (égal,
+      différent, comparaisons, contient, commence / finit par, vide, non vide ; nombres
+      comparés comme des nombres, texte sans la casse sauf demande), `sortRows` (vides en
+      dernier, stable), `keepRows`, `skipRows`, `changeType` (nombre, texte, booléen : une
+      valeur qui ne convertit pas est une erreur qui la nomme), `removeDuplicates`. Une
+      étape impossible (colonne absente, doublon de nom) est une `QueryError` qui nomme
+      l'étape et les colonnes qui existent. `loadQueryTable` écrit le résultat à l'ancre
+      voulue, efface ce que **le chargement précédent** avait écrit et rien d'autre,
+      garde le style des cellules qu'il réécrit, crée la feuille si besoin.
+      **Fichier** (`packages/xlsx-io`) : `csvToTable` (mêmes règles de typage prudent que
+      l'import CSV), `jsonToTable` (objets aplatis en `a.b`, listes gardées en JSON,
+      tableaux de tableaux, JSON Lines, unique liste d'un document), `runQuery`,
+      `refreshQuery`, `refreshQueries` : l'hôte dit comment lire un fichier (`readText`) et
+      une page (`fetchText`) ; `createWebFetcher` fournit un `fetchText` (http / https
+      seulement, pas d'identifiants dans l'adresse, taille et durée bornées, statut non
+      réussi = erreur). Une actualisation échoue **entière** : la feuille n'est pas
+      touchée. **Persistance** : la définition (et ce que le dernier chargement a écrit)
+      est écrite dans `customXml/itemN.xml` (espace de noms `urn:cellforge:queries:1`,
+      avec `itemPropsN.xml`, relations et type de contenu) ; la partie `DataMashup` d'Excel
+      reste recopiée telle quelle, jamais confondue avec la nôtre. Mesuré par
+      `packages/model/test/queries.test.ts`, `packages/xlsx-io/test/queries.test.ts`
+      (fixtures locales dans `test/fixtures/queries/`, serveur HTTP local) et
+      `tools/xlsx-verify/verify_queries.py`. Reste : aucune commande ni boîte de dialogue
+      dans l'application (pas d'`readText` / `fetchText` côté Electron, donc rien n'est
+      actualisé tout seul) ; les requêtes Power Query d'Excel (`DataMashup`, langage M)
+      ne sont ni lues ni exécutées ; pas d'authentification web (en-têtes, jetons), de
+      pagination, d'XML / HTML / Excel comme source, de fusion ou d'ajout de requêtes, de
+      colonnes calculées, de dates typées (une date CSV reste du texte), ni de chargement
+      en tableau structuré ; une feuille renommée n'est pas suivie (le chargement suivant
+      en créerait une) ; pas d'actualisation à l'ouverture, ni périodique.
+- [x] **Lot 11 — Mise en page et impression** : mise en page dans le modèle, pages
+      calculées pour l'aperçu, export PDF.
+      **Modèle** (`packages/model/src/print.ts`) : `SheetModel.pageSetup` (`PageSetupModel` :
+      orientation, code papier, échelle, ajustement `fitToPage` / `fitToWidth` /
+      `fitToHeight`, numéro de première page, ordre des pages, noir et blanc, brouillon,
+      marges en pouces, quadrillage, en-têtes de lignes et colonnes, centrage, en-têtes et
+      pieds, sauts manuels de ligne et de colonne). `setPageSetup` applique un correctif et
+      valide le **résultat entier** (échelle 10–400, marges, sauts strictement croissants,
+      255 caractères par texte) avant de toucher la feuille ; `applyMarginPreset`,
+      `insertPageBreak`, `removePageBreak`. La **zone d'impression** et les **titres à
+      répéter** restent des noms définis de la feuille (`_xlnm.Print_Area`,
+      `_xlnm.Print_Titles`), comme Excel les écrit : `getPrintArea` / `setPrintArea` /
+      `getPrintTitles` / `setPrintTitles`, et `renameSheet` les suit. `parseHeaderFooter` /
+      `renderHeaderFooter` résolvent `&P`, `&N`, `&A`, `&F`, `&D`, `&T`, `&&`, `&P+n` et
+      ignorent les codes de style ; `headerFooterFor` choisit première page, page paire ou
+      impaire. **Aperçu** (`print-layout.ts`) : `computePrintLayout(workbook, sheet)`
+      renvoie le papier, l'échelle retenue, et pour chaque page sa plage de cellules, ses
+      titres répétés, son numéro, son en-tête et son pied déjà résolus, plus des
+      avertissements nommés (feuille vide, papier inconnu, colonne ou ligne plus grande que
+      la page, ajustement impossible) ; l'ajustement cherche le plus grand pourcentage qui
+      tient, sans jamais agrandir ; les sauts manuels sont ignorés quand la feuille est
+      ajustée, comme dans Excel. **Fichier** (`packages/xlsx-io/src/page-setup.ts`) : les six
+      éléments `printOptions`, `pageMargins`, `pageSetup`, `headerFooter`, `rowBreaks`,
+      `colBreaks` et `pageSetUpPr` sont remontés dans le modèle **tout ou rien** (un seul
+      élément illisible laisse tout le groupe recopié tel quel), puis réécrits depuis lui,
+      dans l'ordre du schéma ; ce que le modèle n'a pas (résolution d'imprimante, copies,
+      relation `printerSettings`) est gardé par nom ; une relation d'imprimante absente est
+      retirée de `pageSetup` plutôt que de faire disparaître le papier et l'orientation.
+      Les écrivains qui énoncent des textes vides (`<evenHeader />`) ou 16383 pour un saut
+      de colonne (openpyxl) sont lus. **PDF** (`packages/xlsx-io/src/pdf.ts`) :
+      `workbookToPdf(model, { sheets, fileName, now })`, sans dépendance, isomorphe : une
+      page par page imprimée, taille du papier, échelle, titres répétés, en-têtes et pieds,
+      quadrillage, en-têtes de lignes et de colonnes, remplissages unis, cellules fusionnées,
+      alignement, retour à la ligne, gras, italique, souligné, taille et couleur ; un nombre
+      qui ne tient pas devient `####` comme à l'écran. Mesuré par
+      `packages/model/test/print.test.ts`, `packages/xlsx-io/test/page-setup.test.ts`,
+      `packages/xlsx-io/test/pdf.test.ts` (table de références croisées relue, flux
+      décompressés) et `tools/xlsx-verify/verify_print.py` (openpyxl relit la mise en page
+      écrite, relit celle d'un fichier qu'il a écrit après un aller-retour, et le moteur de
+      rendu de macOS ouvre le PDF). Reste : aucune boîte de dialogue de mise en page, aucun
+      panneau d'aperçu, aucune commande « Imprimer » ni « Exporter en PDF » dans Electron ;
+      le PDF n'emploie que Helvetica (aucune police du classeur), WinAnsi / Latin-1 seulement,
+      sans bordures, images, formes ni graphiques, et il écrit le texte mis en cache (le
+      format numérique n'est pas rappliqué) ; les coupures de page approchent celles d'Excel
+      sans les reproduire au pixel (les polices diffèrent) ; une cellule fusionnée qui
+      traverse une page est dessinée en partie ; en-têtes et pieds sans image ni style
+      (`legacyDrawingHF` reste recopié) ; un papier personnalisé retombe sur A4 ; la zone
+      d'impression ne suit pas les insertions de lignes ou de colonnes.
 
 ## Phase 0 — Socle ✅
 
@@ -40,9 +297,9 @@ La couche OOXML maison, qui lève les limites de `xlsx-format` :
       diagonale et ses deux sens, remplissages à motif avec leurs deux couleurs,
       alignements exotiques, `textRotation`, `indent`, `shrinkToFit`,
       `readingOrder`. L'italique, le souligné et le barré étaient déjà là.
-      Deux limites restent, désormais **signalées** au lieu d'être silencieuses :
-      les remplissages dégradés (`<gradientFill>`) sont ramenés à un aplat, et
-      une couleur de thème ou indexée n'a pas de valeur hexadécimale à porter.
+      Les remplissages dégradés, les soulignements doubles, l'exposant, l'indice et
+      les couleurs de thème, d'abord **signalés** comme dégradés, sont désormais
+      portés par le modèle (lot 6).
 - [x] **Regroupements de lignes et de colonnes** : `outlineLevel` sur les lignes
       et les colonnes, y compris une ligne groupée qui ne porte aucune cellule et
       qui doit donc être insérée dans `sheetData`, et les totaux
@@ -100,7 +357,7 @@ La couche OOXML maison, qui lève les limites de `xlsx-format` :
       *modèle construit → modèle relu* de la matrice qui l'a nommé, en montrant
       huit attributs de volet là où deux attributs de vue étaient attendus.
 
-Sortie : un classeur de référence contenant ces fonctions survit à trois
+Sortie : un classeur de référence contenant ces fonctions survit à quelques
 aller-retours consécutifs sans dérive. La condition est tenue pour les styles
 (`style-extras.test.ts`), les regroupements (`grouping.test.ts`) et les éléments
 conservés tels quels (`preserved-parts.test.ts`).
@@ -114,7 +371,8 @@ entièrement.
 ## Phase 3 — Compatibilité mesurée (en cours)
 
 - [x] **Graphiques DrawingML** : création et édition depuis une plage (histogramme,
-      barres, lignes, secteurs, anneau, aires, nuage de points) — commande
+      barres, lignes, secteurs, anneau, aires, nuage de points, radar, bulles,
+      surface, variantes 3D) — commande
       Insertion ▸ Graphique… / barre d'outils, objet déplaçable et redimensionnable
       dans la grille, mise à jour quand les données changent, écriture en vrais
       graphiques Excel (`xl/charts/` + drawing). Les types non supportés d'un
@@ -761,7 +1019,7 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       Au passage, deux filets qui ne servaient à rien : le typecheck ne couvrait
       **pas `tools/`**, donc le filet de compilation du corpus ne s'exécutait
       nulle part — il tourne maintenant, et il a immédiatement exigé une décision
-      pour chaque champ ajouté ; et l'audit lui-même a d'abord signalé trois
+      pour chaque champ ajouté ; et l'audit lui-même a d'abord signalé quelques
       fichiers pour un `..` non normalisé et deux refus d'openpyxl qui venaient
       d'openpyxl, pas de nous — il compare désormais avec l'original.
 

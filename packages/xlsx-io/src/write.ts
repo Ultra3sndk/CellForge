@@ -21,8 +21,15 @@ import {
 import { write } from 'xlsx-format';
 
 import { applyCharts, workbookHasCharts } from './charts.js';
+import { applyPivots, workbookHasPivots } from './pivots.js';
+import { applyTables, workbookHasTables } from './tables.js';
+import { applyExternalLinks, workbookHasExternalLinks } from './external-links.js';
+import { applyQueries, workbookHasQueries } from './queries.js';
+import { applyComments, workbookHasComments } from './comments.js';
+import { applyDrawings, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
+import { toFileFormula } from './formula-names.js';
 import {
   decorationPlan,
   structurePlan,
@@ -32,6 +39,7 @@ import {
   preservedStylesPlan,
   relationshipsPlan,
   styleExtrasPlan,
+  pageSetUpPrPlan,
   sheetNamespacePlan,
   tabColorPlan,
   workbookPartsPlan,
@@ -105,6 +113,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   const structure = structurePlan(model);
   const preserved = preservedPlan(model);
   const tabColors = tabColorPlan(model);
+  const pageSetUpPr = pageSetUpPrPlan(model);
   const sheetNamespaces = sheetNamespacePlan(model);
   const preservedStyles = preservedStylesPlan(model);
   const relationships = relationshipsPlan(model);
@@ -115,6 +124,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     structure,
     preserved,
     tabColors,
+    ...(pageSetUpPr.size === 0 ? {} : { pageSetUpPr }),
     ...(sheetNamespaces.size === 0 ? {} : { sheetNamespaces }),
     preservedStyles,
     preservedParts: model.preservedParts,
@@ -127,9 +137,28 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     fullRecalculation: true,
   });
   const base = patched ?? written;
-  // Charts are written after the hybrid patches: they need a complete package
-  // (content types, sheet parts, relationships) to hang DrawingML onto.
-  if (workbookHasCharts(model)) return applyCharts(base, model);
+  // Charts, drawings, pivots, tables and comments are written after the hybrid patches: they need a complete
+  // package (content types, sheet parts, relationships) to hang onto.
+  let output = base;
+  if (workbookHasCharts(model)) output = applyCharts(output, model);
+  // Pictures and shapes share the sheet's drawing part with the charts just written.
+  if (workbookHasDrawings(model)) output = applyDrawings(output, model, report);
+  if (workbookHasPivots(model)) output = applyPivots(output, model);
+  if (workbookHasTables(model)) output = applyTables(output, model, report);
+  if (workbookHasComments(model)) output = applyComments(output, model, report);
+  if (workbookHasExternalLinks(model)) output = applyExternalLinks(output, model, report);
+  if (workbookHasQueries(model)) output = applyQueries(output, model, report);
+  if (
+    workbookHasCharts(model) ||
+    workbookHasPivots(model) ||
+    workbookHasTables(model) ||
+    workbookHasComments(model) ||
+    workbookHasExternalLinks(model) ||
+    workbookHasQueries(model) ||
+    workbookHasDrawings(model)
+  ) {
+    return output;
+  }
   if (patched !== undefined) return patched;
 
   // A patch that could not be applied is the one failure that must not pass in
@@ -288,7 +317,7 @@ function toXlsxCell(cell: CellModel, model: WorkbookModel, report: Compatibility
   } else if (cell.v !== undefined) {
     output.v = cell.v;
   }
-  if (cell.f !== undefined) output.f = normalizeSpreadsheetNewlines(cell.f);
+  if (cell.f !== undefined) output.f = toFileFormula(normalizeSpreadsheetNewlines(cell.f));
   if (cell.F !== undefined) output.F = cell.F;
   if (cell.D === true) output.D = true;
   if (cell.z !== undefined) output.z = cell.z;
@@ -318,7 +347,12 @@ const DEFAULT_TEXT_COLOR = 'FF000000';
 function decorationCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
   const font = style.font;
   if (font === undefined) return undefined;
-  const decorated = font.italic === true || font.underline === true || font.strike === true;
+  const decorated =
+    font.italic === true ||
+    font.underline === true ||
+    font.strike === true ||
+    font.vertAlign !== undefined ||
+    font.colorTheme !== undefined;
   return decorated ? { font: { color: { rgb: DEFAULT_TEXT_COLOR } } } : undefined;
 }
 

@@ -1,0 +1,570 @@
+/**
+ * Goal Seek and Solver over a workbook model.
+ *
+ * Both treat the workbook as a function: write numbers into the changing cells,
+ * recalculate with {@link calculateWorkbook}, read the target cells. The caller's
+ * workbook is never touched while searching — a private clone is — and the answer
+ * is written back only when `apply` is asked for, as the Excel dialogs' OK button.
+ *
+ * Solver first asks whether the model is linear, by measuring it: the objective and
+ * every constraint cell are read at the origin, at each unit vector, and at a few
+ * other points, and the model is linear if one coefficient per variable explains
+ * them all. A linear model goes to the simplex, exactly; anything else — a product
+ * of two variables, a `SQRT`, an `IF` — goes to the derivative-free nonlinear search,
+ * which finds a local optimum. The two never disagree silently: the outcome says
+ * which one ran.
+ */
+
+import {
+  cloneWorkbook,
+  forEachCellInRange,
+  parseRange,
+  qualifyReference,
+  sheetByName,
+  toCellKey,
+  type CellKey,
+  type CellModel,
+  type SheetModel,
+  type WorkbookModel,
+} from '@cellforge/model';
+
+import { applyCalculation, calculateWorkbook, type Calculation } from '../formula/calculator.js';
+import { goalSeek, type GoalSeekOptions, type GoalSeekResult } from './goal-seek.js';
+import { solveNonlinear } from './nonlinear.js';
+import { solveLinearProgram, type LinearConstraint, type Relation } from './simplex.js';
+
+/** Most cells one reference can expand to. */
+const MAX_REFERENCE_CELLS = 5000;
+
+/** A cell of a workbook. */
+interface CellAddress {
+  sheet: SheetModel;
+  key: CellKey;
+}
+
+/**
+ * Expands a reference into its cells, row by row.
+ *
+ * @param workbook Workbook the reference is read in.
+ * @param text `B2`, `B2:C4`, `Feuil1!B2`, `'Mes ventes'!$B$2:$B$9`.
+ * @param defaultSheet Sheet of a reference that names none; the first sheet by default.
+ * @returns The cells in reading order.
+ * @throws Error when the sheet or the address does not exist, or the range is too large.
+ */
+export function expandReference(workbook: WorkbookModel, text: string, defaultSheet?: string): CellAddress[] {
+  const trimmed = text.trim();
+  const bang = trimmed.lastIndexOf('!');
+  let sheetName = defaultSheet;
+  let area = trimmed;
+  if (bang >= 0) {
+    sheetName = trimmed.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'");
+    area = trimmed.slice(bang + 1);
+  }
+  const sheet = sheetName === undefined ? workbook.sheets[0] : sheetByName(workbook, sheetName);
+  if (sheet === undefined) throw new Error(`Unknown sheet in reference "${text}"`);
+  const range = parseRange(area.replace(/\$/g, ''));
+  if (range === undefined) throw new Error(`Invalid reference "${text}"`);
+  const cells: CellAddress[] = [];
+  forEachCellInRange(range, (ref) => {
+    cells.push({ sheet, key: toCellKey(ref) });
+    if (cells.length > MAX_REFERENCE_CELLS) throw new Error(`Reference "${text}" is too large`);
+  });
+  return cells;
+}
+
+/**
+ * A private copy of a workbook that can be asked "what if these cells held…?".
+ */
+class WorkbookProbe {
+  readonly #copy: WorkbookModel;
+  #lastInput: string | undefined;
+  #last: Calculation | undefined;
+  /** Recalculations performed. */
+  calculations = 0;
+
+  /**
+   * @param workbook Workbook to copy.
+   */
+  constructor(workbook: WorkbookModel) {
+    this.#copy = cloneWorkbook(workbook);
+  }
+
+  /**
+   * Finds the copy of a cell's sheet.
+   *
+   * @param address Cell of the original workbook.
+   * @returns The copy's sheet.
+   */
+  #sheetOf(address: CellAddress): SheetModel {
+    const sheet = this.#copy.sheets.find((candidate) => candidate.id === address.sheet.id);
+    if (sheet === undefined) throw new Error(`Unknown sheet ${address.sheet.name}`);
+    return sheet;
+  }
+
+  /**
+   * Puts numbers into cells and recalculates, unless these very numbers were just tried.
+   *
+   * @param cells Cells to write.
+   * @param values Their values.
+   * @returns The calculation.
+   */
+  set(cells: readonly CellAddress[], values: readonly number[]): Calculation {
+    const input = values.join(',');
+    if (this.#last !== undefined && input === this.#lastInput) return this.#last;
+    cells.forEach((address, index) => {
+      const sheet = this.#sheetOf(address);
+      const cell: CellModel = { ...(sheet.cells.get(address.key) ?? { t: 'n' }), t: 'n', v: values[index]! };
+      delete cell.f;
+      delete cell.F;
+      delete cell.D;
+      delete cell.w;
+      sheet.cells.set(address.key, cell);
+    });
+    this.#last = calculateWorkbook(this.#copy);
+    this.#lastInput = input;
+    this.calculations += 1;
+    return this.#last;
+  }
+
+  /**
+   * Reads a cell as a number.
+   *
+   * @param calculation Calculation to read from.
+   * @param address Cell to read.
+   * @returns The number; `NaN` for text, an error or nothing.
+   */
+  read(calculation: Calculation, address: CellAddress): number {
+    const computed = calculation.cells.get(address.sheet.id)?.get(address.key);
+    if (computed !== undefined) return numberOf(computed.type, computed.value);
+    const stored = this.#sheetOf(address).cells.get(address.key);
+    return stored === undefined ? 0 : numberOf(stored.t, stored.v);
+  }
+}
+
+/**
+ * Reads a value as a number.
+ *
+ * @param type Cell type.
+ * @param value Cell value.
+ * @returns The number, `NaN` when it is not one.
+ */
+function numberOf(type: string, value: number | string | boolean | undefined): number {
+  if (value === undefined || type === 'z') return 0;
+  if (type === 'n' || type === 'd') return typeof value === 'number' ? value : Number.NaN;
+  if (type === 'b') return value === true ? 1 : 0;
+  return Number.NaN;
+}
+
+/**
+ * Reads the number a cell holds in the real workbook.
+ *
+ * @param address Cell.
+ * @returns Its stored value, `0` when empty.
+ */
+function storedNumber(address: CellAddress): number {
+  const cell = address.sheet.cells.get(address.key);
+  return cell === undefined ? 0 : numberOf(cell.t, cell.v);
+}
+
+/**
+ * Writes numbers into the real workbook and brings every formula up to date.
+ *
+ * @param workbook Workbook to edit.
+ * @param cells Cells to write.
+ * @param values Their values.
+ */
+function applyValues(workbook: WorkbookModel, cells: readonly CellAddress[], values: readonly number[]): void {
+  cells.forEach((address, index) => {
+    const cell: CellModel = { ...(address.sheet.cells.get(address.key) ?? { t: 'n' }), t: 'n', v: values[index]! };
+    delete cell.w;
+    address.sheet.cells.set(address.key, cell);
+  });
+  applyCalculation(workbook, calculateWorkbook(workbook));
+}
+
+/**
+ * Names a cell the way a formula would.
+ *
+ * @param address Cell.
+ * @returns For example `Data!B2`.
+ */
+function labelOf(address: CellAddress): string {
+  return qualifyReference(address.sheet.name, address.key);
+}
+
+// ---------------------------------------------------------------------------
+// Goal Seek
+// ---------------------------------------------------------------------------
+
+/** What to ask of {@link goalSeekWorkbook}. */
+export interface WorkbookGoalSeek {
+  /** Cell whose value must reach `value`; it holds a formula. */
+  target: string;
+  /** The value to reach. */
+  value: number;
+  /** Cell to change; it holds a number, not a formula. */
+  changing: string;
+  /** Sheet of references that name none. */
+  sheet?: string;
+  /** First input tried; the changing cell's current value by default. */
+  guess?: number;
+  min?: number;
+  max?: number;
+  tolerance?: number;
+  maxEvaluations?: number;
+  method?: GoalSeekOptions['method'];
+}
+
+/** The outcome of {@link goalSeekWorkbook}. */
+export interface WorkbookGoalSeekResult extends GoalSeekResult {
+  target: string;
+  changing: string;
+  /** Whether the answer was written into the workbook. */
+  applied: boolean;
+}
+
+/**
+ * Finds the value of one cell that makes another cell reach a target.
+ *
+ * @param workbook Workbook to search in; edited only when `apply` is set and the search converged.
+ * @param request Target cell, wanted value and changing cell.
+ * @param options `apply` writes the answer into the changing cell and recalculates, as OK does in Excel.
+ * @returns The search outcome.
+ * @throws Error when a reference is invalid, the changing cell holds a formula, or the target is not a single cell.
+ */
+export function goalSeekWorkbook(
+  workbook: WorkbookModel,
+  request: WorkbookGoalSeek,
+  options: { apply?: boolean } = {},
+): WorkbookGoalSeekResult {
+  const [target, ...extraTargets] = expandReference(workbook, request.target, request.sheet);
+  const [changing, ...extraChanging] = expandReference(workbook, request.changing, request.sheet);
+  if (target === undefined || extraTargets.length > 0) throw new Error('Goal Seek needs a single target cell');
+  if (changing === undefined || extraChanging.length > 0) throw new Error('Goal Seek needs a single changing cell');
+  const changingCell = changing.sheet.cells.get(changing.key);
+  if (changingCell?.f !== undefined) throw new Error('The changing cell must hold a value, not a formula');
+  if (changingCell !== undefined && changingCell.v !== undefined && !Number.isFinite(numberOf(changingCell.t, changingCell.v))) {
+    throw new Error('The changing cell must hold a number');
+  }
+
+  const probe = new WorkbookProbe(workbook);
+  const result = goalSeek((x) => probe.read(probe.set([changing], [x]), target), {
+    target: request.value,
+    guess: request.guess ?? storedNumber(changing),
+    ...(request.min === undefined ? {} : { min: request.min }),
+    ...(request.max === undefined ? {} : { max: request.max }),
+    ...(request.tolerance === undefined ? {} : { tolerance: request.tolerance }),
+    ...(request.maxEvaluations === undefined ? {} : { maxEvaluations: request.maxEvaluations }),
+    ...(request.method === undefined ? {} : { method: request.method }),
+  });
+
+  const applied = options.apply === true && result.converged;
+  if (applied) applyValues(workbook, [changing], [result.x]);
+  return { ...result, target: labelOf(target), changing: labelOf(changing), applied };
+}
+
+// ---------------------------------------------------------------------------
+// Solver
+// ---------------------------------------------------------------------------
+
+/** A constraint of a Solver model. */
+export interface SolverConstraintSpec {
+  /** Cell or range on the left-hand side; for `int` and `bin`, the variable cells concerned. */
+  cell: string;
+  op: Relation | 'int' | 'bin';
+  /** A number, or a cell or range holding the right-hand side. Absent for `int` and `bin`. */
+  rhs?: number | string;
+}
+
+/** A Solver model: what to optimize, by changing what, subject to what. */
+export interface SolverModel {
+  /** Cell holding the objective, normally a formula. */
+  objective: string;
+  /** `max` or `min` the objective, or make it reach `value`. */
+  goal: 'max' | 'min' | 'value';
+  /** The value to reach when `goal` is `value`. */
+  value?: number;
+  /** Cells or ranges to change; they hold numbers. */
+  variables: readonly string[];
+  constraints?: readonly SolverConstraintSpec[];
+  /** Make variables without an explicit lower bound non-negative, as Excel's option does; `true` by default. */
+  nonNegative?: boolean;
+  /** `auto` chooses the simplex for a linear model. */
+  method?: 'auto' | 'simplex' | 'nonlinear';
+  /** Sheet of references that name none. */
+  sheet?: string;
+  /** Evaluations the nonlinear search may spend. */
+  maxEvaluations?: number;
+}
+
+/** One constraint as it stands at the answer. */
+export interface SolverConstraintReport {
+  label: string;
+  lhs: number;
+  op: Relation;
+  rhs: number;
+  satisfied: boolean;
+  /** How far from binding: positive when there is room, zero when binding, negative when violated. */
+  slack: number;
+}
+
+/** How a Solver run ended. */
+export type SolverStatus = 'optimal' | 'infeasible' | 'unbounded' | 'limit' | 'unsupported';
+
+/** The outcome of {@link solveWorkbook}. */
+export interface SolverOutcome {
+  status: SolverStatus;
+  /** The algorithm that ran. */
+  method: 'simplex' | 'nonlinear';
+  /** Whether the model was found linear. */
+  linear: boolean;
+  message: string;
+  /** Objective at the answer; `NaN` when there is none. */
+  objective: number;
+  variables: { cell: string; value: number }[];
+  constraints: SolverConstraintReport[];
+  /** Recalculations of the workbook performed. */
+  calculations: number;
+  /** Whether the answer was written into the workbook. */
+  applied: boolean;
+}
+
+/** A row of the model: left cell, optional right cell, constant right-hand side. */
+interface Row {
+  label: string;
+  lhs: CellAddress;
+  rhsCell?: CellAddress;
+  rhs: number;
+  op: Relation;
+}
+
+/**
+ * Solves a model by changing cells of a workbook.
+ *
+ * @param workbook Workbook holding the model; edited only when `apply` is set and an optimum was found.
+ * @param model Objective, variables and constraints.
+ * @param options `apply` writes the answer into the variable cells and recalculates.
+ * @returns The outcome, with the status stated rather than guessed.
+ * @throws Error when a reference is invalid, a variable holds a formula, or a constraint is malformed.
+ */
+export function solveWorkbook(
+  workbook: WorkbookModel,
+  model: SolverModel,
+  options: { apply?: boolean } = {},
+): SolverOutcome {
+  const [objective, ...extraObjective] = expandReference(workbook, model.objective, model.sheet);
+  if (objective === undefined || extraObjective.length > 0) throw new Error('The objective must be a single cell');
+  const variables = model.variables.flatMap((text) => expandReference(workbook, text, model.sheet));
+  if (variables.length === 0) throw new Error('Solver needs at least one variable cell');
+  const indexOfVariable = new Map(variables.map((address, index) => [`${address.sheet.id}\u0000${address.key}`, index]));
+  if (indexOfVariable.size !== variables.length) throw new Error('A variable cell is listed twice');
+  for (const variable of variables) {
+    const cell = variable.sheet.cells.get(variable.key);
+    if (cell?.f !== undefined) throw new Error(`Variable ${labelOf(variable)} holds a formula; it must hold a number`);
+    if (cell !== undefined && cell.v !== undefined && !Number.isFinite(numberOf(cell.t, cell.v))) {
+      throw new Error(`Variable ${labelOf(variable)} does not hold a number`);
+    }
+  }
+  if (model.goal === 'value' && !Number.isFinite(model.value)) throw new Error('A goal of "value" needs the value to reach');
+
+  const n = variables.length;
+  const nonNegative = model.nonNegative ?? true;
+  const lower = new Array<number>(n).fill(nonNegative ? 0 : Number.NEGATIVE_INFINITY);
+  const upper = new Array<number>(n).fill(Number.POSITIVE_INFINITY);
+  const integer = new Array<boolean>(n).fill(false);
+  const rows: Row[] = [];
+
+  for (const spec of model.constraints ?? []) {
+    const left = expandReference(workbook, spec.cell, model.sheet);
+    if (spec.op === 'int' || spec.op === 'bin') {
+      for (const address of left) {
+        const index = indexOfVariable.get(`${address.sheet.id}\u0000${address.key}`);
+        if (index === undefined) throw new Error(`${labelOf(address)} is not a variable: only variables can be integer or binary`);
+        integer[index] = true;
+        if (spec.op === 'bin') {
+          lower[index] = 0;
+          upper[index] = 1;
+        }
+      }
+      continue;
+    }
+    const relation: Relation = spec.op;
+    const right = typeof spec.rhs === 'string' ? expandReference(workbook, spec.rhs, model.sheet) : undefined;
+    if (spec.rhs === undefined || (typeof spec.rhs === 'number' && !Number.isFinite(spec.rhs))) {
+      throw new Error(`Constraint on ${spec.cell} needs a right-hand side`);
+    }
+    if (right !== undefined && right.length !== 1 && right.length !== left.length) {
+      throw new Error(`Constraint ${spec.cell} ${spec.op} ${String(spec.rhs)}: the two sides have different sizes`);
+    }
+    left.forEach((address, index) => {
+      const rhsCell = right === undefined ? undefined : right[right.length === 1 ? 0 : index]!;
+      const constant = typeof spec.rhs === 'number' ? spec.rhs : 0;
+      const variable = indexOfVariable.get(`${address.sheet.id}\u0000${address.key}`);
+      // A variable against a constant is a bound, which the solvers treat better than a row.
+      if (variable !== undefined && rhsCell === undefined) {
+        if (relation === '<=' || relation === '=') upper[variable] = constant;
+        if (relation === '>=' || relation === '=') lower[variable] = constant;
+        return;
+      }
+      rows.push({
+        label: `${labelOf(address)} ${relation} ${rhsCell === undefined ? String(constant) : labelOf(rhsCell)}`,
+        lhs: address,
+        ...(rhsCell === undefined ? {} : { rhsCell }),
+        rhs: constant,
+        op: relation,
+      });
+    });
+  }
+
+  const probe = new WorkbookProbe(workbook);
+  const start = variables.map((address) => storedNumber(address));
+  const outputs = (x: readonly number[]): Calculation => probe.set(variables, x);
+  const objectiveAt = (x: readonly number[]): number => probe.read(outputs(x), objective);
+  const lhsAt = (row: Row, x: readonly number[]): number => {
+    const calculation = outputs(x);
+    return probe.read(calculation, row.lhs) - (row.rhsCell === undefined ? 0 : probe.read(calculation, row.rhsCell));
+  };
+
+  const finish = (
+    status: SolverStatus,
+    method: 'simplex' | 'nonlinear',
+    linear: boolean,
+    message: string,
+    x: readonly number[],
+  ): SolverOutcome => {
+    const hasAnswer = status === 'optimal' || status === 'limit';
+    const reports: SolverConstraintReport[] = [];
+    let objectiveValue = Number.NaN;
+    if (hasAnswer) {
+      objectiveValue = objectiveAt(x);
+      for (const row of rows) {
+        const lhs = lhsAt(row, x);
+        const slack = row.op === '<=' ? row.rhs - lhs : row.op === '>=' ? lhs - row.rhs : -Math.abs(lhs - row.rhs);
+        const slop = 1e-6 * Math.max(1, Math.abs(row.rhs));
+        reports.push({ label: row.label, lhs, op: row.op, rhs: row.rhs, satisfied: slack >= -slop, slack: Math.abs(slack) <= slop ? 0 : slack });
+      }
+    }
+    const applied = options.apply === true && status === 'optimal';
+    if (applied) applyValues(workbook, variables, x);
+    return {
+      status,
+      method,
+      linear,
+      message,
+      objective: objectiveValue,
+      variables: variables.map((address, index) => ({ cell: labelOf(address), value: hasAnswer ? x[index]! : start[index]! })),
+      constraints: reports,
+      calculations: probe.calculations,
+      applied,
+    };
+  };
+
+  const requested = model.method ?? 'auto';
+  const lp = requested === 'nonlinear' ? undefined : measureLinear(n, objectiveAt, rows, lhsAt);
+  if (requested === 'simplex' && lp === undefined) {
+    return finish('unsupported', 'simplex', false, 'The model is not linear: the simplex cannot solve it', start);
+  }
+
+  if (lp !== undefined) {
+    const constraints: LinearConstraint[] = lp.rows.map((row, index) => ({ a: row.a, op: rows[index]!.op, b: rows[index]!.rhs - row.constant }));
+    let c = lp.objective.a;
+    let constant = lp.objective.constant;
+    let sense: 'max' | 'min' = model.goal === 'max' ? 'max' : 'min';
+    if (model.goal === 'value') {
+      // Reaching a value is a feasibility problem: an equality row and nothing to optimize.
+      constraints.push({ a: lp.objective.a, op: '=', b: model.value! - lp.objective.constant });
+      c = new Array<number>(n).fill(0);
+      constant = 0;
+      sense = 'min';
+    }
+    const solved = solveLinearProgram({ sense, c, constant, constraints, lower, upper, integer });
+    if (solved.status === 'optimal') {
+      return finish('optimal', 'simplex', true, `Optimal solution found by the simplex (${solved.iterations} pivots${solved.nodes > 1 ? `, ${solved.nodes} nodes` : ''})`, solved.x);
+    }
+    const failures = {
+      infeasible: ['infeasible', 'No feasible solution: the constraints contradict each other'],
+      unbounded: ['unbounded', 'The objective is unbounded: add a constraint'],
+      'iteration-limit': ['limit', 'The simplex stopped at its iteration limit'],
+    } as const;
+    const [status, message] = failures[solved.status as keyof typeof failures];
+    return finish(status, 'simplex', true, message, start);
+  }
+
+  if (integer.some(Boolean)) {
+    return finish('unsupported', 'nonlinear', false, 'Integer and binary variables are only supported for linear models', start);
+  }
+  const wanted = model.value ?? 0;
+  const solved = solveNonlinear(
+    {
+      sense: model.goal === 'max' ? 'max' : 'min',
+      f: model.goal === 'value' ? (x) => (objectiveAt(x) - wanted) ** 2 : objectiveAt,
+      x0: start,
+      lower,
+      upper,
+      constraints: rows.map((row) => ({ g: (x: readonly number[]) => lhsAt(row, x), op: row.op, b: row.rhs })),
+    },
+    model.maxEvaluations === undefined ? {} : { maxEvaluations: model.maxEvaluations },
+  );
+  if (model.goal === 'value' && solved.status === 'optimal' && Math.abs(objectiveAt(solved.x) - wanted) > 1e-6 * Math.max(1, Math.abs(wanted))) {
+    return finish('infeasible', 'nonlinear', false, 'The value could not be reached from these variables', start);
+  }
+  if (solved.status === 'optimal') {
+    return finish('optimal', 'nonlinear', false, `Local optimum found by the nonlinear search (${solved.evaluations} evaluations)`, solved.x);
+  }
+  if (solved.status === 'infeasible') {
+    return finish('infeasible', 'nonlinear', false, 'No feasible point found: the constraints may contradict each other', start);
+  }
+  return finish('limit', 'nonlinear', false, 'The nonlinear search stopped at its evaluation limit', solved.x);
+}
+
+/** The linear form of the model, when it has one. */
+interface LinearForm {
+  objective: { a: number[]; constant: number };
+  rows: { a: number[]; constant: number }[];
+}
+
+/**
+ * Measures whether the model is linear, and if so reads its coefficients.
+ *
+ * @param n Number of variables.
+ * @param objectiveAt Objective as a function of the variables.
+ * @param rows Constraint rows.
+ * @param lhsAt Left side of a row as a function of the variables.
+ * @returns The coefficients, or `undefined` when one output is not an affine function of the variables.
+ */
+function measureLinear(
+  n: number,
+  objectiveAt: (x: readonly number[]) => number,
+  rows: readonly Row[],
+  lhsAt: (row: Row, x: readonly number[]) => number,
+): LinearForm | undefined {
+  const functions: ((x: readonly number[]) => number)[] = [objectiveAt, ...rows.map((row) => (x: readonly number[]) => lhsAt(row, x))];
+  const origin = new Array<number>(n).fill(0);
+  const base = functions.map((fn) => fn(origin));
+  if (base.some((value) => !Number.isFinite(value))) return undefined;
+
+  const slopes: number[][] = functions.map(() => new Array<number>(n).fill(0));
+  for (let index = 0; index < n; index += 1) {
+    const unit = origin.slice();
+    unit[index] = 1;
+    for (const [at, fn] of functions.entries()) {
+      const value = fn(unit);
+      if (!Number.isFinite(value)) return undefined;
+      slopes[at]![index] = value - base[at]!;
+    }
+  }
+
+  // Three points that are not the axes: an affine function agrees at all of them.
+  for (const offset of [0.37, 1.91, -2.43]) {
+    const point = origin.map((_, index) => offset * (index + 1) + (index % 2 === 0 ? 0.5 : -0.25));
+    for (const [at, fn] of functions.entries()) {
+      const expected = base[at]! + slopes[at]!.reduce((total, slope, index) => total + slope * point[index]!, 0);
+      const actual = fn(point);
+      if (!Number.isFinite(actual) || Math.abs(actual - expected) > 1e-7 * (1 + Math.abs(expected))) return undefined;
+    }
+  }
+  return {
+    objective: { a: slopes[0]!, constant: base[0]! },
+    rows: rows.map((_, index) => ({ a: slopes[index + 1]!, constant: base[index + 1]! })),
+  };
+}

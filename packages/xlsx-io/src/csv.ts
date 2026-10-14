@@ -20,7 +20,10 @@ import {
   getUsedRange,
   isValidSheetName,
   toCellModel,
+  uniqueQueryColumnNames,
   type CellModel,
+  type QueryTable,
+  type QueryValue,
   type WorkbookModel,
 } from '@cellforge/model';
 
@@ -292,6 +295,39 @@ export function csvToWorkbook(text: string, options: ReadCsvOptions = {}): Workb
   });
 
   return workbook;
+}
+
+/**
+ * Reads CSV text as a table of typed values, the input of a query.
+ *
+ * Values are typed with the same conservative rules as {@link csvToWorkbook}.
+ * Records with no field at all (blank lines) are dropped, records shorter than
+ * the widest are padded with empty cells, and a column the header leaves unnamed
+ * is called `Column<n>`.
+ *
+ * @param text File content.
+ * @param options Delimiter override, and whether the first record names the columns (default).
+ * @returns The table; no columns when the text holds no record.
+ */
+export function csvToTable(text: string, options: CsvDialect & { headers?: boolean } = {}): QueryTable {
+  const plain = stripByteOrderMark(text);
+  const declared = separatorDirective(plain);
+  const delimiter = options.delimiter ?? declared ?? detectDelimiter(bodyOf(plain, declared));
+  const records = parseCsv(text, { delimiter }).filter((record) => record.some((field) => field !== ''));
+  if (records.length === 0) return { columns: [], rows: [] };
+
+  const width = records.reduce((max, record) => Math.max(max, record.length), 0);
+  const headed = options.headers !== false;
+  const names = headed ? records[0]! : [];
+  const columns = uniqueQueryColumnNames(Array.from({ length: width }, (_, index) => names[index] ?? ''));
+  const rows = (headed ? records.slice(1) : records).map((record) =>
+    columns.map((_, index): QueryValue => {
+      const field = record[index];
+      if (field === undefined) return null;
+      return cellFromField(field, delimiter)?.v ?? null;
+    }),
+  );
+  return { columns, rows };
 }
 
 /**

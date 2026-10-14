@@ -92,6 +92,9 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   tabColor: (sheet) => {
     sheet.tabColor = 'FF00FF00';
   },
+  pageSetup: (sheet) => {
+    sheet.pageSetup = { orientation: 'landscape', scale: 55 };
+  },
   defaultColWidth: (sheet) => {
     sheet.defaultColWidth = 15;
   },
@@ -162,6 +165,49 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  pivots: (sheet) => {
+    sheet.pivots = [
+      {
+        id: 'pivot-broken',
+        name: 'PivotBroken',
+        cacheId: 99,
+        sourceRef: 'A1:B2',
+        location: 'F1',
+        rowFields: ['A'],
+        colFields: [],
+        pageFields: [],
+        dataFields: [{ name: 'B', aggregation: 'sum' }],
+        editable: true,
+      },
+    ];
+  },
+  tables: (sheet) => {
+    sheet.tables = [
+      {
+        id: 'table-broken',
+        name: 'TableBroken',
+        ref: 'J1:K3',
+        columns: [{ name: 'A' }, { name: 'B' }],
+        headerRow: true,
+        totalsRow: false,
+        styleName: 'TableStyleLight1',
+      },
+    ];
+  },
+  comments: (sheet) => {
+    sheet.comments = [{ id: 'comment-broken', ref: 'C3', text: 'Note ajoutée' }];
+  },
+  drawings: (sheet) => {
+    sheet.drawings = [
+      {
+        id: 'drawing-broken',
+        kind: 'shape',
+        name: 'Forme ajoutée',
+        anchor: { kind: 'oneCell', from: { col: 20, row: 20, colOff: 0, rowOff: 0 }, ext: { cx: 100, cy: 100 } },
+        shape: { preset: 'rect' },
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -199,6 +245,24 @@ const BREAK_WORKBOOK: Record<
   preservedWorkbookRelationships: (workbook) => {
     workbook.preservedWorkbookRelationships = undefined;
   },
+  externalLinks: (workbook) => {
+    workbook.externalLinks = [
+      { id: 'link-broken', target: 'autre.xlsx', sheetNames: ['Feuil1'], cache: [] },
+    ];
+  },
+  queries: (workbook) => {
+    workbook.queries = [
+      {
+        name: 'Cassée',
+        source: { kind: 'file', location: 'autre.csv', format: 'csv' },
+        steps: [],
+        load: { sheet: 'Autre' },
+      },
+    ];
+  },
+  themePalette: (workbook) => {
+    workbook.themePalette = workbook.themePalette?.map((color, slot) => (slot === 4 ? 'FF000001' : color));
+  },
 };
 
 /**
@@ -228,6 +292,16 @@ function completeWorkbook(): WorkbookModel {
   ];
   first.autoFilter = parseRange('A1:D4')!;
   first.tabColor = 'FFFF0000';
+  first.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9,
+    scale: 80,
+    margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+    headerFooter: { oddHeader: '&CTitre', oddFooter: '&LPage &P sur &N' },
+    printGridlines: true,
+    rowBreaks: [20],
+    colBreaks: [4],
+  };
   first.defaultColWidth = 12.5;
   first.defaultRowHeight = 18;
   first.showGridLines = false;
@@ -260,6 +334,42 @@ function completeWorkbook(): WorkbookModel {
       },
     },
   ];
+  first.pivots = [
+    {
+      id: 'pivot-fixture',
+      name: 'PivotFixture',
+      cacheId: 1,
+      sourceRef: "'Une'!$A$1:$B$2",
+      location: 'F1',
+      rowFields: ['texte'],
+      colFields: [],
+      pageFields: [],
+      dataFields: [{ name: 'Field2', aggregation: 'sum' }],
+      editable: true,
+    },
+  ];
+  first.tables = [
+    {
+      id: 'table-fixture',
+      name: 'TableFixture',
+      ref: 'H1:I3',
+      columns: [{ name: 'H' }, { name: 'I', totalsRowFunction: 'sum' }],
+      headerRow: true,
+      totalsRow: false,
+      styleName: 'TableStyleMedium2',
+      showRowStripes: true,
+    },
+  ];
+  first.comments = [{ id: 'comment-fixture', ref: 'B2', author: 'Moi', text: 'Une note', visible: true }];
+  first.drawings = [
+    {
+      id: 'drawing-fixture',
+      kind: 'shape',
+      name: 'Forme',
+      anchor: { kind: 'oneCell', from: { col: 12, row: 1, colOff: 0, rowOff: 0 }, ext: { cx: 1_828_800, cy: 914_400 } },
+      shape: { preset: 'ellipse', fill: '4472C4', text: 'Forme' },
+    },
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);
@@ -269,6 +379,17 @@ function completeWorkbook(): WorkbookModel {
   workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$B$2" });
   workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
+  workbook.externalLinks = [
+    { id: 'link-fixture', target: 'source.xlsx', sheetNames: ['Feuil1'], cache: [{ sheet: 'Feuil1', cells: [{ ref: 'A1', t: 'n', v: 12 }] }] },
+  ];
+  workbook.queries = [
+    {
+      name: 'Fixture',
+      source: { kind: 'file', location: 'source.csv', format: 'csv' },
+      steps: [{ kind: 'selectColumns', columns: ['A'] }],
+      load: { sheet: 'Une' },
+    },
+  ];
   workbook.preservedContentTypes =
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
@@ -281,6 +402,7 @@ function completeWorkbook(): WorkbookModel {
   workbook.preservedWorkbookRelationships = [
     { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
   ];
+  workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   return workbook;
 }
 

@@ -8,12 +8,14 @@
  */
 
 import {
+  BaselineOffset,
   BooleanNumber,
   BorderStyleTypes,
   CellValueType,
   DateSystem,
   HorizontalAlign,
   LocaleType,
+  TextDecoration,
   VerticalAlign,
   WrapStrategy,
   type ICellData,
@@ -24,13 +26,23 @@ import {
   type IWorksheetData,
 } from '@univerjs/core';
 import {
+  cloneChart,
+  cloneDrawing,
+  cloneExternalLink,
+  clonePageSetup,
+  cloneQuery,
+  cloneStyle,
   createStyleTable,
+  forEachCellInRange,
+  formatRangeA1,
   internStyle,
+  isErrorValue,
   isValidSheetName,
   MAX_COLUMN_INDEX,
   MAX_ROW_INDEX,
   normalizeRange,
   parseCellKey,
+  parseRange,
   resolveStyle,
   toCellKey,
   type BordersModel,
@@ -119,7 +131,14 @@ export function toUniverStyle(style: CellStyleModel): IStyleData | undefined {
     if (style.font.size !== undefined) converted.fs = style.font.size;
     if (style.font.bold !== undefined) converted.bl = style.font.bold ? BooleanNumber.TRUE : BooleanNumber.FALSE;
     if (style.font.italic !== undefined) converted.it = style.font.italic ? BooleanNumber.TRUE : BooleanNumber.FALSE;
-    if (style.font.underline === true) converted.ul = { s: BooleanNumber.TRUE };
+    if (style.font.underline === true) {
+      // Univer draws a single and a double line; the accounting variants show as
+      // the plain line of the same count, and the model keeps the exact style.
+      const double = style.font.underlineStyle === 'double' || style.font.underlineStyle === 'doubleAccounting';
+      converted.ul = double ? { s: BooleanNumber.TRUE, t: TextDecoration.DOUBLE } : { s: BooleanNumber.TRUE };
+    }
+    if (style.font.vertAlign === 'superscript') converted.va = BaselineOffset.SUPERSCRIPT;
+    else if (style.font.vertAlign === 'subscript') converted.va = BaselineOffset.SUBSCRIPT;
     if (style.font.strike === true) converted.st = { s: BooleanNumber.TRUE };
     const color = argbToHex(style.font.color);
     if (color !== undefined) converted.cl = { rgb: color };
@@ -200,7 +219,12 @@ export function fromUniverStyle(
   if (resolved.fs != null) font.size = resolved.fs;
   if (resolved.bl != null) font.bold = resolved.bl === BooleanNumber.TRUE;
   if (resolved.it != null) font.italic = resolved.it === BooleanNumber.TRUE;
-  if (resolved.ul != null) font.underline = true;
+  if (resolved.ul != null) {
+    font.underline = true;
+    if (resolved.ul.t === TextDecoration.DOUBLE) font.underlineStyle = 'double';
+  }
+  if (resolved.va === BaselineOffset.SUPERSCRIPT) font.vertAlign = 'superscript';
+  else if (resolved.va === BaselineOffset.SUBSCRIPT) font.vertAlign = 'subscript';
   if (resolved.st != null) font.strike = true;
   if (resolved.cl?.rgb != null) font.color = hexToArgb(resolved.cl.rgb);
   if (Object.keys(font).length > 0) model.font = font;
@@ -550,23 +574,116 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   if (source.selections !== undefined) {
     target.selections = source.selections.map((selection) => ({ ...selection }));
   }
+  // How the sheet prints is not drawn by the grid either.
+  if (source.pageSetup !== undefined) target.pageSetup = clonePageSetup(source.pageSetup);
   // A split view is not a frozen pane — it is a divider the user dragged — and no
   // grid shown by this application draws one. It is kept rather than dropped.
   if (source.splitPanes !== undefined) target.splitPanes = { ...source.splitPanes };
   // Charts are drawn by the shell overlay, not by Univer's snapshot: they must
   // survive a grid round trip the same way a preserved drawing relationship does.
   if (source.charts !== undefined) {
-    target.charts = source.charts.map((chart) => ({
-      ...chart,
-      series: chart.series.map((series) => ({ ...series })),
-      anchor: {
-        ...chart.anchor,
-        from: { ...chart.anchor.from },
-        ...(chart.anchor.to === undefined ? {} : { to: { ...chart.anchor.to } }),
-        ...(chart.anchor.ext === undefined ? {} : { ext: { ...chart.anchor.ext } }),
-      },
+    target.charts = source.charts.map((chart) => cloneChart(chart));
+  }
+  // Pivot tables are not drawn by Univer's snapshot; they must survive a grid
+  // round trip the same way charts and preserved relationships do.
+  if (source.pivots !== undefined) {
+    target.pivots = source.pivots.map((pivot) => ({
+      ...pivot,
+      rowFields: [...pivot.rowFields],
+      colFields: [...pivot.colFields],
+      pageFields: [...pivot.pageFields],
+      dataFields: pivot.dataFields.map((field) => ({ ...field })),
     }));
   }
+  // Structured tables are metadata over cells Univer already holds: the grid
+  // does not know them, so the model's own copy has to come back.
+  if (source.tables !== undefined) {
+    target.tables = source.tables.map((table) => ({
+      ...table,
+      columns: table.columns.map((column) => ({ ...column })),
+    }));
+  }
+  // Notes are drawn by the shell, not by Univer's snapshot, and they are anchored
+  // to a cell address rather than to a cell object: the model's copy is the truth.
+  if (source.comments !== undefined) target.comments = source.comments.map((comment) => ({ ...comment }));
+  // Pictures and shapes are floating objects the grid does not draw yet; the
+  // picture bytes are shared, never copied (they are not edited in place).
+  if (source.drawings !== undefined) target.drawings = source.drawings.map((drawing) => cloneDrawing(drawing));
+}
+
+/**
+ * Gives a style the grid rebuilt back what the grid cannot show.
+ *
+ * Univer states a colour as a value, a fill as one flat colour and an underline
+ * as single or double, so a style it hands back has lost the theme reference, the
+ * gradient, the pattern and the accounting line the model held. They are not the
+ * user's to lose: each is restored when the property the grid *can* show — the
+ * colour, the underline — is the one it was given. Recolouring a cell is a real
+ * change and drops the reference with it, which is what an edit means.
+ *
+ * @param shown Style rebuilt from the grid.
+ * @param previousCell Same cell in the model the grid was handed, if any.
+ * @param previousModel That model.
+ * @returns The style to record, `shown` itself when there is nothing to restore.
+ */
+function carryUnshown(
+  shown: CellStyleModel | undefined,
+  previousCell: CellModel | undefined,
+  previousModel: WorkbookModel | undefined,
+): CellStyleModel | undefined {
+  if (shown === undefined || previousCell === undefined || previousModel === undefined) return shown;
+  const before = resolveStyle(previousModel, previousCell.s);
+  const result = cloneStyle(shown);
+  const sameColor = (left: string | undefined, right: string | undefined): boolean =>
+    left !== undefined && right !== undefined && hexToArgb(left) === hexToArgb(right);
+
+  if (result.font !== undefined && before.font !== undefined) {
+    if (before.font.colorTheme !== undefined && sameColor(result.font.color, before.font.color)) {
+      result.font.colorTheme = { ...before.font.colorTheme };
+    }
+    const visible = (line: string | undefined): 'single' | 'double' =>
+      line === 'double' || line === 'doubleAccounting' ? 'double' : 'single';
+    if (
+      result.font.underline === true &&
+      before.font.underline === true &&
+      before.font.underlineStyle !== undefined &&
+      visible(before.font.underlineStyle) === visible(result.font.underlineStyle)
+    ) {
+      result.font.underlineStyle = before.font.underlineStyle;
+    }
+  }
+
+  if (result.fill !== undefined && before.fill !== undefined) {
+    // A gradient and a pattern are drawn flat by the grid, in `fgColor ?? bgColor`.
+    const shownColor = result.fill.fgColor;
+    const keptColor = before.fill.fgColor ?? before.fill.bgColor;
+    if (sameColor(shownColor, keptColor)) {
+      if (
+        before.fill.gradient !== undefined ||
+        (before.fill.pattern !== undefined && before.fill.pattern !== 'solid')
+      ) {
+        result.fill = cloneStyle({ fill: before.fill }).fill!;
+      } else if (before.fill.fgTheme !== undefined) {
+        result.fill.fgTheme = { ...before.fill.fgTheme };
+      }
+    }
+  }
+
+  if (result.border !== undefined && before.border !== undefined) {
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+      const edge = result.border[side];
+      const was = before.border[side];
+      if (
+        edge !== undefined &&
+        was?.colorTheme !== undefined &&
+        edge.style === was.style &&
+        sameColor(edge.color, was.color)
+      ) {
+        edge.colorTheme = { ...was.colorTheme };
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -626,6 +743,109 @@ function viewSetting<T>(sent: T, shown: T, stated: T | undefined): T | undefined
 }
 
 /**
+ * The part of a Univer worksheet that knows which cells a formula spilled into.
+ *
+ * A snapshot does not: Univer keeps the result of a dynamic array in its formula
+ * data and marks the cells it fills when they are read one by one. The grid hands
+ * the adapter the worksheet itself, through this narrow view of it.
+ */
+export interface SpillSource {
+  /** The cell as the grid shows it, spilled values included. */
+  getCell(row: number, col: number): (ICellData & { isInArrayFormulaRange?: boolean | null | void }) | null | undefined | void;
+}
+
+/**
+ * Records, in the model, what the grid's dynamic array formulas spilled.
+ *
+ * Without this, a formula typed in the grid — `=SEQUENCE(3)`, `=SORT(A1:A9)` —
+ * comes back as an ordinary formula with its first value: no `D`, no spill range,
+ * and none of the cells it filled. The file written from that is wrong in the way
+ * that matters most: Excel opens an unmarked formula with implicit intersection
+ * and shows one cell.
+ *
+ * The anchor of a spill is a cell with a formula the grid flags as filling an
+ * array; its extent is the run of flagged cells below and to the right of it,
+ * stopping at the next formula, since a spill never covers another one. The
+ * anchor is marked `D` with the spill range in `F`, and each spilled cell holds
+ * its value, as Excel stores them. A cell the model held from an earlier spill, which the
+ * grid no longer covers and nobody changed, is removed instead of left behind
+ * as a constant.
+ *
+ * @param sheet Worksheet rebuilt from the snapshot, updated in place.
+ * @param source The grid's worksheet.
+ * @param previousSheet Same worksheet in the model the grid was handed.
+ */
+function applySpills(sheet: SheetModel, source: SpillSource, previousSheet: SheetModel | undefined): void {
+  const flagged = (row: number, col: number): boolean => source.getCell(row, col)?.isInArrayFormulaRange === true;
+  const covered = new Set<string>();
+
+  for (const [key, cell] of [...sheet.cells]) {
+    if (cell.f === undefined) continue;
+    const at = parseCellKey(key);
+    if (at === undefined || !flagged(at.row, at.col)) continue;
+
+    let rows = 1;
+    while (flagged(at.row + rows, at.col) && !hasFormula(sheet, { row: at.row + rows, col: at.col })) rows += 1;
+    let cols = 1;
+    while (flagged(at.row, at.col + cols) && !hasFormula(sheet, { row: at.row, col: at.col + cols })) cols += 1;
+
+    const extent = { start: at, end: { row: at.row + rows - 1, col: at.col + cols - 1 } };
+    const anchor: CellModel = { ...cell, D: true, F: formatRangeA1(extent) };
+    if (typeof anchor.v === 'string' && isErrorValue(anchor.v)) anchor.t = 'e';
+    sheet.cells.set(key, anchor);
+    covered.add(key);
+
+    for (let row = extent.start.row; row <= extent.end.row; row += 1) {
+      for (let col = extent.start.col; col <= extent.end.col; col += 1) {
+        if (row === at.row && col === at.col) continue;
+        const spilledKey = toCellKey({ row, col });
+        const shown = source.getCell(row, col);
+        const value = shown?.v ?? undefined;
+        covered.add(spilledKey);
+        const existing = sheet.cells.get(spilledKey);
+        const spilled: CellModel =
+          value === undefined
+            ? { t: 'z' }
+            : { t: typeof value === 'string' && isErrorValue(value) ? 'e' : valueTypeOf(value, shown?.t), v: value };
+        // Style 0 is the table's empty record: carrying it states nothing.
+        if (existing?.s !== undefined && existing.s !== 0) spilled.s = existing.s;
+        if (existing?.z !== undefined) spilled.z = existing.z;
+        sheet.cells.set(spilledKey, spilled);
+      }
+    }
+  }
+
+  // What an earlier spill left, that this one no longer reaches.
+  for (const [anchorKey, anchor] of previousSheet?.cells ?? []) {
+    if (anchor.D !== true || anchor.F === undefined) continue;
+    const range = parseRange(anchor.F);
+    if (range === undefined) continue;
+    forEachCellInRange(range, (ref) => {
+      const key = toCellKey(ref);
+      if (key === anchorKey || covered.has(key)) return;
+      const before = previousSheet?.cells.get(key);
+      const now = sheet.cells.get(key);
+      if (before === undefined || now === undefined || now.f !== undefined || before.f !== undefined) return;
+      if (before.v !== now.v) return;
+      const style = now.s === 0 ? undefined : now.s;
+      if (style === undefined && now.z === undefined) sheet.cells.delete(key);
+      else sheet.cells.set(key, { t: 'z', ...(style === undefined ? {} : { s: style }), ...(now.z === undefined ? {} : { z: now.z }) });
+    });
+  }
+}
+
+/**
+ * Reports whether a cell of the rebuilt worksheet holds a formula.
+ *
+ * @param sheet Worksheet.
+ * @param ref Cell to look at.
+ * @returns Whether it holds one.
+ */
+function hasFormula(sheet: SheetModel, ref: { row: number; col: number }): boolean {
+  return sheet.cells.get(toCellKey(ref))?.f !== undefined;
+}
+
+/**
  * Rebuilds a model from a Univer snapshot.
  *
  * Cells whose value and formula are unchanged keep the model's own record, which
@@ -637,7 +857,7 @@ function viewSetting<T>(sent: T, shown: T, stated: T | undefined): T | undefined
  */
 export function fromUniverWorkbook(
   snapshot: IWorkbookData,
-  options: { previous?: WorkbookModel; activeSheetId?: string } = {},
+  options: { previous?: WorkbookModel; activeSheetId?: string; spillSources?: ReadonlyMap<string, SpillSource> } = {},
 ): WorkbookModel {
   const previous = options.previous;
   const styleTable = createStyleTable();
@@ -648,6 +868,8 @@ export function fromUniverWorkbook(
     if (source === undefined) continue;
     const previousSheet = previous?.sheets.find((sheet) => sheet.id === sheetId);
     const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet, previous);
+    const spills = options.spillSources?.get(sheetId);
+    if (spills !== undefined) applySpills(sheet, spills, previousSheet);
     sheets.push(sheet);
   }
 
@@ -661,6 +883,9 @@ export function fromUniverWorkbook(
     activeSheet: Math.min(activeIndex, Math.max(0, sheets.length - 1)),
     definedNames: previous?.definedNames ?? [],
     props: previous?.props ?? {},
+    // The theme's colours: the grid shows only resolved values, and a themed colour
+    // that outlives an edit needs the palette it was resolved against.
+    ...(previous?.themePalette === undefined ? {} : { themePalette: [...previous.themePalette] }),
     // The snapshot holds no archive entry, so the parts the grid cannot express
     // are carried over rather than rebuilt — the same rule as for the outline
     // levels and the preserved worksheet elements.
@@ -678,6 +903,13 @@ export function fromUniverWorkbook(
     ...(previous?.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships }),
+    // Links to other workbooks live in formulas the grid keeps as text: the link
+    // list and its cached values are the model's, not the snapshot's.
+    ...(previous?.externalLinks === undefined
+      ? {}
+      : { externalLinks: previous.externalLinks.map((link) => cloneExternalLink(link)) }),
+    // Saved imports are definitions the grid knows nothing about.
+    ...(previous?.queries === undefined ? {} : { queries: previous.queries.map((query) => cloneQuery(query)) }),
   };
 }
 
@@ -781,7 +1013,11 @@ function sheetFromUniver(
     for (const [columnIndex, rawCell] of Object.entries(row)) {
       if (rawCell === null || rawCell === undefined) continue;
       const key = toCellKey({ row: Number(rowIndex), col: Number(columnIndex) });
-      const styleOfCell = fromUniverStyle(rawCell.s, snapshot.styles);
+      const styleOfCell = carryUnshown(
+        fromUniverStyle(rawCell.s, snapshot.styles),
+        previousSheet?.cells.get(key),
+        previousModel,
+      );
       const styleIndex = styleOfCell === undefined ? undefined : internStyle(styleTable, styleOfCell);
       const previousCell = previousSheet?.cells.get(key);
       // The grid hands back, for a cell nobody formatted, the very object it was

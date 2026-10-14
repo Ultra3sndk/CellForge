@@ -19,6 +19,16 @@ import {
   addSheet,
   createChart,
   createEmptyWorkbook,
+  createComment,
+  addExternalLink,
+  addQuery,
+  createExternalLink,
+  createQuery,
+  setExternalCell,
+  createImage,
+  createShape,
+  createPivotTable,
+  insertTable,
   parseRange,
   resolveStyle,
   setCellValue,
@@ -31,6 +41,12 @@ import { describe, expect, it } from 'vitest';
 import { fromUniverWorkbook, toUniverWorkbook } from '../src/univer-adapter.js';
 import type { SizeUnit } from '../src/sizes.js';
 import { withinRounding } from '../src/sizes.js';
+
+/** A valid 1 × 1 PNG. */
+const PNG_1X1 = Uint8Array.from(
+  atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+  (character) => character.charCodeAt(0),
+);
 
 /** Every field of a worksheet, so that a new one cannot go unnoticed. */
 const SHEET_FIELDS = [
@@ -51,6 +67,7 @@ const SHEET_FIELDS = [
   'preservedRelationships',
   'autoFilter',
   'tabColor',
+  'pageSetup',
   'defaultColWidth',
   'defaultRowHeight',
   'showGridLines',
@@ -70,6 +87,10 @@ const SHEET_FIELDS = [
   'selections',
   'splitPanes',
   'charts',
+  'pivots',
+  'tables',
+  'comments',
+  'drawings',
 ] as const;
 
 /** Every field of a workbook. */
@@ -86,6 +107,9 @@ const WORKBOOK_FIELDS = [
   'preservedWorkbookElements',
   'preservedWorkbookRelationships',
   'preservedWorkbookNamespaces',
+  'themePalette',
+  'externalLinks',
+  'queries',
 ] as const;
 
 /**
@@ -123,6 +147,16 @@ function completeWorkbook(): WorkbookModel {
   first.preservedRelationships = [{ element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/drawing1.xml', external: false }];
   first.autoFilter = parseRange('A1:D4')!;
   first.tabColor = 'FFFF0000';
+  first.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+    headerFooter: { oddFooter: '&CPage &P' },
+    rowBreaks: [20],
+  };
   first.defaultColWidth = 12.5;
   first.defaultRowHeight = 18;
   first.showGridLines = false;
@@ -144,6 +178,26 @@ function completeWorkbook(): WorkbookModel {
   setCellValue(first, 'A2', 1);
   setCellValue(first, 'A3', 2);
   first.charts = [createChart(first, { type: 'col', title: 'Histo', dataRange: 'A2:A3' })];
+  setCellValue(first, 'B1', 'Val');
+  setCellValue(first, 'B2', 10);
+  setCellValue(first, 'B3', 20);
+  first.pivots = [
+    createPivotTable(workbook, first, {
+      sourceRange: 'A1:B3',
+      rowFields: ['texte'],
+      dataFields: ['Val'],
+      location: 'F1',
+    }),
+  ];
+  setCellValue(first, 'H1', 'Col');
+  setCellValue(first, 'H2', 1);
+  setCellValue(first, 'H3', 2);
+  first.tables = [insertTable(workbook, first, { range: 'H1:H3', name: 'TableFixture' })];
+  first.comments = [createComment({ ref: 'B2', text: 'Une note', author: 'Moi', visible: true })];
+  first.drawings = [
+    createImage(first, { data: PNG_1X1, at: 'M2', description: 'Logo' }),
+    createShape(first, { preset: 'ellipse', at: 'M10', fill: '4472C4', text: 'Forme' }),
+  ];
 
   const second = addSheet(workbook, 'Deux');
   setCellValue(second, 'A1', 1);
@@ -152,8 +206,20 @@ function completeWorkbook(): WorkbookModel {
   workbook.dateSystem = '1904';
   workbook.activeSheet = 1;
   workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$B$2" });
+  workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
+  const link = createExternalLink({ target: 'source.xlsx', sheetNames: ['Feuil1'] });
+  setExternalCell(link, 'Feuil1', 'A1', 12);
+  addExternalLink(workbook, link);
+  addQuery(
+    workbook,
+    createQuery({
+      name: 'Ventes',
+      source: { kind: 'file', location: 'ventes.csv', format: 'csv' },
+      steps: [{ kind: 'selectColumns', columns: ['A'] }],
+    }),
+  );
   workbook.preservedContentTypes = '<Types/>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
   workbook.preservedWorkbookNamespaces = {

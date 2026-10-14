@@ -9,6 +9,16 @@ import type { ChartModel, ChartType } from '@cellforge/model';
 import type { ReactElement } from 'react';
 
 import type { ResolvedSeries } from './chart-data.js';
+import {
+  bubbleRadius,
+  ellipseSlicePath,
+  obliqueOffset,
+  radarPoint,
+  radarPolygon,
+  shade,
+  surfaceBand,
+  surfaceMesh,
+} from './chart-geometry.js';
 
 const PALETTE = ['#4c78a8', '#f58518', '#e45756', '#72b7b2', '#54a24b', '#eeca3b', '#b279a2'];
 
@@ -50,13 +60,14 @@ export function ChartSvg(props: ChartSvgProps): ReactElement {
           {chart.title}
         </text>
       ) : null}
-      {paint(chart.type, series, pad.l, pad.t, plotW, plotH)}
+      {paint(chart, chart.type, series, pad.l, pad.t, plotW, plotH)}
       {chart.showLegend ? legend(series, width - pad.r + 8, pad.t) : null}
     </svg>
   );
 }
 
 function paint(
+  chart: ChartModel,
   type: ChartType,
   series: ResolvedSeries[],
   x: number,
@@ -64,19 +75,29 @@ function paint(
   w: number,
   h: number,
 ): ReactElement {
+  const view = chart.view3D;
   switch (type) {
     case 'col':
-      return columns(series, x, y, w, h, false);
+      return view === undefined ? columns(series, x, y, w, h, false) : columns3D(series, x, y, w, h, false, view);
     case 'bar':
-      return columns(series, x, y, w, h, true);
+      return view === undefined ? columns(series, x, y, w, h, true) : columns3D(series, x, y, w, h, true, view);
     case 'line':
     case 'area':
-      return lines(series, x, y, w, h, type === 'area');
+      return view === undefined
+        ? lines(series, x, y, w, h, type === 'area')
+        : lines3D(series, x, y, w, h, type === 'area', view);
     case 'pie':
+      return view === undefined ? pie(series, x, y, w, h, false) : pie3D(series, x, y, w, h, view);
     case 'doughnut':
-      return pie(series, x, y, w, h, type === 'doughnut');
+      return pie(series, x, y, w, h, true);
     case 'scatter':
       return scatter(series, x, y, w, h);
+    case 'radar':
+      return radar(series, x, y, w, h, chart.radarFilled === true);
+    case 'bubble':
+      return bubble(series, x, y, w, h);
+    case 'surface':
+      return view === undefined ? surfaceFlat(series, x, y, w, h) : surface3D(series, x, y, w, h);
   }
 }
 
@@ -220,6 +241,286 @@ function scatter(series: ResolvedSeries[], x: number, y: number, w: number, h: n
     });
   });
   return <g>{elements}</g>;
+}
+
+function radar(
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  filled: boolean,
+): ReactElement {
+  const count = Math.max(3, ...series.map((entry) => entry.values.length));
+  const max = Math.max(1, ...series.flatMap((entry) => entry.values));
+  const labelRoom = 16;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const radius = Math.max(8, Math.min(w, h) / 2 - labelRoom);
+  const elements: ReactElement[] = [];
+  for (let ring = 1; ring <= 4; ring += 1) {
+    const points = Array.from({ length: count }, (_, index) => radarPoint(cx, cy, radius, index, count, ring / 4));
+    elements.push(
+      <polygon key={`ring${ring}`} points={toPoints(points)} fill="none" stroke="#dde1e8" />,
+    );
+  }
+  const labels = series[0]?.categories ?? [];
+  for (let index = 0; index < count; index += 1) {
+    const end = radarPoint(cx, cy, radius, index, count, 1);
+    const label = radarPoint(cx, cy, radius + 9, index, count, 1);
+    elements.push(
+      <line key={`spoke${index}`} x1={cx} y1={cy} x2={end.x} y2={end.y} stroke="#dde1e8" />,
+      <text key={`label${index}`} x={label.x} y={label.y + 3} textAnchor="middle" fontSize="9" fill="#5b6470">
+        {labels[index] ?? String(index + 1)}
+      </text>,
+    );
+  }
+  series.forEach((entry, seriesIndex) => {
+    const color = PALETTE[seriesIndex % PALETTE.length]!;
+    const points = toPoints(radarPolygon(entry.values, count, max, cx, cy, radius));
+    elements.push(
+      <polygon
+        key={`s${seriesIndex}`}
+        points={points}
+        fill={filled ? color : 'none'}
+        fillOpacity={filled ? 0.3 : 0}
+        stroke={color}
+        strokeWidth={2}
+      />,
+    );
+  });
+  return <g>{elements}</g>;
+}
+
+function bubble(series: ResolvedSeries[], x: number, y: number, w: number, h: number): ReactElement {
+  const xs = series.flatMap((entry) => entry.xValues ?? entry.values.map((_, index) => index + 1));
+  const ys = series.flatMap((entry) => entry.values);
+  const sizes = series.flatMap((entry) => entry.sizes ?? entry.values);
+  const maxSize = Math.max(0, ...sizes);
+  const maxRadius = Math.max(6, Math.min(w, h) / 8);
+  const minX = Math.min(...xs, 0);
+  const maxX = Math.max(...xs, 1);
+  const minY = Math.min(...ys, 0);
+  const maxY = Math.max(...ys, 1);
+  const elements: ReactElement[] = [
+    <line key="x" x1={x} y1={y + h} x2={x + w} y2={y + h} stroke="#c5cad3" />,
+    <line key="y" x1={x} y1={y} x2={x} y2={y + h} stroke="#c5cad3" />,
+  ];
+  series.forEach((entry, seriesIndex) => {
+    const color = PALETTE[seriesIndex % PALETTE.length]!;
+    entry.values.forEach((value, index) => {
+      const xv = entry.xValues?.[index] ?? index + 1;
+      const radius = bubbleRadius((entry.sizes ?? entry.values)[index] ?? 0, maxSize, maxRadius);
+      if (radius <= 0) return;
+      elements.push(
+        <circle
+          key={`${seriesIndex}-${index}`}
+          cx={x + ((xv - minX) / (maxX - minX || 1)) * w}
+          cy={y + h - ((value - minY) / (maxY - minY || 1)) * h}
+          r={radius}
+          fill={color}
+          fillOpacity={0.6}
+          stroke={color}
+        />,
+      );
+    });
+  });
+  return <g>{elements}</g>;
+}
+
+function surfaceFlat(series: ResolvedSeries[], x: number, y: number, w: number, h: number): ReactElement {
+  const rows = series.length;
+  const cols = Math.max(1, ...series.map((entry) => entry.values.length));
+  const flat = series.flatMap((entry) => entry.values);
+  const min = Math.min(0, ...flat);
+  const span = (Math.max(1, ...flat) - min) || 1;
+  const elements: ReactElement[] = [];
+  series.forEach((entry, row) => {
+    for (let col = 0; col < cols; col += 1) {
+      elements.push(
+        <rect
+          key={`${row}-${col}`}
+          x={x + (col / cols) * w}
+          y={y + (row / Math.max(1, rows)) * h}
+          width={w / cols + 0.5}
+          height={h / Math.max(1, rows) + 0.5}
+          fill={surfaceBand(((entry.values[col] ?? min) - min) / span)}
+        />,
+      );
+    }
+  });
+  return <g>{elements}</g>;
+}
+
+function surface3D(series: ResolvedSeries[], x: number, y: number, w: number, h: number): ReactElement {
+  const quads = surfaceMesh(
+    series.map((entry) => entry.values),
+    { x, y, w, h },
+  );
+  if (quads.length === 0) return surfaceFlat(series, x, y, w, h);
+  return (
+    <g>
+      {quads.map((quad, index) => (
+        <polygon
+          key={index}
+          points={toPoints(quad.points)}
+          fill={surfaceBand(quad.level)}
+          stroke="#ffffff"
+          strokeWidth={0.5}
+        />
+      ))}
+    </g>
+  );
+}
+
+function columns3D(
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  horizontal: boolean,
+  view: NonNullable<ChartModel['view3D']>,
+): ReactElement {
+  const { dx, dy } = obliqueOffset(view, w, h);
+  const frontW = Math.max(10, w - dx);
+  const frontH = Math.max(10, h + dy);
+  const top = y - dy;
+  const cats = series[0]?.categories.length ?? 0;
+  const group = cats === 0 ? 1 : cats;
+  const max = Math.max(1, ...series.flatMap((entry) => entry.values));
+  const elements: ReactElement[] = [
+    <polygon
+      key="floor"
+      points={`${x},${top + frontH} ${x + dx},${top + frontH + dy} ${x + frontW + dx},${top + frontH + dy} ${x + frontW},${top + frontH}`}
+      fill="#eef0f4"
+    />,
+    <line key="axis" x1={x} y1={top + frontH} x2={x + frontW} y2={top + frontH} stroke="#c5cad3" />,
+  ];
+  for (let cat = 0; cat < group; cat += 1) {
+    series.forEach((entry, seriesIndex) => {
+      const value = Math.max(0, entry.values[cat] ?? 0) / max;
+      const color = PALETTE[seriesIndex % PALETTE.length]!;
+      const slot = (horizontal ? frontH : frontW) / group;
+      const thick = slot / (series.length + 1);
+      const offset = cat * slot + seriesIndex * thick + thick / 2;
+      const bx = horizontal ? x : x + offset;
+      const by = horizontal ? top + offset : top + frontH - value * frontH;
+      const bw = horizontal ? Math.max(2, value * frontW) : Math.max(2, thick * 0.8);
+      const bh = horizontal ? Math.max(2, thick * 0.8) : Math.max(2, value * frontH);
+      elements.push(
+        <g key={`${seriesIndex}-${cat}`}>
+          <polygon
+            points={`${bx},${by} ${bx + dx * 0.5},${by + dy * 0.5} ${bx + bw + dx * 0.5},${by + dy * 0.5} ${bx + bw},${by}`}
+            fill={shade(color, 1.2)}
+          />
+          <polygon
+            points={`${bx + bw},${by} ${bx + bw + dx * 0.5},${by + dy * 0.5} ${bx + bw + dx * 0.5},${by + bh + dy * 0.5} ${bx + bw},${by + bh}`}
+            fill={shade(color, 0.75)}
+          />
+          <rect x={bx} y={by} width={bw} height={bh} fill={color} />
+        </g>,
+      );
+    });
+  }
+  return <g>{elements}</g>;
+}
+
+function lines3D(
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  filled: boolean,
+  view: NonNullable<ChartModel['view3D']>,
+): ReactElement {
+  const { dx, dy } = obliqueOffset(view, w, h);
+  const frontW = Math.max(10, w - dx);
+  const frontH = Math.max(10, h + dy);
+  const top = y - dy;
+  const cats = Math.max(1, series[0]?.values.length ?? 1);
+  const max = Math.max(1, ...series.flatMap((entry) => entry.values));
+  const min = Math.min(0, ...series.flatMap((entry) => entry.values));
+  const span = max - min || 1;
+  const elements: ReactElement[] = [
+    <line key="axis" x1={x} y1={top + frontH} x2={x + frontW} y2={top + frontH} stroke="#c5cad3" />,
+  ];
+  // Back-most series first, each one a step further along the depth axis.
+  [...series.keys()].reverse().forEach((seriesIndex) => {
+    const entry = series[seriesIndex]!;
+    const color = PALETTE[seriesIndex % PALETTE.length]!;
+    const step = series.length <= 1 ? 0 : seriesIndex / (series.length - 1);
+    const sx = dx * (1 - step) * 0.6;
+    const sy = dy * (1 - step) * 0.6;
+    const front = entry.values.map((value, index) => ({
+      x: x + (cats === 1 ? frontW / 2 : (index / (cats - 1)) * frontW),
+      y: top + frontH - ((value - min) / span) * frontH,
+    }));
+    const ribbonDepth = Math.min(dx, 10) * 0.5;
+    const ribbonDy = Math.max(dy, -10) * 0.5;
+    const back = front.map((point) => ({ x: point.x + ribbonDepth, y: point.y + ribbonDy }));
+    elements.push(
+      <g key={seriesIndex} transform={`translate(${sx}, ${-sy})`}>
+        {filled ? (
+          <polygon
+            points={toPoints([...front, ...[...front].reverse().map((point) => ({ x: point.x, y: top + frontH }))])}
+            fill={color}
+            fillOpacity={0.45}
+          />
+        ) : null}
+        <polygon points={toPoints([...front, ...[...back].reverse()])} fill={shade(color, 0.7)} />
+        <polyline points={toPoints(front)} fill="none" stroke={color} strokeWidth={2} />
+      </g>,
+    );
+  });
+  return <g>{elements}</g>;
+}
+
+function pie3D(
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  view: NonNullable<ChartModel['view3D']>,
+): ReactElement {
+  const values = series[0]?.values ?? [];
+  const total = values.reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
+  const tilt = Math.min(0.85, Math.max(0.35, 1 - (view.rotX ?? 30) / 90));
+  const radius = Math.max(6, Math.min(w / 2, h / (2 * tilt + 0.25)) - 4);
+  const thickness = radius * 0.18 * ((view.depthPercent ?? 100) / 100);
+  const cx = x + w / 2;
+  const cy = y + h / 2 - thickness / 2;
+  const slices: { start: number; end: number; color: string }[] = [];
+  let angle = -Math.PI / 2;
+  values.forEach((value, index) => {
+    const next = angle + (Math.max(0, value) / total) * Math.PI * 2;
+    slices.push({ start: angle, end: next, color: PALETTE[index % PALETTE.length]! });
+    angle = next;
+  });
+  return (
+    <g>
+      {slices.map((slice, index) => (
+        <path
+          key={`side${index}`}
+          d={ellipseSlicePath(cx, cy + thickness, radius, tilt, slice.start, slice.end)}
+          fill={shade(slice.color, 0.7)}
+        />
+      ))}
+      {slices.map((slice, index) => (
+        <path
+          key={`top${index}`}
+          d={ellipseSlicePath(cx, cy, radius, tilt, slice.start, slice.end)}
+          fill={slice.color}
+        />
+      ))}
+    </g>
+  );
+}
+
+function toPoints(points: readonly { x: number; y: number }[]): string {
+  return points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
 }
 
 function legend(series: ResolvedSeries[], x: number, y: number): ReactElement {

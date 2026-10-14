@@ -43,14 +43,21 @@ const FRENCH: AppCopy = {
   reportLosses: {
     charts: 'Les graphiques sont lus et réécrits (DrawingML) ; les types non supportés sont conservés à l’identique.',
     pivotTables:
-      'Les tableaux croisés dynamiques ne sont pas réécrits : la table et son cache sont conservés et nommés par le fichier.',
-    images: 'Les images sont conservées telles quelles.',
+      'Les tableaux croisés dynamiques sont lus et réécrits (pivotTable / pivotCache) ; les tables importées non remodelables sont conservées à l’identique.',
+    images:
+      'Les images insérées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
     macros:
       'Les macros VBA ne sont pas conservées : elles demandent un classeur qui se déclare « macro-enabled », ce que cette version n’écrit pas.',
-    tables: 'Les tableaux structurés sont conservés tels quels.',
-    comments: 'Les commentaires sont conservés tels quels.',
-    externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
-    drawings: 'Les formes et les zones de texte sont conservées telles quelles.',
+    tables:
+      'Les tableaux structurés créés ici sont lus et réécrits ; ceux d’un autre outil sont conservés à l’identique.',
+    comments:
+      'Les notes créées ici sont lues et réécrites ; les commentaires d’un autre outil, fils de discussion compris, sont conservés à l’identique.',
+    externalLinks:
+      'Les liaisons vers d’autres classeurs sont conservées avec leurs valeurs en cache ; elles ne sont actualisées que sur demande.',
+    queries:
+      'Les requêtes d’import (CSV, JSON, web) créées ici sont enregistrées dans le fichier ; les requêtes Power Query d’Excel sont conservées à l’identique, non éditables ici.',
+    drawings:
+      'Les formes simples créées ici sont lues et réécrites ; les autres formes et zones de texte sont conservées à l’identique.',
     conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
     dataValidation: 'Les listes déroulantes et les règles de saisie sont conservées telles quelles, non éditables ici.',
     sheetProtection: 'La protection de feuille est conservée telle quelle, non éditable ici.',
@@ -60,9 +67,9 @@ const FRENCH: AppCopy = {
     cellStyles: 'Polices, gras, italique, souligné, barré, remplissages unis et alignements courants.',
     layout: 'Fusions, largeurs, hauteurs, lignes et colonnes masquées, volets figés.',
     definedNames: 'Noms définis et visibilité des feuilles.',
-    fontAttributes: 'Un soulignement autre que simple, un exposant ou un indice est ramené à ce que le modèle porte.',
-    themeColors: 'Une couleur prise dans le thème est ramenée à la couleur par défaut : le fichier n’en porte pas la valeur.',
-    gradientFills: 'Les remplissages dégradés sont ramenés à un aplat.',
+    fontAttributes: 'Un effet de texte ancien (contour, ombre, condensé, étendu) est abandonné ; soulignements, exposants et indices sont conservés.',
+    themeColors: 'Une couleur qui désigne un emplacement de thème ou de palette introuvable est ramenée à la couleur par défaut.',
+    gradientFills: 'Un remplissage dégradé sans aucun arrêt de couleur est ramené à un aplat.',
     fontDecoration: 'L’italique, le souligné et le barré n’ont pas pu être réécrits dans ce fichier.',
     sheetStructure:
       'Les colonnes, les regroupements ou les dimensions par défaut n’ont pas pu être réécrits dans ce fichier.',
@@ -87,14 +94,21 @@ const FRENCH: AppCopy = {
 const ENGLISH: AppCopy = {
   reportLosses: {
     charts: 'Charts are read and rewritten (DrawingML); unsupported kinds are kept byte for byte.',
-    pivotTables: 'Pivot tables are not rewritten: the table and its cache are kept and named by the file.',
-    images: 'Images are kept as they are.',
+    pivotTables:
+      'Pivot tables are read and rewritten (pivotTable / pivotCache); imported tables that cannot be reshaped are kept byte for byte.',
+    images: 'Pictures inserted here are read and rewritten; those from another tool are kept byte for byte.',
     macros:
       'VBA macros are not kept: they need a workbook that declares itself macro-enabled, which this version does not write.',
-    tables: 'Structured tables are kept as they are.',
-    comments: 'Comments are kept as they are.',
-    externalLinks: 'Links to other workbooks are kept as they are.',
-    drawings: 'Shapes and text boxes are kept as they are.',
+    tables:
+      'Structured tables created here are read and rewritten; those written by another tool are kept byte for byte.',
+    comments:
+      'Notes created here are read and rewritten; comments written by another tool, threaded ones included, are kept byte for byte.',
+    externalLinks:
+      'Links to other workbooks are kept with their cached values; they are only refreshed on request.',
+    queries:
+      'Import queries (CSV, JSON, web) created here are saved in the file; Excel’s own Power Query queries are kept byte for byte, and cannot be edited here.',
+    drawings:
+      'Simple shapes created here are read and rewritten; other shapes and text boxes are kept byte for byte.',
     conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',
     dataValidation: 'Drop-down lists and input rules are kept as they are, and cannot be edited here.',
     sheetProtection: 'Sheet protection is kept as it is, and cannot be edited here.',
@@ -104,9 +118,9 @@ const ENGLISH: AppCopy = {
     cellStyles: 'Fonts, bold, italic, underline, strike, solid fills, and common alignments.',
     layout: 'Merges, widths, heights, hidden rows and columns, and frozen panes.',
     definedNames: 'Defined names and sheet visibility.',
-    fontAttributes: 'An underline other than single, a superscript, or a subscript is reduced to what the model holds.',
-    themeColors: 'A colour taken from the theme is reduced to the default colour: the file carries no value for it.',
-    gradientFills: 'Gradient fills are reduced to a flat colour.',
+    fontAttributes: 'An old text effect (outline, shadow, condense, extend) is dropped; underlines, superscripts and subscripts are kept.',
+    themeColors: 'A colour naming a theme or palette slot that cannot be found is reduced to the default colour.',
+    gradientFills: 'A gradient fill with no colour stop is reduced to a flat colour.',
     fontDecoration: 'Italic, underline, and strike could not be rewritten in this file.',
     sheetStructure: 'Columns, grouping, or default dimensions could not be rewritten in this file.',
     preservedParts: 'Conditional formatting, data validation, or protection could not be rewritten in this file.',

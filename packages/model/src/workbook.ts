@@ -19,6 +19,12 @@ import {
 } from './address.js';
 import { createStyleTable, internStyle } from './styles.js';
 import { cloneChart } from './charts.js';
+import { clonePivot } from './pivots.js';
+import { cloneTable } from './tables.js';
+import { cloneExternalLink } from './external-links.js';
+import { clonePageSetup, retargetPrintNames } from './print.js';
+import { cloneComment } from './comments.js';
+import { cloneDrawing } from './drawings.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -262,6 +268,8 @@ export function renameSheet(workbook: WorkbookModel, id: string, name: string): 
   const clash = sheetByName(workbook, name);
   if (clash !== undefined && clash.id !== id) throw new Error(`A worksheet is already named "${name}"`);
   sheet.name = name;
+  // A sheet's print area and titles name it in their formulas.
+  retargetPrintNames(workbook, sheet);
 }
 
 /**
@@ -554,6 +562,19 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     if (sheet.charts !== undefined) {
       copy.charts = sheet.charts.map((chart) => cloneChart(chart));
     }
+    if (sheet.pivots !== undefined) {
+      copy.pivots = sheet.pivots.map((pivot) => clonePivot(pivot));
+    }
+    if (sheet.tables !== undefined) {
+      copy.tables = sheet.tables.map((table) => cloneTable(table));
+    }
+    if (sheet.comments !== undefined) {
+      copy.comments = sheet.comments.map((comment) => cloneComment(comment));
+    }
+    if (sheet.drawings !== undefined) {
+      copy.drawings = sheet.drawings.map((drawing) => cloneDrawing(drawing));
+    }
+    if (sheet.pageSetup !== undefined) copy.pageSetup = clonePageSetup(sheet.pageSetup);
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
       if (cell.l !== undefined) cellCopy.l = { ...cell.l };
@@ -572,6 +593,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     activeSheet: workbook.activeSheet,
     definedNames: workbook.definedNames.map((name) => ({ ...name })),
     props: { ...workbook.props },
+    ...(workbook.themePalette === undefined ? {} : { themePalette: [...workbook.themePalette] }),
     // The bytes are shared rather than copied: a clone is a snapshot of the same
     // document, and duplicating a chart on every keystroke would cost far more
     // than it protects. Nothing in the application mutates a preserved part.
@@ -585,6 +607,11 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     ...(workbook.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: workbook.preservedWorkbookRelationships.map((entry) => ({ ...entry })) }),
+    ...(workbook.externalLinks === undefined
+      ? {}
+      : { externalLinks: workbook.externalLinks.map((link) => cloneExternalLink(link)) }),
+    // A query is plain data; a structured copy is exact (and `queries.ts` imports this file).
+    ...(workbook.queries === undefined ? {} : { queries: structuredClone(workbook.queries) }),
   };
 }
 

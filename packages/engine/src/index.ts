@@ -5,8 +5,8 @@
  * owns the port contract, the worker message shapes, a {@link NullEngine}
  * stand-in, a {@link CachedEngine} for known answers in Node tests, and an
  * in-process {@link dispatchEngineRequest} bridge so the worker protocol can be
- * exercised without a separate process. A headless formula implementation lands
- * with the compatibility phase.
+ * exercised without a separate process. {@link FormulaEngine} is the headless
+ * formula implementation: the dynamic array functions and their spill.
  */
 
 export {
@@ -35,3 +35,20 @@ export {
 } from './cached-engine.js';
 
 export { dispatchEngineRequest } from './worker-bridge.js';
+
+export {
+  FormulaEngine,
+  createFormulaEngine,
+} from './formula-engine.js';
+
+export {
+  WorkbookCalculator,
+  applyCalculation,
+  calculateWorkbook,
+  type Calculation,
+  type CalculationFailure,
+} from './formula/calculator.js';
+
+export { FormulaSyntaxError, parseFormula, type Node as FormulaNode } from './formula/parser.js';
+
+export * from './solver/index.js';

@@ -20,6 +20,7 @@ import type {
   ChartModel,
   ChartSeriesModel,
   ChartType,
+  ChartView3DModel,
   SheetModel,
 } from './types.js';
 
@@ -47,7 +48,35 @@ export const EDITABLE_CHART_TYPES: readonly ChartType[] = [
   'doughnut',
   'area',
   'scatter',
+  'radar',
+  'bubble',
+  'surface',
 ];
+
+/** Chart kinds that have a 3D variant (`view3D` on the chart). */
+const VIEW_3D_TYPES: readonly ChartType[] = ['col', 'bar', 'line', 'area', 'pie', 'surface'];
+
+/**
+ * Tells whether a chart kind can be drawn and written as a 3D chart.
+ *
+ * @param type Chart kind.
+ * @returns `true` for column, bar, line, area, pie and surface.
+ */
+export function supportsView3D(type: ChartType): boolean {
+  return VIEW_3D_TYPES.includes(type);
+}
+
+/**
+ * Camera Excel uses by default for the 3D variant of a kind.
+ *
+ * @param type Chart kind.
+ * @returns A fresh {@link ChartView3DModel}.
+ */
+export function defaultView3D(type: ChartType): ChartView3DModel {
+  if (type === 'pie') return { rotX: 30, rotY: 0, rightAngleAxes: false, perspective: 30 };
+  if (type === 'surface') return { rotX: 15, rotY: 20, rightAngleAxes: false, perspective: 30 };
+  return { rotX: 15, rotY: 20, rightAngleAxes: true };
+}
 
 /**
  * Copies a chart so later edits cannot reach the original.
@@ -59,6 +88,7 @@ export function cloneChart(chart: ChartModel): ChartModel {
   return {
     ...chart,
     series: chart.series.map((series) => ({ ...series })),
+    ...(chart.view3D === undefined ? {} : { view3D: { ...chart.view3D } }),
     anchor: {
       ...chart.anchor,
       from: { ...chart.anchor.from },
@@ -113,6 +143,35 @@ export function seriesFromRange(sheet: SheetModel, range: CellRange, type: Chart
     return series;
   }
 
+  if (type === 'bubble') {
+    // X, then (Y, size) pairs. A lone Y without a size reuses itself as the size.
+    const column = (col: number, firstRow: number): string =>
+      `${sheetPrefix}$${columnIndexToName(col)}$${firstRow + 1}:$${columnIndexToName(col)}$${end.row + 1}`;
+    if (colCount < 2) {
+      const only = `${sheetPrefix}${formatRangeA1(normalized)}`;
+      return [{ values: only, sizes: only }];
+    }
+    const header = sheet.cells.get(toCellKey({ row: start.row, col: start.col + 1 }));
+    const hasTitle = header !== undefined && header.t === 's';
+    const dataStart = hasTitle ? start.row + 1 : start.row;
+    if (dataStart > end.row) {
+      const whole = `${sheetPrefix}${formatRangeA1(normalized)}`;
+      return [{ values: whole, sizes: whole }];
+    }
+    const result: ChartSeriesModel[] = [];
+    for (let col = start.col + 1; col <= end.col; col += 2) {
+      const titleCell = hasTitle ? sheet.cells.get(toCellKey({ row: start.row, col })) : undefined;
+      const yRef = column(col, dataStart);
+      result.push({
+        ...(titleCell?.t === 's' && typeof titleCell.v === 'string' ? { title: titleCell.v } : {}),
+        xValues: column(start.col, dataStart),
+        values: yRef,
+        sizes: col + 1 <= end.col ? column(col + 1, dataStart) : yRef,
+      });
+    }
+    return result;
+  }
+
   if (colCount === 1) {
     return [{ values: `${sheetPrefix}${formatRangeA1(normalized)}` }];
   }
@@ -161,6 +220,10 @@ export function createChart(
     legendPosition?: ChartLegendPosition;
     dataRange: CellRange | string;
     anchor?: ChartAnchorModel;
+    /** `true` for the kind's default 3D camera, or an explicit camera. Ignored when the kind has no 3D variant. */
+    view3D?: boolean | ChartView3DModel;
+    /** Radar only: filled polygons. */
+    radarFilled?: boolean;
   },
 ): ChartModel {
   const range =
@@ -175,6 +238,10 @@ export function createChart(
     showLegend: options.showLegend ?? true,
     legendPosition: options.legendPosition ?? 'r',
     series,
+    ...(options.view3D === undefined || options.view3D === false || !supportsView3D(options.type)
+      ? {}
+      : { view3D: options.view3D === true ? defaultView3D(options.type) : { ...options.view3D } }),
+    ...(options.type === 'radar' && options.radarFilled === true ? { radarFilled: true } : {}),
     editable: true,
     anchor:
       options.anchor ??

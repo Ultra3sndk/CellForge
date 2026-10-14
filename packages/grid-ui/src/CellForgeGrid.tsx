@@ -17,7 +17,9 @@ import '@univerjs/sheets/facade';
 import {
   createChart,
   createEmptyWorkbook,
+  defaultView3D,
   parseRange,
+  supportsView3D,
   type ChartModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -39,7 +41,7 @@ import {
   tableFromClipboard,
   type ClipboardValue,
 } from './clipboard.js';
-import { fromUniverWorkbook, toUniverWorkbook } from './univer-adapter.js';
+import { fromUniverWorkbook, toUniverWorkbook, type SpillSource } from './univer-adapter.js';
 
 /** Aggregates the status bar shows for the current selection. */
 export interface SelectionSummary {
@@ -232,9 +234,15 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         const snapshot = book?.save();
         if (snapshot === undefined) return undefined;
         const activeSheetId = book?.getActiveSheet()?.getSheetId();
+        // A snapshot does not say what a dynamic array formula spilled into; the
+        // worksheet does. Each is handed over so `=SEQUENCE(3)` is read back as a
+        // spill, not as a formula that happens to show its first value.
+        const spillSources = new Map<string, SpillSource>();
+        for (const sheet of book?.getSheets() ?? []) spillSources.set(sheet.getSheetId(), sheet.getSheet());
         const model = fromUniverWorkbook(snapshot, {
           ...(modelRef.current === undefined ? {} : { previous: modelRef.current }),
           ...(activeSheetId === undefined ? {} : { activeSheetId }),
+          spillSources,
         });
         modelRef.current = model;
         return model;
@@ -447,6 +455,16 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         series: createChart(target, { type: draft.type, dataRange: range }).series,
         editable: true,
       };
+      // Keep the camera the user (or the file) set; only a fresh 3D toggle gets the default.
+      delete next.view3D;
+      delete next.radarFilled;
+      if (draft.view3D && supportsView3D(draft.type)) {
+        next.view3D =
+          dialog.chart.view3D !== undefined && dialog.chart.type === draft.type
+            ? { ...dialog.chart.view3D }
+            : defaultView3D(draft.type);
+      }
+      if (draft.type === 'radar' && draft.radarFilled) next.radarFilled = true;
       if (draft.title === '') delete next.title;
       else next.title = draft.title;
       target.charts = (target.charts ?? []).map((chart) => (chart.id === next.id ? next : chart));
@@ -457,6 +475,8 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         showLegend: draft.showLegend,
         legendPosition: draft.legendPosition,
         dataRange: range,
+        view3D: draft.view3D,
+        radarFilled: draft.radarFilled,
       });
       target.charts = [...(target.charts ?? []), chart];
     }

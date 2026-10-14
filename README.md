@@ -3,21 +3,63 @@
 Tableur desktop pour **Windows 11, macOS et Linux**, avec import/export `.xlsx`
 fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est perdu.
 
-> État : **phases 2 et 4 livrées, phase 3 en cours**. L'application démarre, ouvre,
-> édite et réenregistre des `.xlsx` avec sa barre d'outils de mise en forme, sa
-> poignée de recopie et son presse-papiers compatible Excel ; elle importe et
-> exporte aussi des CSV. Les styles que `xlsx-format` refuse — bordures de tous les
-> traits, bordure diagonale, remplissages à motif, alignements exotiques, rotation
-> de texte — les regroupements de lignes et de colonnes, la mise en forme
-> conditionnelle, la validation de données et la protection sont écrits et relus
-> par une couche OOXML maison. Les **graphiques** (histogramme, barres, lignes,
-> secteurs, anneau, aires, nuage de points) se créent et s'éditent depuis une plage
-> sélectionnée, s'affichent dans la grille, et s'enregistrent en vrais DrawingML
-> Excel ; les types non supportés d'un fichier importé restent recopiés à l'octet
-> près. Images, dessins hors graphiques, tableaux structurés, commentaires,
-> tableaux croisés et liaisons externes restent transportés tels quels. Le tout
-> est vérifié par openpyxl et le harnais LibreOffice. Les phases restantes sont
-> décrites dans `docs/ROADMAP.md`.
+> État : **phases 2 et 4 livrées, phase 3 en cours** — parité Excel/LibreOffice
+> hors macros VBA, par lots. L'application démarre, ouvre, édite et réenregistre
+> des `.xlsx` avec sa barre d'outils de mise en forme, sa poignée de recopie et
+> son presse-papiers compatible Excel ; elle importe et exporte aussi des CSV.
+> Les styles que `xlsx-format` refuse — bordures de tous les traits, bordure
+> diagonale, remplissages à motif **et dégradés**, alignements exotiques, rotation de texte,
+> **soulignements doubles, exposant, indice, couleurs de thème** — les
+> regroupements de lignes et de colonnes, la mise en forme conditionnelle, la
+> validation de données et la protection sont écrits et relus par une couche
+> OOXML maison. Les **graphiques** (histogramme, barres, lignes, secteurs, anneau,
+> aires, nuage de points, **radar**, **bulles**, **surface**, et la variante
+> **3D** des colonnes, barres, lignes, aires, secteurs et surfaces) et les **tableaux croisés dynamiques** (création depuis
+> une plage, champs lignes/colonnes/valeurs/filtres, agrégations, actualisation)
+> se créent et s'enregistrent en vrais parties Excel ; les TCD importés non
+> remodelables restent recopiés à l'octet près. Les **tableaux structurés** se
+> créent depuis une plage (en-têtes, ligne de total, style, références
+> `Table1[Col]` résolues en A1) et s'écrivent en `xl/tables` ; seuls ceux que
+> CellForge a écrits (estampillés, réécrits à l'identique) sont remontés dans le
+> modèle, les autres restent recopiés à l'octet près. Les **tableaux dynamiques**
+> (`FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA`) sont calculés par
+> la grille, leur débordement est relevé dans le modèle (`D`, plage dans `F`, cellules
+> remplies) et enregistré avec les préfixes `_xlfn.` qu'Excel attend. Les **notes** (commentaires
+> classiques) se créent, se modifient et se suppriment par cellule et s'écrivent
+> en `comments` + dessin VML, avec la même règle de fidélité ; une note ajoutée
+> sur une feuille qui porte déjà des commentaires d'un autre outil est fusionnée
+> dans leur partie. Les **images** (PNG, JPEG, GIF, BMP, reconnues à leur contenu)
+> et les **formes simples** (rectangle, ellipse, flèches, étoile…, avec fond,
+> contour et texte) s'insèrent, se déplacent, se redimensionnent et se suppriment
+> par des fonctions du modèle, et s'écrivent dans la partie dessin de la feuille,
+> à côté des graphiques ; tout dessin d'un autre outil (formes groupées,
+> connecteurs, SmartArt, images retouchées) reste recopié à l'octet près avec ses
+> médias. Les **liaisons vers d'autres classeurs** (`[1]Feuil1!A1`) sont lues dans
+> `WorkbookModel.externalLinks` (cible, noms de feuilles, valeurs en cache) et
+> réécrites en `xl/externalLinks` ; on peut les repointer, les supprimer en
+> renumérotant les formules, et **actualiser leurs valeurs** quand le fichier cible
+> est disponible (`refreshExternalLinks`). Un lien que CellForge ne sait pas
+> régénérer (DDE, OLE) laisse tous les liens recopiés à l'octet près.
+> `packages/engine` porte aussi la **valeur cible** (`goalSeek`,
+> `goalSeekWorkbook` : Newton puis bissection, borné, qui dit « pas de racine » plutôt que
+> d'inventer) et un **solveur** (`solveWorkbook` : simplexe en deux phases avec variables
+> entières par séparation-évaluation pour un modèle mesuré linéaire, recherche non
+> linéaire locale sinon) ; ce sont des fonctions, sans boîte de dialogue pour l'instant.
+> Les **requêtes d'import** de type Power Query (`WorkbookModel.queries`) lisent un
+> CSV, un JSON (ou JSON Lines) local ou une page web, appliquent des étapes simples
+> (colonnes à garder, retirer ou renommer, filtre, tri, lignes à garder ou à sauter,
+> changement de type, doublons) et **chargent le résultat dans une feuille**
+> (`refreshQuery`) ; leur définition est enregistrée dans le fichier (partie XML
+> personnalisée), à côté du `DataMashup` d'Excel qui, lui, reste recopié tel quel.
+> La **mise en page** (`SheetModel.pageSetup` : papier, orientation, échelle ou
+> ajustement en pages, marges, en-têtes et pieds, sauts de page ; zone d'impression et
+> titres à répéter dans les noms définis) est lue, éditable et réécrite à partir du
+> modèle ; `computePrintLayout` donne les pages d'une feuille (données d'aperçu) et
+> `workbookToPdf` en tire un **PDF** sans dépendance (Helvetica, texte, remplissages,
+> quadrillage), sans boîte de dialogue pour l'instant.
+> L'édition collaborative temps réel est **hors périmètre** (documentée seulement) et
+> les macros VBA restent exclues. Le tout est vérifié par openpyxl et le harnais
+> LibreOffice. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »
 
@@ -91,7 +133,7 @@ place le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 | `@cellforge/model` | Modèle documentaire : adresses A1, cellules creuses, feuilles, styles, dates 1900/1904. Aucune dépendance, ni DOM ni Node. |
 | `@cellforge/xlsx-io` | Lecture, écriture et rapport de compatibilité. Isomorphe : tourne dans un worker du renderer comme sous Node. |
 | `@cellforge/grid-ui` | La surface tableur : grille Univer, barre de formule, barre d'état, thème clair/sombre, i18n fr/en. |
-| `@cellforge/engine` | Contrat du moteur de calcul (`IEnginePort`) et protocole du worker. |
+| `@cellforge/engine` | Contrat du moteur de calcul (`IEnginePort`), protocole du worker, et un évaluateur de formules en JavaScript pur (`FormulaEngine`) : `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA` et débordement (`D` / `F`). |
 | `@cellforge/desktop` | Processus principal Electron, pont preload, renderer, scripts de build et de packaging. |
 
 ## Décisions techniques (et pourquoi)

@@ -60,34 +60,106 @@ function flagged(report: CompatibilityReport): string[] {
   return [...report.degraded, ...report.dropped].map((finding) => finding.feature);
 }
 
-describe('reported degradations', () => {
-  it('reports a double underline, which the model cannot hold', async () => {
+/**
+ * Reads the font of the only cell of a workbook read back.
+ *
+ * @param model Workbook read from a file.
+ * @returns The font the cell resolves to.
+ */
+function fontOfA1(model: WorkbookModel) {
+  return model.styles.cellXfs[model.sheets[0]!.cells.get('A1')?.s ?? 0]?.font;
+}
+
+describe('what was reported and is now carried', () => {
+  it('carries a double underline instead of reducing it', async () => {
     const bytes = await writeWorkbook(underlinedWorkbook());
     expect(partOf(bytes, 'xl/styles.xml')).toContain('<u/>');
 
     const doubled = withStyles(bytes, (styles) => styles.replace('<u/>', '<u val="double"/>'));
-    const { report } = await readWorkbook(doubled);
+    const { model, report } = await readWorkbook(doubled);
 
-    expect(flagged(report)).toContain('fontAttributes');
+    expect(fontOfA1(model)).toMatchObject({ underline: true, underlineStyle: 'double' });
+    expect(flagged(report)).not.toContain('fontAttributes');
+    // And it is written back as a double underline, not flattened to a single one.
+    expect(partOf(await writeWorkbook(model), 'xl/styles.xml')).toContain('<u val="double"/>');
   });
 
-  it('reports a superscript, which the model cannot hold', async () => {
+  it('carries the accounting underlines', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    for (const line of ['singleAccounting', 'doubleAccounting'] as const) {
+      const accounting = withStyles(bytes, (styles) => styles.replace('<u/>', `<u val="${line}"/>`));
+      const { model } = await readWorkbook(accounting);
+      expect(fontOfA1(model)?.underlineStyle).toBe(line);
+    }
+  });
+
+  it('carries a superscript instead of reducing it', async () => {
     const bytes = await writeWorkbook(underlinedWorkbook());
     const superscript = withStyles(bytes, (styles) =>
-      styles.replace('<sz val="11"/>', '<sz val="11"/><vertAlign val="superscript"/>'),
+      styles.replaceAll('<sz val="11"/>', '<sz val="11"/><vertAlign val="superscript"/>'),
     );
 
-    const { report } = await readWorkbook(superscript);
+    const { model, report } = await readWorkbook(superscript);
 
-    expect(flagged(report)).toContain('fontAttributes');
+    expect(fontOfA1(model)).toMatchObject({ vertAlign: 'superscript', underline: true });
+    expect(flagged(report)).not.toContain('fontAttributes');
+    expect(partOf(await writeWorkbook(model), 'xl/styles.xml')).toContain('<vertAlign val="superscript"/>');
   });
 
-  it('reports a gradient fill, which this layer cannot rewrite', async () => {
+  it('carries a gradient fill and writes it back', async () => {
     const bytes = await writeWorkbook(underlinedWorkbook());
     const gradient = withStyles(bytes, (styles) =>
       styles.replace(
         '<fill><patternFill patternType="none"/></fill>',
-        '<fill><gradientFill><stop position="0"><color rgb="FFFFFFFF"/></stop></gradientFill></fill>',
+        '<fill><gradientFill degree="90"><stop position="0"><color rgb="FFFFFFFF"/></stop>' +
+          '<stop position="1"><color theme="4"/></stop></gradientFill></fill>',
+      ),
+    );
+
+    const { report } = await readWorkbook(gradient);
+
+    expect(flagged(report)).not.toContain('gradientFills');
+  });
+
+  it('carries a colour that comes from the theme, with the value it resolved to', async () => {
+    // Both the carrier font and the decorated one carry an explicit black, and
+    // the cell refers to the second: replacing every occurrence gives the cell a
+    // colour the library never reads.
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    const themed = withStyles(bytes, (styles) =>
+      styles.replaceAll('<color rgb="FF000000"/>', '<color theme="4" tint="0.39997558519241921"/>'),
+    );
+
+    const { model, report } = await readWorkbook(themed);
+
+    expect(flagged(report)).not.toContain('themeColors');
+    expect(fontOfA1(model)?.colorTheme).toEqual({ theme: 4, tint: 0.39997558519241921 });
+    // Accent 1 of Office's theme, 40 % lighter, as Excel shows it.
+    expect(fontOfA1(model)?.color).toBe('FF8FAADC');
+    expect(partOf(await writeWorkbook(model), 'xl/styles.xml')).toMatch(/<color theme="4" tint="0\.3999\d+"\/>/);
+  });
+
+  it('resolves a legacy palette index to its value', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    const indexed = withStyles(bytes, (styles) =>
+      styles.replaceAll('<color rgb="FF000000"/>', '<color indexed="10"/>'),
+    );
+
+    const { model, report } = await readWorkbook(indexed);
+
+    expect(fontOfA1(model)?.color).toBe('FFFF0000');
+    expect(fontOfA1(model)?.colorTheme).toBeUndefined();
+    expect(flagged(report)).not.toContain('themeColors');
+  });
+});
+
+describe('reported degradations', () => {
+  it('reports a gradient fill with no stop, which there is nothing to rewrite from', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    const gradient = withStyles(bytes, (styles) =>
+      styles.replace(
+        '<fill><patternFill patternType="none"/></fill>',
+        '<fill><gradientFill degree="90"></gradientFill></fill>',
       ),
     );
 
@@ -96,55 +168,52 @@ describe('reported degradations', () => {
     expect(flagged(report)).toContain('gradientFills');
   });
 
-  it('reports neither on a workbook that holds only what the model carries', async () => {
+  it('reports a font effect the model has no field for', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    const shadowed = withStyles(bytes, (styles) =>
+      styles.replace('<sz val="11"/>', '<shadow/><sz val="11"/>'),
+    );
+
+    const { report } = await readWorkbook(shadowed);
+
+    expect(flagged(report)).toContain('fontAttributes');
+  });
+
+  it('reports a colour naming a theme slot that does not exist', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
+    const broken = withStyles(bytes, (styles) =>
+      styles.replaceAll('<color rgb="FF000000"/>', '<color theme="99"/>'),
+    );
+
+    const { report } = await readWorkbook(broken);
+
+    expect(flagged(report)).toContain('themeColors');
+  });
+
+  it('reports none of them on a workbook that holds only what the model carries', async () => {
     const { report } = await readWorkbook(await writeWorkbook(underlinedWorkbook()));
 
     expect(flagged(report)).not.toContain('fontAttributes');
     expect(flagged(report)).not.toContain('gradientFills');
-  });
-
-  it('keeps the single underline it can carry while reporting the one it cannot', async () => {
-    const bytes = await writeWorkbook(underlinedWorkbook());
-    const mixed = withStyles(bytes, (styles) => styles.replace('<u/>', '<u val="double"/>'));
-
-    const { model, report } = await readWorkbook(mixed);
-    const cell = model.sheets[0]!.cells.get('A1');
-    const style = model.styles.cellXfs[cell?.s ?? 0];
-
-    expect(style?.font?.underline).toBe(true);
-    expect(flagged(report)).toContain('fontAttributes');
-  });
-
-  it('reports a colour that comes from the theme', async () => {
-    // Both the carrier font and the decorated one carry an explicit black, and
-    // the cell refers to the second: replacing every occurrence is what gives the
-    // cell a colour the model cannot hold. A theme colour has no hexadecimal
-    // value to fall back on.
-    const bytes = await writeWorkbook(underlinedWorkbook());
-    const themed = withStyles(bytes, (styles) =>
-      styles.replaceAll('<color rgb="FF000000"/>', '<color theme="4"/>'),
-    );
-
-    const { model, report } = await readWorkbook(themed);
-
-    expect(flagged(report)).toContain('themeColors');
-    expect(model.styles.cellXfs[model.sheets[0]!.cells.get('A1')?.s ?? 0]?.font?.color).toBeUndefined();
-  });
-
-  it('says nothing about a theme colour nobody uses', async () => {
-    // The default font of nearly every workbook names `theme="1"`, and the
-    // default solid fill names `indexed="64"`. Reporting those would fire on
-    // almost every file, which is how a warning stops meaning anything.
-    const { report } = await readWorkbook(await writeWorkbook(underlinedWorkbook()));
-
     expect(flagged(report)).not.toContain('themeColors');
   });
 
-  it('reports a theme colour only for the formats a cell uses', async () => {
+  it('says nothing about the default text colour every workbook names', async () => {
+    // The default font names `theme="1"`, and the default solid fill names
+    // `indexed="64"`. They are recognised as "the default", so nothing is added
+    // to the style of every cell for them.
     const bytes = await writeWorkbook(underlinedWorkbook());
-    // A font nobody refers to, and a format nobody uses: both hold a colour the
-    // model cannot carry, and reporting either would be a warning about a cell
-    // that does not exist.
+    const defaults = withStyles(bytes, (styles) =>
+      styles.replaceAll('<color rgb="FF000000"/>', '<color theme="1"/>'),
+    );
+    const { model, report } = await readWorkbook(defaults);
+
+    expect(flagged(report)).not.toContain('themeColors');
+    expect(fontOfA1(model)?.colorTheme).toBeUndefined();
+  });
+
+  it('does not look at a theme colour nobody uses', async () => {
+    const bytes = await writeWorkbook(underlinedWorkbook());
     const unused = withStyles(bytes, (styles) => {
       const fonts = Number(/<fonts count="(\d+)"/.exec(styles)?.[1] ?? '0');
       return styles
@@ -152,8 +221,8 @@ describe('reported degradations', () => {
         .replace('</cellXfs>', `<xf numFmtId="0" fontId="${fonts}" fillId="0" borderId="0" xfId="0"/></cellXfs>`);
     });
 
-    const { report } = await readWorkbook(unused);
+    const { model } = await readWorkbook(unused);
 
-    expect(flagged(report)).not.toContain('themeColors');
+    expect(fontOfA1(model)?.colorTheme).toBeUndefined();
   });
 });

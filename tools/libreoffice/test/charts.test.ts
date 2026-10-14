@@ -54,6 +54,32 @@ describe.runIf(soffice !== undefined)('LibreOffice chart round-trip', () => {
   });
 });
 
+describe.runIf(soffice !== undefined)('LibreOffice radar, bubble, surface and 3D charts', () => {
+  it('still opens and re-saves them as charts', async () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Data' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 'Cat');
+    setCellValue(sheet, 'B1', 'S1');
+    setCellValue(sheet, 'C1', 'S2');
+    for (let row = 2; row <= 5; row += 1) {
+      setCellValue(sheet, `A${row}`, `R${row}`);
+      setCellValue(sheet, `B${row}`, row * 3);
+      setCellValue(sheet, `C${row}`, row * 2);
+    }
+    sheet.charts = [
+      createChart(sheet, { type: 'radar', title: 'radar', dataRange: 'A1:C5' }),
+      createChart(sheet, { type: 'bubble', title: 'bubble', dataRange: 'B1:C5' }),
+      createChart(sheet, { type: 'surface', title: 'surface', dataRange: 'A1:C5' }),
+      createChart(sheet, { type: 'col', title: 'col3d', dataRange: 'A1:C5', view3D: true }),
+      createChart(sheet, { type: 'pie', title: 'pie3d', dataRange: 'A1:B5', view3D: true }),
+    ];
+    const { bytes } = recalcWithLibreOffice(await writeWorkbook(workbook));
+    const { model } = await readWorkbook(bytes);
+    // LibreOffice may rewrite a kind it models differently; the charts must survive.
+    expect(model.sheets[0]?.charts?.length).toBe(5);
+  });
+});
+
 describe.runIf(soffice === undefined)('LibreOffice absent', () => {
   it('skips the chart harness', () => {
     expect(soffice).toBeUndefined();

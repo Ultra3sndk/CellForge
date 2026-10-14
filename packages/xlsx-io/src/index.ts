@@ -28,11 +28,14 @@ export {
   type ReportFeature,
 } from './report.js';
 
+export { fromFileFormula, toFileFormula } from './formula-names.js';
+
 export { readWorkbook, type ReadWorkbookOptions, type ReadWorkbookResult } from './read.js';
 
 export { writeWorkbook, type WriteWorkbookOptions } from './write.js';
 
 export {
+  csvToTable,
   csvToWorkbook,
   detectDelimiter,
   parseCsv,
@@ -47,6 +50,46 @@ export {
 export { readableArchive } from './library-repairs.js';
 
 export { applyCharts, extractCharts, workbookHasCharts } from './charts.js';
+
+export {
+  applyDrawings,
+  extractDrawings,
+  parseDrawingAnchor,
+  serializeDrawingAnchor,
+  workbookHasDrawings,
+} from './drawings.js';
+
+export { applyPivots, extractPivots, workbookHasPivots } from './pivots.js';
+
+export {
+  applyComments,
+  extractComments,
+  parseCommentsPart,
+  parseVml,
+  serializeCommentsPart,
+  serializeVml,
+  workbookHasComments,
+} from './comments.js';
+
+export {
+  applyExternalLinks,
+  extractExternalLinks,
+  parseExternalLink,
+  serializeExternalLink,
+  serializeExternalLinkRelationships,
+  workbookHasExternalLinks,
+} from './external-links.js';
+
+export {
+  refreshExternalLinks,
+  resolveExternalTarget,
+  type ExternalLinkOutcome,
+  type ExternalLinkResolver,
+  type ExternalTarget,
+  type RefreshExternalLinksOptions,
+} from './external-refresh.js';
+
+export { applyTables, extractTables, parseTable, serializeTable, workbookHasTables } from './tables.js';
 
 export {
   decorationPlan,
@@ -89,3 +132,43 @@ export type {
   XlsxWorksheet,
   XlsxWorkbook,
 } from './xlsx-types.js';
+
+export {
+  QUERIES_NAMESPACE,
+  applyQueries,
+  extractQueries,
+  parseQueries,
+  serializeQueries,
+  workbookHasQueries,
+} from './queries.js';
+
+export {
+  DEFAULT_MAX_WEB_CHARACTERS,
+  DEFAULT_WEB_TIMEOUT_MS,
+  createWebFetcher,
+  jsonToTable,
+  parseSourceText,
+  querySourceFor,
+  refreshQueries,
+  refreshQuery,
+  runQuery,
+  type QueryHost,
+  type QueryRefreshResult,
+  type WebFetcherOptions,
+} from './query-source.js';
+
+export {
+  PAGE_ELEMENTS,
+  liftPageSetup,
+  pageSetupFragments,
+  splitPageSetUpPr,
+  withPageSetUpPr,
+  type SheetPrFlags,
+} from './page-setup.js';
+
+export {
+  PdfExportError,
+  workbookToPdf,
+  type PdfExport,
+  type PdfExportOptions,
+} from './pdf.js';
