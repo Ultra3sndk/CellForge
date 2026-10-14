@@ -27,6 +27,7 @@ import { extractCharts } from './charts.js';
 import { extractPivots } from './pivots.js';
 import { extractTables } from './tables.js';
 import { extractExternalLinks } from './external-links.js';
+import { extractQueries } from './queries.js';
 import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
@@ -151,6 +152,8 @@ export async function readWorkbook(
   extractTables(model);
   // Links to other workbooks: lifted only when every one is a plain workbook link.
   extractExternalLinks(model);
+  // Saved imports (CSV, JSON, web): lifted only from the part this application wrote.
+  extractQueries(model);
   // Notes follow the same rule: lifted only when written by this application.
   extractComments(model);
   // Pictures and shapes likewise — after the charts, whose extraction leaves them the drawing.

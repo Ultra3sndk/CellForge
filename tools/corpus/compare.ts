@@ -597,6 +597,13 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
     into.push({ where: 'workbook (externalLinks)', detail: `${linksOf(left)} became ${linksOf(right)}` });
   }
 
+  // Saved imports, compared by definition: source, steps, destination, and what the
+  // last load wrote. Order matters (it is the order they are listed in).
+  const queriesOf = (model: WorkbookModel): string => JSON.stringify(model.queries ?? []);
+  if (queriesOf(left) !== queriesOf(right)) {
+    into.push({ where: 'workbook (queries)', detail: `${queriesOf(left)} became ${queriesOf(right)}` });
+  }
+
   // The theme's colours: a themed colour is stored as a slot number, so a palette
   // that changed between the two reads recolours every cell that uses it without a
   // single style differing. Compared only when the first read found one — the

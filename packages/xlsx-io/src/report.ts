@@ -41,6 +41,7 @@ export type ReportFeature =
   | 'tables'
   | 'comments'
   | 'externalLinks'
+  | 'queries'
   | 'drawings'
   | 'conditionalFormatting'
   | 'dataValidation'

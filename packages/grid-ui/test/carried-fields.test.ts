@@ -21,7 +21,9 @@ import {
   createEmptyWorkbook,
   createComment,
   addExternalLink,
+  addQuery,
   createExternalLink,
+  createQuery,
   setExternalCell,
   createImage,
   createShape,
@@ -106,6 +108,7 @@ const WORKBOOK_FIELDS = [
   'preservedWorkbookNamespaces',
   'themePalette',
   'externalLinks',
+  'queries',
 ] as const;
 
 /**
@@ -198,6 +201,14 @@ function completeWorkbook(): WorkbookModel {
   const link = createExternalLink({ target: 'source.xlsx', sheetNames: ['Feuil1'] });
   setExternalCell(link, 'Feuil1', 'A1', 12);
   addExternalLink(workbook, link);
+  addQuery(
+    workbook,
+    createQuery({
+      name: 'Ventes',
+      source: { kind: 'file', location: 'ventes.csv', format: 'csv' },
+      steps: [{ kind: 'selectColumns', columns: ['A'] }],
+    }),
+  );
   workbook.preservedContentTypes = '<Types/>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
   workbook.preservedWorkbookNamespaces = {

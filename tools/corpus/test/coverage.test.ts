@@ -247,6 +247,16 @@ const BREAK_WORKBOOK: Record<
       { id: 'link-broken', target: 'autre.xlsx', sheetNames: ['Feuil1'], cache: [] },
     ];
   },
+  queries: (workbook) => {
+    workbook.queries = [
+      {
+        name: 'Cassée',
+        source: { kind: 'file', location: 'autre.csv', format: 'csv' },
+        steps: [],
+        load: { sheet: 'Autre' },
+      },
+    ];
+  },
   themePalette: (workbook) => {
     workbook.themePalette = workbook.themePalette?.map((color, slot) => (slot === 4 ? 'FF000001' : color));
   },
@@ -358,6 +368,14 @@ function completeWorkbook(): WorkbookModel {
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
   workbook.externalLinks = [
     { id: 'link-fixture', target: 'source.xlsx', sheetNames: ['Feuil1'], cache: [{ sheet: 'Feuil1', cells: [{ ref: 'A1', t: 'n', v: 12 }] }] },
+  ];
+  workbook.queries = [
+    {
+      name: 'Fixture',
+      source: { kind: 'file', location: 'source.csv', format: 'csv' },
+      steps: [{ kind: 'selectColumns', columns: ['A'] }],
+      load: { sheet: 'Une' },
+    },
   ];
   workbook.preservedContentTypes =
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +

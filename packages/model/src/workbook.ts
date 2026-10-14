@@ -606,6 +606,8 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     ...(workbook.externalLinks === undefined
       ? {}
       : { externalLinks: workbook.externalLinks.map((link) => cloneExternalLink(link)) }),
+    // A query is plain data; a structured copy is exact (and `queries.ts` imports this file).
+    ...(workbook.queries === undefined ? {} : { queries: structuredClone(workbook.queries) }),
   };
 }
 

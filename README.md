@@ -45,6 +45,12 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > d'inventer) et un **solveur** (`solveWorkbook` : simplexe en deux phases avec variables
 > entières par séparation-évaluation pour un modèle mesuré linéaire, recherche non
 > linéaire locale sinon) ; ce sont des fonctions, sans boîte de dialogue pour l'instant.
+> Les **requêtes d'import** de type Power Query (`WorkbookModel.queries`) lisent un
+> CSV, un JSON (ou JSON Lines) local ou une page web, appliquent des étapes simples
+> (colonnes à garder, retirer ou renommer, filtre, tri, lignes à garder ou à sauter,
+> changement de type, doublons) et **chargent le résultat dans une feuille**
+> (`refreshQuery`) ; leur définition est enregistrée dans le fichier (partie XML
+> personnalisée), à côté du `DataMashup` d'Excel qui, lui, reste recopié tel quel.
 > L'édition collaborative temps réel est **hors périmètre** (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 

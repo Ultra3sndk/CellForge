@@ -24,6 +24,7 @@ import { applyCharts, workbookHasCharts } from './charts.js';
 import { applyPivots, workbookHasPivots } from './pivots.js';
 import { applyTables, workbookHasTables } from './tables.js';
 import { applyExternalLinks, workbookHasExternalLinks } from './external-links.js';
+import { applyQueries, workbookHasQueries } from './queries.js';
 import { applyComments, workbookHasComments } from './comments.js';
 import { applyDrawings, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
@@ -143,12 +144,14 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (workbookHasTables(model)) output = applyTables(output, model, report);
   if (workbookHasComments(model)) output = applyComments(output, model, report);
   if (workbookHasExternalLinks(model)) output = applyExternalLinks(output, model, report);
+  if (workbookHasQueries(model)) output = applyQueries(output, model, report);
   if (
     workbookHasCharts(model) ||
     workbookHasPivots(model) ||
     workbookHasTables(model) ||
     workbookHasComments(model) ||
     workbookHasExternalLinks(model) ||
+    workbookHasQueries(model) ||
     workbookHasDrawings(model)
   ) {
     return output;

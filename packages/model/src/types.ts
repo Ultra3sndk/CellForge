@@ -777,6 +777,96 @@ export interface PreservedRelationshipModel {
   external: boolean;
 }
 
+/** A value a query table holds; `null` is an empty cell. */
+export type QueryValue = string | number | boolean | null;
+
+/** Where a query reads its data. */
+export interface QuerySourceModel {
+  /** `file` is read by the host from a path, `web` is fetched over HTTP(S). */
+  kind: 'file' | 'web';
+  /** A path or `file:///` URL for `file`, an `http(s)://` URL for `web`. */
+  location: string;
+  /** How the text is parsed. */
+  format: 'csv' | 'json';
+  /** CSV delimiter; detected from the text when omitted. */
+  delimiter?: string;
+  /**
+   * JSON only: where the records are, as a dotted path with optional indices
+   * (`data.items`, `results[0].rows`). Omitted, the root is used, or its only array.
+   */
+  path?: string;
+  /** CSV and JSON arrays of arrays: whether the first row names the columns. Default `true`. */
+  headers?: boolean;
+}
+
+/** Comparison a `filterRows` step applies to one column. */
+export type QueryFilterOperator =
+  | 'eq'
+  | 'ne'
+  | 'gt'
+  | 'ge'
+  | 'lt'
+  | 'le'
+  | 'contains'
+  | 'startsWith'
+  | 'endsWith'
+  | 'isEmpty'
+  | 'notEmpty';
+
+/** One transformation of a query, applied in order to the table the previous step left. */
+export type QueryStepModel =
+  | { kind: 'selectColumns'; columns: string[] }
+  | { kind: 'removeColumns'; columns: string[] }
+  | { kind: 'renameColumns'; renames: { from: string; to: string }[] }
+  | {
+      kind: 'filterRows';
+      column: string;
+      op: QueryFilterOperator;
+      value?: QueryValue;
+      /** Text comparisons; default `false`, as an Excel formula compares. */
+      caseSensitive?: boolean;
+    }
+  | { kind: 'sortRows'; column: string; descending?: boolean }
+  | { kind: 'keepRows'; count: number }
+  | { kind: 'skipRows'; count: number }
+  | { kind: 'changeType'; column: string; to: 'number' | 'text' | 'boolean' }
+  | { kind: 'removeDuplicates'; columns?: string[] };
+
+/** Where a query's result is written. */
+export interface QueryLoadModel {
+  /** Name of the destination worksheet; created when missing. */
+  sheet: string;
+  /** Top-left cell of the result, such as `A1`. Default `A1`. */
+  anchor?: string;
+  /** Whether the column names are written above the rows. Default `true`. */
+  header?: boolean;
+}
+
+/** What the last successful refresh wrote, so the next one can clear exactly that. */
+export interface QueryLoadedModel {
+  sheet: string;
+  /** Range written, header included, such as `A1:C10`. */
+  range: string;
+  /** When it was written, as the host stated it. */
+  refreshedAt?: string;
+}
+
+/**
+ * A saved import: a source, a list of steps and a destination.
+ *
+ * It is a definition, not data: loading it again re-reads the source. Excel's own
+ * Power Query definitions (`DataMashup`, M code) are a different format and stay
+ * carried as they are.
+ */
+export interface QueryModel {
+  /** Unique name, compared without regard to case. */
+  name: string;
+  source: QuerySourceModel;
+  steps: QueryStepModel[];
+  load: QueryLoadModel;
+  loaded?: QueryLoadedModel;
+}
+
 /** Value kinds an external link caches: number, string, boolean, error. */
 export type ExternalCellType = 'n' | 's' | 'b' | 'e';
 
@@ -910,4 +1000,6 @@ export interface WorkbookModel {
    * (their order is what the formulas refer to, so they are never split).
    */
   externalLinks?: ExternalLinkModel[];
+  /** Saved imports (CSV, JSON, web) with their transform steps; see {@link QueryModel}. */
+  queries?: QueryModel[];
 }

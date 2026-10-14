@@ -211,6 +211,23 @@ export {
 } from './external-links.js';
 
 export {
+  QueryError,
+  addQuery,
+  applyQuerySteps,
+  cloneQuery,
+  createQuery,
+  getQuery,
+  listQueries,
+  loadQueryTable,
+  readLoadedTable,
+  removeQuery,
+  replaceQuery,
+  uniqueQueryColumnNames,
+  validateQuery,
+  type QueryTable,
+} from './queries.js';
+
+export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
   type BorderEdgeModel,
@@ -234,6 +251,13 @@ export {
   type ExternalCellType,
   type ExternalDefinedNameModel,
   type ExternalLinkModel,
+  type QueryFilterOperator,
+  type QueryLoadedModel,
+  type QueryLoadModel,
+  type QueryModel,
+  type QuerySourceModel,
+  type QueryStepModel,
+  type QueryValue,
   type ExternalSheetCacheModel,
   type PivotAggregation,
   type PivotDataFieldModel,

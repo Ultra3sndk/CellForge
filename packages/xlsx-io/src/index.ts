@@ -35,6 +35,7 @@ export { readWorkbook, type ReadWorkbookOptions, type ReadWorkbookResult } from 
 export { writeWorkbook, type WriteWorkbookOptions } from './write.js';
 
 export {
+  csvToTable,
   csvToWorkbook,
   detectDelimiter,
   parseCsv,
@@ -131,3 +132,27 @@ export type {
   XlsxWorksheet,
   XlsxWorkbook,
 } from './xlsx-types.js';
+
+export {
+  QUERIES_NAMESPACE,
+  applyQueries,
+  extractQueries,
+  parseQueries,
+  serializeQueries,
+  workbookHasQueries,
+} from './queries.js';
+
+export {
+  DEFAULT_MAX_WEB_CHARACTERS,
+  DEFAULT_WEB_TIMEOUT_MS,
+  createWebFetcher,
+  jsonToTable,
+  parseSourceText,
+  querySourceFor,
+  refreshQueries,
+  refreshQuery,
+  runQuery,
+  type QueryHost,
+  type QueryRefreshResult,
+  type WebFetcherOptions,
+} from './query-source.js';

@@ -178,7 +178,40 @@ Les macros VBA restent exclues par décision.
       rapidité sur un gros classeur (chaque évaluation recalcule tout le classeur),
       fonctions que `FormulaEngine` ne connaît pas encore (une cellule en `#NAME?` rend le
       modèle inutilisable) — la grille Univer n'est pas utilisée pour chercher.
-- [ ] **Lot 10 — Import type Power Query** : CSV, JSON, web, étapes simples.
+- [x] **Lot 10 — Import type Power Query** : requêtes d'import enregistrées dans le classeur.
+      **Modèle** (`packages/model/src/queries.ts`) : `QueryModel { name, source, steps,
+      load, loaded? }` sur `WorkbookModel.queries` ; source `file` ou `web`, format `csv`
+      ou `json`, délimiteur, chemin JSON (`data.items`, `results[0].rows`), en-têtes ;
+      étapes `selectColumns`, `removeColumns`, `renameColumns`, `filterRows` (égal,
+      différent, comparaisons, contient, commence / finit par, vide, non vide ; nombres
+      comparés comme des nombres, texte sans la casse sauf demande), `sortRows` (vides en
+      dernier, stable), `keepRows`, `skipRows`, `changeType` (nombre, texte, booléen : une
+      valeur qui ne convertit pas est une erreur qui la nomme), `removeDuplicates`. Une
+      étape impossible (colonne absente, doublon de nom) est une `QueryError` qui nomme
+      l'étape et les colonnes qui existent. `loadQueryTable` écrit le résultat à l'ancre
+      voulue, efface ce que **le chargement précédent** avait écrit et rien d'autre,
+      garde le style des cellules qu'il réécrit, crée la feuille si besoin.
+      **Fichier** (`packages/xlsx-io`) : `csvToTable` (mêmes règles de typage prudent que
+      l'import CSV), `jsonToTable` (objets aplatis en `a.b`, listes gardées en JSON,
+      tableaux de tableaux, JSON Lines, unique liste d'un document), `runQuery`,
+      `refreshQuery`, `refreshQueries` : l'hôte dit comment lire un fichier (`readText`) et
+      une page (`fetchText`) ; `createWebFetcher` fournit un `fetchText` (http / https
+      seulement, pas d'identifiants dans l'adresse, taille et durée bornées, statut non
+      réussi = erreur). Une actualisation échoue **entière** : la feuille n'est pas
+      touchée. **Persistance** : la définition (et ce que le dernier chargement a écrit)
+      est écrite dans `customXml/itemN.xml` (espace de noms `urn:cellforge:queries:1`,
+      avec `itemPropsN.xml`, relations et type de contenu) ; la partie `DataMashup` d'Excel
+      reste recopiée telle quelle, jamais confondue avec la nôtre. Mesuré par
+      `packages/model/test/queries.test.ts`, `packages/xlsx-io/test/queries.test.ts`
+      (fixtures locales dans `test/fixtures/queries/`, serveur HTTP local) et
+      `tools/xlsx-verify/verify_queries.py`. Reste : aucune commande ni boîte de dialogue
+      dans l'application (pas d'`readText` / `fetchText` côté Electron, donc rien n'est
+      actualisé tout seul) ; les requêtes Power Query d'Excel (`DataMashup`, langage M)
+      ne sont ni lues ni exécutées ; pas d'authentification web (en-têtes, jetons), de
+      pagination, d'XML / HTML / Excel comme source, de fusion ou d'ajout de requêtes, de
+      colonnes calculées, de dates typées (une date CSV reste du texte), ni de chargement
+      en tableau structuré ; une feuille renommée n'est pas suivie (le chargement suivant
+      en créerait une) ; pas d'actualisation à l'ouverture, ni périodique.
 - [ ] **Lot 11 — Mise en page et impression** : aperçu, zone d'impression, en-têtes/pieds, export PDF.
 
 ## Phase 0 — Socle ✅

@@ -29,6 +29,7 @@ import {
   cloneChart,
   cloneDrawing,
   cloneExternalLink,
+  cloneQuery,
   cloneStyle,
   createStyleTable,
   forEachCellInRange,
@@ -904,6 +905,8 @@ export function fromUniverWorkbook(
     ...(previous?.externalLinks === undefined
       ? {}
       : { externalLinks: previous.externalLinks.map((link) => cloneExternalLink(link)) }),
+    // Saved imports are definitions the grid knows nothing about.
+    ...(previous?.queries === undefined ? {} : { queries: previous.queries.map((query) => cloneQuery(query)) }),
   };
 }
 
