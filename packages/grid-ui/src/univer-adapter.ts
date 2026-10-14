@@ -8,12 +8,14 @@
  */
 
 import {
+  BaselineOffset,
   BooleanNumber,
   BorderStyleTypes,
   CellValueType,
   DateSystem,
   HorizontalAlign,
   LocaleType,
+  TextDecoration,
   VerticalAlign,
   WrapStrategy,
   type ICellData,
@@ -26,6 +28,7 @@ import {
 import {
   cloneChart,
   cloneDrawing,
+  cloneStyle,
   createStyleTable,
   internStyle,
   isValidSheetName,
@@ -121,7 +124,14 @@ export function toUniverStyle(style: CellStyleModel): IStyleData | undefined {
     if (style.font.size !== undefined) converted.fs = style.font.size;
     if (style.font.bold !== undefined) converted.bl = style.font.bold ? BooleanNumber.TRUE : BooleanNumber.FALSE;
     if (style.font.italic !== undefined) converted.it = style.font.italic ? BooleanNumber.TRUE : BooleanNumber.FALSE;
-    if (style.font.underline === true) converted.ul = { s: BooleanNumber.TRUE };
+    if (style.font.underline === true) {
+      // Univer draws a single and a double line; the accounting variants show as
+      // the plain line of the same count, and the model keeps the exact style.
+      const double = style.font.underlineStyle === 'double' || style.font.underlineStyle === 'doubleAccounting';
+      converted.ul = double ? { s: BooleanNumber.TRUE, t: TextDecoration.DOUBLE } : { s: BooleanNumber.TRUE };
+    }
+    if (style.font.vertAlign === 'superscript') converted.va = BaselineOffset.SUPERSCRIPT;
+    else if (style.font.vertAlign === 'subscript') converted.va = BaselineOffset.SUBSCRIPT;
     if (style.font.strike === true) converted.st = { s: BooleanNumber.TRUE };
     const color = argbToHex(style.font.color);
     if (color !== undefined) converted.cl = { rgb: color };
@@ -202,7 +212,12 @@ export function fromUniverStyle(
   if (resolved.fs != null) font.size = resolved.fs;
   if (resolved.bl != null) font.bold = resolved.bl === BooleanNumber.TRUE;
   if (resolved.it != null) font.italic = resolved.it === BooleanNumber.TRUE;
-  if (resolved.ul != null) font.underline = true;
+  if (resolved.ul != null) {
+    font.underline = true;
+    if (resolved.ul.t === TextDecoration.DOUBLE) font.underlineStyle = 'double';
+  }
+  if (resolved.va === BaselineOffset.SUPERSCRIPT) font.vertAlign = 'superscript';
+  else if (resolved.va === BaselineOffset.SUBSCRIPT) font.vertAlign = 'subscript';
   if (resolved.st != null) font.strike = true;
   if (resolved.cl?.rgb != null) font.color = hexToArgb(resolved.cl.rgb);
   if (Object.keys(font).length > 0) model.font = font;
@@ -588,6 +603,81 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
 }
 
 /**
+ * Gives a style the grid rebuilt back what the grid cannot show.
+ *
+ * Univer states a colour as a value, a fill as one flat colour and an underline
+ * as single or double, so a style it hands back has lost the theme reference, the
+ * gradient, the pattern and the accounting line the model held. They are not the
+ * user's to lose: each is restored when the property the grid *can* show — the
+ * colour, the underline — is the one it was given. Recolouring a cell is a real
+ * change and drops the reference with it, which is what an edit means.
+ *
+ * @param shown Style rebuilt from the grid.
+ * @param previousCell Same cell in the model the grid was handed, if any.
+ * @param previousModel That model.
+ * @returns The style to record, `shown` itself when there is nothing to restore.
+ */
+function carryUnshown(
+  shown: CellStyleModel | undefined,
+  previousCell: CellModel | undefined,
+  previousModel: WorkbookModel | undefined,
+): CellStyleModel | undefined {
+  if (shown === undefined || previousCell === undefined || previousModel === undefined) return shown;
+  const before = resolveStyle(previousModel, previousCell.s);
+  const result = cloneStyle(shown);
+  const sameColor = (left: string | undefined, right: string | undefined): boolean =>
+    left !== undefined && right !== undefined && hexToArgb(left) === hexToArgb(right);
+
+  if (result.font !== undefined && before.font !== undefined) {
+    if (before.font.colorTheme !== undefined && sameColor(result.font.color, before.font.color)) {
+      result.font.colorTheme = { ...before.font.colorTheme };
+    }
+    const visible = (line: string | undefined): 'single' | 'double' =>
+      line === 'double' || line === 'doubleAccounting' ? 'double' : 'single';
+    if (
+      result.font.underline === true &&
+      before.font.underline === true &&
+      before.font.underlineStyle !== undefined &&
+      visible(before.font.underlineStyle) === visible(result.font.underlineStyle)
+    ) {
+      result.font.underlineStyle = before.font.underlineStyle;
+    }
+  }
+
+  if (result.fill !== undefined && before.fill !== undefined) {
+    // A gradient and a pattern are drawn flat by the grid, in `fgColor ?? bgColor`.
+    const shownColor = result.fill.fgColor;
+    const keptColor = before.fill.fgColor ?? before.fill.bgColor;
+    if (sameColor(shownColor, keptColor)) {
+      if (
+        before.fill.gradient !== undefined ||
+        (before.fill.pattern !== undefined && before.fill.pattern !== 'solid')
+      ) {
+        result.fill = cloneStyle({ fill: before.fill }).fill!;
+      } else if (before.fill.fgTheme !== undefined) {
+        result.fill.fgTheme = { ...before.fill.fgTheme };
+      }
+    }
+  }
+
+  if (result.border !== undefined && before.border !== undefined) {
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+      const edge = result.border[side];
+      const was = before.border[side];
+      if (
+        edge !== undefined &&
+        was?.colorTheme !== undefined &&
+        edge.style === was.style &&
+        sameColor(edge.color, was.color)
+      ) {
+        edge.colorTheme = { ...was.colorTheme };
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * Reports whether the grid hands back the style the model states.
  *
  * By content, and only when the two objects are not the same one: Univer rebuilds
@@ -679,6 +769,9 @@ export function fromUniverWorkbook(
     activeSheet: Math.min(activeIndex, Math.max(0, sheets.length - 1)),
     definedNames: previous?.definedNames ?? [],
     props: previous?.props ?? {},
+    // The theme's colours: the grid shows only resolved values, and a themed colour
+    // that outlives an edit needs the palette it was resolved against.
+    ...(previous?.themePalette === undefined ? {} : { themePalette: [...previous.themePalette] }),
     // The snapshot holds no archive entry, so the parts the grid cannot express
     // are carried over rather than rebuilt — the same rule as for the outline
     // levels and the preserved worksheet elements.
@@ -799,7 +892,11 @@ function sheetFromUniver(
     for (const [columnIndex, rawCell] of Object.entries(row)) {
       if (rawCell === null || rawCell === undefined) continue;
       const key = toCellKey({ row: Number(rowIndex), col: Number(columnIndex) });
-      const styleOfCell = fromUniverStyle(rawCell.s, snapshot.styles);
+      const styleOfCell = carryUnshown(
+        fromUniverStyle(rawCell.s, snapshot.styles),
+        previousSheet?.cells.get(key),
+        previousModel,
+      );
       const styleIndex = styleOfCell === undefined ? undefined : internStyle(styleTable, styleOfCell);
       const previousCell = previousSheet?.cells.get(key);
       // The grid hands back, for a cell nobody formatted, the very object it was

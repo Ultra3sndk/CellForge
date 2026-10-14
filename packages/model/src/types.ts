@@ -85,16 +85,71 @@ export interface CellModel {
   l?: HyperlinkModel;
 }
 
+/**
+ * A colour taken from the workbook theme.
+ *
+ * Excel names it by slot rather than by value, so changing the theme recolours
+ * every cell that uses it. `theme` is the file's own index: 0 light 1, 1 dark 1,
+ * 2 light 2, 3 dark 2, 4–9 accents 1–6, 10 hyperlink, 11 followed hyperlink.
+ * Wherever a theme reference is stored, the sibling `color` / `fgColor` /
+ * `bgColor` holds the value it resolved to when it was read or set, so a view
+ * that does not know themes still draws the right colour.
+ */
+export interface ThemeColorModel {
+  /** Theme slot, 0–11. */
+  theme: number;
+  /** Lightening (positive) or darkening (negative), -1…1; absent means none. */
+  tint?: number;
+}
+
+/** Underline styles beyond the single line `FontModel.underline` states. */
+export type UnderlineStyle = 'double' | 'singleAccounting' | 'doubleAccounting';
+
 /** Font attributes of a style. */
 export interface FontModel {
   name?: string;
   size?: number;
   bold?: boolean;
   italic?: boolean;
+  /** Underlined; the line is single unless {@link FontModel.underlineStyle} says otherwise. */
   underline?: boolean;
+  /** Double and accounting underlines; only meaningful with `underline: true`. */
+  underlineStyle?: UnderlineStyle;
   strike?: boolean;
+  /** Superscript or subscript (`vertAlign`); absent means the text sits on the baseline. */
+  vertAlign?: 'superscript' | 'subscript';
   /** ARGB or RGB hex, for example `FFFF0000`. */
   color?: string;
+  /** Theme slot the colour comes from, when it does; `color` then holds its resolved value. */
+  colorTheme?: ThemeColorModel;
+}
+
+/** One colour stop of a gradient. */
+export interface GradientStopModel {
+  /** Position along the gradient, 0…1. */
+  position: number;
+  /** ARGB hex (the resolved value when the stop uses the theme). */
+  color?: string;
+  /** Theme slot, when the stop takes its colour from the theme. */
+  theme?: ThemeColorModel;
+}
+
+/**
+ * A gradient fill (`<gradientFill>`).
+ *
+ * A `linear` gradient runs along `degree`; a `path` gradient radiates from the
+ * rectangle `left`/`right`/`top`/`bottom` (fractions of the cell).
+ */
+export interface GradientFillModel {
+  /** `linear` when absent, as in the file. */
+  type?: 'linear' | 'path';
+  /** Angle of a linear gradient, in degrees. */
+  degree?: number;
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+  stops: GradientStopModel[];
 }
 
 /** Fill attributes of a style. */
@@ -103,6 +158,15 @@ export interface FillModel {
   pattern?: string;
   fgColor?: string;
   bgColor?: string;
+  /** Theme slot of the foreground colour, with `fgColor` as its resolved value. */
+  fgTheme?: ThemeColorModel;
+  /** Theme slot of the background colour, with `bgColor` as its resolved value. */
+  bgTheme?: ThemeColorModel;
+  /**
+   * Gradient, instead of a pattern. `fgColor` then holds the first stop, which
+   * is what a view that cannot draw gradients shows.
+   */
+  gradient?: GradientFillModel;
 }
 
 /** One side of a cell border. */
@@ -110,6 +174,8 @@ export interface BorderEdgeModel {
   /** Border line style, for example `thin`, `medium`, `dashed`. */
   style?: string;
   color?: string;
+  /** Theme slot the colour comes from; `color` holds its resolved value. */
+  colorTheme?: ThemeColorModel;
 }
 
 /** Border attributes of a style. */
@@ -728,6 +794,15 @@ export interface WorkbookModel {
   activeSheet: number;
   definedNames: DefinedNameModel[];
   props: DocumentPropsModel;
+  /**
+   * The twelve colours of the file's theme, in the order styles index them
+   * (light 1, dark 1, light 2, dark 2, accents 1–6, hyperlink, followed
+   * hyperlink), as ARGB hex.
+   *
+   * Absent when the document has no theme of its own, in which case Office's
+   * default palette applies. Used to resolve {@link ThemeColorModel} references.
+   */
+  themePalette?: string[];
   /**
    * Archive entries this application cannot produce, kept byte for byte.
    *

@@ -28,6 +28,10 @@ phrase accentuée hors dictionnaire.
 | Formats numériques (standard et personnalisé) | `z` par cellule, `numFmt` par style |
 | Polices : nom, taille, gras, couleur | Test de style |
 | Italique, souligné, barré | Lus et écrits par la couche OOXML maison (`ooxml.ts`) |
+| **Soulignements** (simple, **double**, comptable simple et double) | `FontModel.underlineStyle` ; `theme-styles.test.ts` + relecture par openpyxl (`verify_styles.py`) |
+| **Exposant et indice** (`<vertAlign>`) | `FontModel.vertAlign`, écrit à sa place dans le schéma de `<font>` ; affichés par la grille |
+| **Couleurs de thème** (police, remplissage uni ou à motif, bordures) avec leur **teinte** | Gardées comme référence (`theme` 0-11 + `tint`) à côté de la valeur résolue contre le thème **du fichier** (`WorkbookModel.themePalette`, lue de `theme1.xml`). Une couleur indexée est résolue vers sa valeur |
+| **Remplissages dégradés** (`<gradientFill>`, linéaire ou `path`, avec arrêts de couleur ou de thème) | `GradientFillModel` ; `theme-styles.test.ts` + relecture par openpyxl. La grille l'affiche en aplat (première couleur) mais le restitue tant que cette couleur n'est pas modifiée |
 | Remplissages unis | Test de style |
 | **Remplissages à motif, avec leurs deux couleurs** | `style-extras.test.ts` + relecture par openpyxl |
 | **Bordures : tous les styles de trait** (`dashed`, `dotted`, `double`, `thick`, …) | `style-extras.test.ts` + relecture par openpyxl |
@@ -84,9 +88,10 @@ phrase accentuée hors dictionnaire.
 
 | Élément | Réduction |
 | --- | --- |
-| Remplissages dégradés (`<gradientFill>`) | Ramenés à un aplat ; signalé à la lecture |
-| Soulignement autre que simple, exposant et indice (`vertAlign`) | Ramenés au soulignement simple ou à une police normale ; signalés |
-| Couleur prise dans le thème (`<color theme="4"/>`) | Ramenée à la couleur par défaut : le fichier n'en porte aucune valeur hexadécimale. Signalé **pour les formats qu'une cellule utilise réellement** — `theme="1"`, la couleur de texte par défaut, et `indexed="64"`, le fond automatique, ne le sont pas, car les signaler ferait crier l'avertissement sur presque tous les classeurs |
+| Remplissage dégradé **sans aucun arrêt** (`<gradientFill/>` vide) | Il n'y a rien à réécrire : ramené à l'absence de remplissage ; signalé |
+| Couleur de thème dont l'emplacement n'existe pas (hors 0-11) ou dont le thème est illisible | Ramenée à la couleur par défaut ; signalée. Les couleurs de thème ordinaires, y compris `theme="1"`, ne le sont plus : elles sont portées |
+| Effets de police `outline`, `shadow`, `condense`, `extend` | Sans champ dans le modèle : abandonnés ; signalés |
+| Dégradé affiché dans la grille | Aplat de la première couleur : c'est un affichage, le dégradé reste dans le modèle et est réécrit |
 | **Mise en forme à l'intérieur d'une cellule** (plusieurs `runs`, un mot en gras dans une phrase) | Le modèle porte **une chaîne par cellule** : la valeur est gardée, le découpage en runs ne l'est pas, et aucune comparaison de deux modèles ne peut le voir — d'où le rapport, qui le dit. Trouvé par le corpus sur un fichier dont Excel avait écrit le texte |
 | **Un classeur écrit au format strict** (`purl.oclc.org`) | Lu sans difficulté, et **enregistré au format de transition** : les deux sont des formats Excel, tous les lecteurs acceptent les deux, et les espaces de noms changent avec la conversion. C'est **signalé** — le classeur revient dans une autre saveur du même format, ce qui n'est pas rien |
 | `xl/calcChain.xml` | Abandonné à dessein : c'est un cache de quelles cellules portent une formule, toute édition le rend faux, et Excel le reconstruit. **Signalé** — le premier fichier réel du corpus a mis le doigt sur l'incohérence : la partie et la relation qui la nomme disparaissaient sans un mot, alors que cette table l'annonçait déjà |
@@ -121,8 +126,8 @@ lecteur affiche tant que le nom et la taille sont là — et qu'Excel écrit sur
 quasi-totalité des classeurs. Un avertissement présent à chaque ouverture
 n'avertit plus de rien.
 
-**Ce qui change une cellule est signalé** : un soulignement double, un exposant,
-un remplissage dégradé, une couleur de thème réellement utilisée par une cellule.
+**Ce qui change une cellule est signalé** : un remplissage dégradé sans arrêt,
+un emplacement de thème inexistant, un effet de police sans champ.
 `degradations.test.ts` l'établit pour chaque cas, et le harnais d'écrivain
 étranger le vérifie sur un fichier qu'aucun code de ce dépôt n'a écrit.
 
@@ -183,7 +188,8 @@ pour vingt-trois, sept pour dix — sans que rien ne le signale. Le fichier, lui
 | Regroupements, colonnes, dimensions | `grouping.test.ts` : écriture, insertion d'une ligne groupée vide, largeur conservée, régression sur la ligne insérée qui avalait la suivante, trois aller-retours | CI, 3 OS |
 | Éléments conservés tels quels | `preserved-parts.test.ts` et `workbook-parts.test.ts` : MFC, validation, protection, formats différentiels, couleur d'onglet, filtre automatique, ordre dans le schéma, trois aller-retours | CI, 3 OS |
 | **Fidélité du paquet** | `preserved-archive.test.ts` et `preserved-parts.test.ts` : parties inconnues recopiées à l'octet près, types de contenu fusionnés, relations restaurées sous un identifiant à part (feuille *et* classeur), référence pendante supprimée plutôt qu'écrite, trois aller-retours | CI, 3 OS |
-| Dégradations signalées | `degradations.test.ts` : soulignement double, exposant, remplissage dégradé, couleur de thème utilisée — et le silence gardé sur la couleur de thème par défaut et les formats qu'aucune cellule n'utilise | CI, 3 OS |
+| Dégradations signalées | `degradations.test.ts` : dégradé sans arrêt, emplacement de thème inexistant, effet de police sans champ — et le silence gardé sur ce que le modèle porte, sur la couleur de texte par défaut et sur les formats qu'aucune cellule n'utilise | CI, 3 OS |
+| **Soulignements, exposant, indice, couleurs de thème, dégradés** | `packages/xlsx-io/test/theme-styles.test.ts` (aller-retour, ordre des enfants de `<font>`, thème du fichier), `packages/model/test/theme-colors.test.ts` (teintes, `patchStyle`), `packages/grid-ui/test/style-round-trip.test.ts` (restitution à travers la grille), `tools/xlsx-verify/verify_styles.py` (relecture openpyxl) | CI + poste avec openpyxl |
 | CSV | `csv.test.ts` : analyse, sérialisation, dialectes | CI, 3 OS |
 | Presse-papiers | `clipboard.test.ts` : conversions TSV et HTML | CI, 3 OS |
 | Types et invariants | Les tests de `@cellforge/model` : adresses, dates, styles, structure | CI, 3 OS |

@@ -8,7 +8,8 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > des `.xlsx` avec sa barre d'outils de mise en forme, sa poignée de recopie et
 > son presse-papiers compatible Excel ; elle importe et exporte aussi des CSV.
 > Les styles que `xlsx-format` refuse — bordures de tous les traits, bordure
-> diagonale, remplissages à motif, alignements exotiques, rotation de texte — les
+> diagonale, remplissages à motif **et dégradés**, alignements exotiques, rotation de texte,
+> **soulignements doubles, exposant, indice, couleurs de thème** — les
 > regroupements de lignes et de colonnes, la mise en forme conditionnelle, la
 > validation de données et la protection sont écrits et relus par une couche
 > OOXML maison. Les **graphiques** (histogramme, barres, lignes, secteurs, anneau,

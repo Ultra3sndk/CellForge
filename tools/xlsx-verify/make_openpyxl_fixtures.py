@@ -259,11 +259,11 @@ def structure_workbook() -> Workbook:
 
 
 def degraded_workbook() -> Workbook:
-    """Builds a workbook holding what this project has to report as reduced.
+    """Builds a workbook holding a gradient fill, a theme colour and a double underline.
 
-    A gradient fill and a theme colour are both real, both visible, and neither
-    has a representation in the model — so the compatibility report has to say so
-    rather than let them disappear quietly.
+    All three are real and visible. They were once reduced and reported; the
+    model now carries them, and this independent writer is the proof that the
+    reader recovers them from a file this project did not write.
 
     Returns:
         The workbook.

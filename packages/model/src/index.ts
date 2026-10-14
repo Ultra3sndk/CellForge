@@ -41,10 +41,25 @@ export {
   cloneStyle,
   createStyleTable,
   getStyleAt,
+  gradientFill,
   internStyle,
+  patchStyle,
   resolveStyle,
   styleKey,
+  themeFill,
+  withFontThemeColor,
 } from './styles.js';
+
+export {
+  DEFAULT_INDEXED_COLORS,
+  DEFAULT_THEME_PALETTE,
+  THEME_SLOT_NAMES,
+  applyTint,
+  normalizeThemeColor,
+  resolveThemeColor,
+  resolveWorkbookThemeColor,
+  sameThemeColor,
+} from './theme-colors.js';
 
 export {
   DEFAULT_COLUMN_WIDTH,
@@ -180,6 +195,10 @@ export {
   type BorderEdgeModel,
   type BordersModel,
   type CellModel,
+  type GradientFillModel,
+  type GradientStopModel,
+  type ThemeColorModel,
+  type UnderlineStyle,
   type CellStyleModel,
   type CellType,
   type ChartAnchorModel,

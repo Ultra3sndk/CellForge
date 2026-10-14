@@ -337,7 +337,12 @@ const DEFAULT_TEXT_COLOR = 'FF000000';
 function decorationCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
   const font = style.font;
   if (font === undefined) return undefined;
-  const decorated = font.italic === true || font.underline === true || font.strike === true;
+  const decorated =
+    font.italic === true ||
+    font.underline === true ||
+    font.strike === true ||
+    font.vertAlign !== undefined ||
+    font.colorTheme !== undefined;
   return decorated ? { font: { color: { rgb: DEFAULT_TEXT_COLOR } } } : undefined;
 }
 

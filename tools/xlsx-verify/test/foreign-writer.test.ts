@@ -215,13 +215,15 @@ describe.skipIf(!available)('files written by another implementation', () => {
       expect(styleOf(model, 'A41').numFmt ?? model.sheets[0]!.cells.get('A41')?.z).toBe('0.0');
     });
 
-    it('reports the font attributes it cannot carry', async () => {
-      const { report } = await readFixture('styles');
+    it('carries the double underline and the super- and subscript instead of reporting them', async () => {
+      const { model, report } = await readFixture('styles');
       const features = [...report.degraded, ...report.dropped].map((finding) => finding.feature);
 
-      // A double underline and a superscript change what a reader shows, and the
-      // model has no field for either: the report has to say so.
-      expect(features).toContain('fontAttributes');
+      expect(styleOf(model, 'A17').font).toMatchObject({ underline: true, underlineStyle: 'double' });
+      expect(styleOf(model, 'A16').font?.underlineStyle).toBeUndefined();
+      expect(styleOf(model, 'A21').font).toMatchObject({ vertAlign: 'superscript' });
+      expect(styleOf(model, 'A22').font).toMatchObject({ vertAlign: 'subscript' });
+      expect(features).not.toContain('fontAttributes');
     });
   });
 
@@ -460,21 +462,29 @@ describe.skipIf(!available)('a file written elsewhere, saved by this application
   });
 });
 
-describe.skipIf(!available)('what this application must report as reduced', () => {
-  // A warning is only worth reading if it fires on the features that are
-  // genuinely reduced — and it has to fire on input this project did not write.
-  it('reports a gradient fill and a font attribute it cannot carry', async () => {
-    const { report } = await readFixture('degraded');
+describe.skipIf(!available)('what another writer states that this application now carries', () => {
+  // These were reported as reduced until the model learned gradients, theme
+  // colours and double underlines. The file is still the independent proof:
+  // openpyxl wrote it, not this project.
+  it('carries a gradient fill, a theme colour and a double underline without reporting them', async () => {
+    const { model, report } = await readFixture('degraded');
     const features = [...report.degraded, ...report.dropped].map((finding) => finding.feature);
 
-    expect(features).toContain('gradientFills');
-    expect(features).toContain('fontAttributes');
-    // The theme colour is on a cell that exists, so it is reported; the default
-    // text colour, which every workbook names, is not.
-    expect(features).toContain('themeColors');
+    expect(features).not.toContain('gradientFills');
+    expect(features).not.toContain('fontAttributes');
+    expect(features).not.toContain('themeColors');
+
+    const fill = styleOf(model, 'A1').fill;
+    expect(fill?.gradient?.stops.map((stop) => stop.color)).toEqual(['FFFF0000', 'FF0000FF']);
+    expect(fill?.fgColor).toBe('FFFF0000');
+    // openpyxl writes the Office 2007 theme, whose accent 1 is 4F81BD: the colour is
+    // resolved against the palette the file carries, not against ours.
+    expect(styleOf(model, 'A2').font).toMatchObject({ colorTheme: { theme: 4 }, color: 'FF4F81BD' });
+    expect(model.themePalette?.[4]).toBe('FF4F81BD');
+    expect(styleOf(model, 'A3').font).toMatchObject({ underline: true, underlineStyle: 'double' });
   });
 
-  it('keeps the values of a file it cannot fully carry', async () => {
+  it('keeps the values of the file', async () => {
     const { model } = await readFixture('degraded');
     const sheet = model.sheets[0]!;
 

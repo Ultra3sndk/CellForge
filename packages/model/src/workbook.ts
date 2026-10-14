@@ -588,6 +588,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     activeSheet: workbook.activeSheet,
     definedNames: workbook.definedNames.map((name) => ({ ...name })),
     props: { ...workbook.props },
+    ...(workbook.themePalette === undefined ? {} : { themePalette: [...workbook.themePalette] }),
     // The bytes are shared rather than copied: a clone is a snapshot of the same
     // document, and duplicating a chart on every keystroke would cost far more
     // than it protects. Nothing in the application mutates a preserved part.

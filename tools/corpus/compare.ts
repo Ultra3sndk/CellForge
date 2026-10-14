@@ -577,6 +577,22 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
     });
   }
 
+  // The theme's colours: a themed colour is stored as a slot number, so a palette
+  // that changed between the two reads recolours every cell that uses it without a
+  // single style differing. Compared only when the first read found one — the
+  // writer states the default theme by itself, so a file that had none would
+  // otherwise report a gain.
+  if (left.themePalette !== undefined) {
+    const returned = right.themePalette ?? [];
+    left.themePalette.forEach((color, slot) => {
+      if (returned[slot] === color) return;
+      into.push({
+        where: 'workbook (themePalette)',
+        detail: `theme colour ${slot} was ${color} and came back ${returned[slot] ?? 'absent'}`,
+      });
+    });
+  }
+
   const beforeRelationships = new Set((left.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   const afterRelationships = new Set((right.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external'));
   for (const target of beforeRelationships) {

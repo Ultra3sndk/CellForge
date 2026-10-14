@@ -24,17 +24,24 @@
  */
 
 import {
+  DEFAULT_INDEXED_COLORS,
+  DEFAULT_THEME_PALETTE,
   cloneStyle,
   internStyle,
+  normalizeThemeColor,
   resolveStyle,
+  resolveThemeColor,
   type AlignmentModel,
   type BordersModel,
   type CellStyleModel,
   type DocumentPropsModel,
   type FillModel,
+  type GradientFillModel,
   type PreservedRelationshipModel,
   type SelectionModel,
   type SplitPanesModel,
+  type ThemeColorModel,
+  type UnderlineStyle,
   type WorkbookModel,
   type SheetViewMode,
 } from '@cellforge/model';
@@ -58,11 +65,19 @@ import {
 
 export { readableArchive } from './library-repairs.js';
 
-/** Italic, underline, and strikethrough of a single cell. */
+/**
+ * What the library drops from a cell's font: italic, underline, strikethrough,
+ * the underline's line style, super- and subscript, and a theme colour.
+ */
 export interface FontDecorations {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  /** `double` and the accounting underlines; only with `underline`. */
+  underlineStyle?: UnderlineStyle;
+  vertAlign?: 'superscript' | 'subscript';
+  /** The theme slot the font colour comes from. */
+  colorTheme?: ThemeColorModel;
 }
 
 /** Decorations of one worksheet, keyed by A1 reference. */
@@ -129,7 +144,7 @@ const FONT_CHILD = new RegExp(
  * rebuilt font is written in the declared one so the file stays valid for
  * stricter readers as well.
  */
-const FONT_CHILD_ORDER = ['vertAlign', 'sz', 'color', 'name', 'family', 'charset', 'scheme'];
+const FONT_CHILD_ORDER = ['vertalign', 'sz', 'color', 'name', 'family', 'charset', 'scheme'];
 
 /** Attributes that say "explicitly absent", which Excel writes as `val="0"`. */
 const FALSY_VALUES = new Set(['0', 'false', 'none']);
@@ -478,24 +493,124 @@ function worksheetNumberOf(name: string): number {
 }
 
 
+/** Palette a file's colours resolve against. */
+interface ColorContext {
+  /** The twelve theme colours, in the order styles index them. */
+  palette: readonly string[];
+  /** The 64 indexed colours, the file's own when it overrides them. */
+  indexed: readonly string[];
+  /** Set when a colour named a slot nothing could resolve. */
+  unresolved: boolean;
+}
+
+/** Context for a file that states no theme and no custom palette. */
+function defaultColorContext(): ColorContext {
+  return { palette: DEFAULT_THEME_PALETTE, indexed: DEFAULT_INDEXED_COLORS, unresolved: false };
+}
+
+/** A colour element, resolved. */
+interface ReadColor {
+  /** ARGB value; absent when the element names nothing resolvable (automatic, system). */
+  rgb?: string;
+  /** Theme reference, when the colour comes from the theme. */
+  theme?: ThemeColorModel;
+  /** The colour was a legacy palette index, which is written back as a value. */
+  indexed?: boolean;
+}
+
+/**
+ * Reads a colour element and resolves it.
+ *
+ * An explicit value is taken as it is, a theme colour is resolved against the
+ * file's palette *and* kept as a reference, and a legacy palette index is
+ * resolved to its value. `auto` and the system colour (`indexed="64"`) name no
+ * value, which is what the model also says by leaving the colour out.
+ *
+ * @param element Colour element, when present.
+ * @param context Palette to resolve against; flagged when a colour is unresolvable.
+ * @returns What the element states, or `undefined` when it states nothing.
+ */
+function readColor(element: string | undefined, context: ColorContext): ReadColor | undefined {
+  if (element === undefined) return undefined;
+  const hex = attributeOf(element, 'rgb') ?? attributeOf(element, 'argb');
+  if (hex !== undefined) return { rgb: hex.toUpperCase() };
+  const slot = attributeOf(element, 'theme');
+  if (slot !== undefined) {
+    const tint = Number(attributeOf(element, 'tint') ?? '0');
+    const theme = normalizeThemeColor({ theme: Number(slot), ...(Number.isFinite(tint) ? { tint } : {}) });
+    const value = theme === undefined ? undefined : resolveThemeColor(theme, context.palette);
+    if (theme === undefined || value === undefined) {
+      context.unresolved = true;
+      return undefined;
+    }
+    return { rgb: value, theme };
+  }
+  const index = attributeOf(element, 'indexed');
+  if (index !== undefined) {
+    const value = context.indexed[Number(index)];
+    // 64 is the system foreground and has no value of its own.
+    if (value === undefined && Number(index) !== 64) context.unresolved = true;
+    return value === undefined ? undefined : { rgb: value, indexed: true };
+  }
+  return undefined;
+}
+
+/**
+ * Tells whether a theme reference is the plain default text colour.
+ *
+ * Every default font and thin border in a file names `theme="1"`; recording it
+ * would add a field to every style for nothing.
+ *
+ * @param color Colour read from a font or a border.
+ * @returns `true` for the unmodified dark-1 slot.
+ */
+function isDefaultTextTheme(color: ReadColor | undefined): boolean {
+  return color?.theme !== undefined && color.theme.theme === 1 && color.theme.tint === undefined;
+}
+
 /**
  * Reads the decorations out of one `<font>` element.
  *
  * @param fontXml Raw font element.
- * @returns The decorations it sets, empty when it sets none.
+ * @param context Palette theme colours resolve against.
+ * @returns The decorations it sets, plus the colour a theme or palette index
+ *   resolves to (the library reads only explicit values); empty when it sets none.
  */
-function decorationsOfFont(fontXml: string): FontDecorations {
-  const decorations: FontDecorations = {};
+function decorationsOfFont(fontXml: string, context: ColorContext): RawFont {
+  const decorations: RawFont = {};
+  const children = fontChildren(fontXml);
+  const nameOf = (child: string): string =>
+    new RegExp(`^<${PREFIX}([a-zA-Z]+)`).exec(child)?.[1]?.toLowerCase() ?? '';
   const sets = (tag: string): boolean => {
-    const element = new RegExp(`<${PREFIX}${tag}\\b[^>]*/?>`).exec(fontXml)?.[0];
+    const element = children.find((child) => nameOf(child) === tag);
     if (element === undefined) return false;
     const value = attributeOf(element, 'val');
     return value === undefined || !FALSY_VALUES.has(value.toLowerCase());
   };
   if (sets('i')) decorations.italic = true;
-  if (sets('u')) decorations.underline = true;
+  if (sets('u')) {
+    decorations.underline = true;
+    const line = attributeOf(children.find((child) => nameOf(child) === 'u') ?? '', 'val')?.toLowerCase();
+    if (line === 'double') decorations.underlineStyle = 'double';
+    else if (line === 'singleaccounting') decorations.underlineStyle = 'singleAccounting';
+    else if (line === 'doubleaccounting') decorations.underlineStyle = 'doubleAccounting';
+  }
   if (sets('strike')) decorations.strike = true;
+  const align = attributeOf(children.find((child) => nameOf(child) === 'vertalign') ?? '', 'val');
+  if (align === 'superscript' || align === 'subscript') decorations.vertAlign = align;
+  const color = readColor(children.find((child) => nameOf(child) === 'color'), context);
+  if (color?.theme !== undefined && !isDefaultTextTheme(color)) {
+    decorations.colorTheme = color.theme;
+    if (color.rgb !== undefined) decorations.color = color.rgb;
+  } else if (color?.indexed === true && color.rgb !== undefined) {
+    decorations.color = color.rgb;
+  }
   return decorations;
+}
+
+/** A font as read from the file: decorations plus the value of a colour the library skips. */
+interface RawFont extends FontDecorations {
+  color?: string;
 }
 
 /**
@@ -528,8 +643,14 @@ function decorateFont(fontXml: string, decorations: FontDecorations): string {
   const nameOf = (child: string): string =>
     new RegExp(`^<${PREFIX}([a-zA-Z]+)`).exec(child)?.[1]?.toLowerCase() ?? '';
   const bold = children.filter((child) => nameOf(child) === 'b');
-  const kept = children
-    .filter((child) => !['b', 'i', 'u', 'strike'].includes(nameOf(child)))
+  const replaced = ['b', 'i', 'u', 'strike'];
+  if (decorations.vertAlign !== undefined) replaced.push('vertalign');
+  if (decorations.colorTheme !== undefined) replaced.push('color');
+  const kept = [
+    ...children.filter((child) => !replaced.includes(nameOf(child))),
+    ...(decorations.vertAlign === undefined ? [] : [`<vertAlign val="${decorations.vertAlign}"/>`]),
+    ...(decorations.colorTheme === undefined ? [] : [colorElementXml('color', undefined, decorations.colorTheme)!]),
+  ]
     .map((child, index) => ({ child, index }))
     .sort((left, right) => {
       const rank = (name: string): number => {
@@ -543,7 +664,9 @@ function decorateFont(fontXml: string, decorations: FontDecorations): string {
   const marks: string[] = [];
   if (decorations.italic === true) marks.push('<i/>');
   if (decorations.strike === true) marks.push('<strike/>');
-  if (decorations.underline === true) marks.push('<u/>');
+  if (decorations.underline === true) {
+    marks.push(decorations.underlineStyle === undefined ? '<u/>' : `<u val="${decorations.underlineStyle}"/>`);
+  }
 
   return `${opening}${[...bold, ...marks, ...kept].join('')}</font>`;
 }
@@ -557,6 +680,8 @@ function decorateFont(fontXml: string, decorations: FontDecorations): string {
 function decorationKey(decorations: FontDecorations): string {
   return `${decorations.italic === true ? 'i' : ''}${decorations.underline === true ? 'u' : ''}${
     decorations.strike === true ? 's' : ''
+  }|${decorations.underlineStyle ?? ''}|${decorations.vertAlign ?? ''}|${
+    decorations.colorTheme === undefined ? '' : `${decorations.colorTheme.theme}/${decorations.colorTheme.tint ?? 0}`
   }`;
 }
 
@@ -577,6 +702,9 @@ export function decorationPlan(model: WorkbookModel): WorkbookDecorations {
       if (font.italic === true) decorations.italic = true;
       if (font.underline === true) decorations.underline = true;
       if (font.strike === true) decorations.strike = true;
+      if (font.underline === true && font.underlineStyle !== undefined) decorations.underlineStyle = font.underlineStyle;
+      if (font.vertAlign !== undefined) decorations.vertAlign = font.vertAlign;
+      if (font.colorTheme !== undefined) decorations.colorTheme = font.colorTheme;
       if (Object.keys(decorations).length > 0) cells.set(key, decorations);
     }
     if (cells.size > 0) plan.set(index, cells);
@@ -742,7 +870,7 @@ export type WorkbookStyleExtras = Map<number, SheetStyleExtras>;
 /** Style records recovered from the raw parts of a file. */
 interface RawStyleParts {
   /** Decorations of each font, by font index. */
-  decorationsByFont: FontDecorations[];
+  decorationsByFont: RawFont[];
   /**
    * What each format record refers to, resolved to what the library let go.
    *
@@ -750,36 +878,28 @@ interface RawStyleParts {
    * already carries it, so merging an entry cannot duplicate what was read.
    */
   xfs: {
-    decorations?: FontDecorations;
+    decorations?: RawFont;
     fill?: FillModel;
     border?: BordersModel;
     alignment?: AlignmentModel;
-    /**
-     * Whether the format takes a colour from the theme.
-     *
-     * A theme colour has no hexadecimal value in the file, so the model cannot
-     * hold it: the cell renders with the default colour after a save. Recorded
-     * per format rather than per part, because only the formats a cell actually
-     * uses are worth warning about — the default font names `theme="1"` on
-     * nearly every workbook.
-     */
-    themeColor?: boolean;
   }[];
   /** Whether a font sets something the model has no field for. */
   fontAttributes: boolean;
   /** Style parts kept verbatim, such as the differential formats a rule uses. */
   preservedStyles: Map<string, string[]>;
-  /** Whether the part holds a gradient fill, which this layer cannot write. */
+  /** Whether a gradient fill had no stop to read, so it cannot be rewritten. */
   gradientFill: boolean;
+  /** Whether a colour named a theme slot or palette entry nothing resolves. */
+  unresolvedColors: boolean;
 }
 
 /** What a file holds and the model cannot carry. */
 export interface RawArchiveFindings {
-  /** A font sets something the model has no field for, such as `vertAlign`. */
+  /** A font sets something the model has no field for, such as `outline` or `shadow`. */
   fontAttributes: boolean;
-  /** A cell in use takes a colour from the theme, which the model cannot hold. */
+  /** A colour names a theme slot or palette entry that cannot be resolved. */
   themeColors: boolean;
-  /** The file holds a gradient fill, which this layer cannot rewrite. */
+  /** A gradient fill has no usable stop, so it cannot be rewritten. */
   gradientFill: boolean;
   /** A row or a column states the format its unstyled cells are shown with. */
   defaultFormats: boolean;
@@ -818,16 +938,57 @@ function fromFileVertical(vertical: string): string {
 }
 
 /**
+ * Writes a colour element, as a theme reference when the model holds one.
+ *
+ * @param tag Element name (`color`, `fgColor`, `bgColor`).
+ * @param rgb Explicit value.
+ * @param theme Theme reference, which wins over the value it resolved to.
+ * @returns The element, or `undefined` when there is neither.
+ */
+function colorElementXml(tag: string, rgb: string | undefined, theme: ThemeColorModel | undefined): string | undefined {
+  if (theme !== undefined) {
+    const tint = theme.tint === undefined || theme.tint === 0 ? '' : ` tint="${String(theme.tint)}"`;
+    return `<${tag} theme="${String(theme.theme)}"${tint}/>`;
+  }
+  return rgb === undefined ? undefined : `<${tag} rgb="${escapeAttribute(rgb)}"/>`;
+}
+
+/**
+ * Builds a `<gradientFill>` element from the model.
+ *
+ * @param gradient Gradient to write.
+ * @returns The element.
+ */
+function gradientFillElement(gradient: GradientFillModel): string {
+  const attributes: string[] = [];
+  if (gradient.type === 'path') attributes.push('type="path"');
+  for (const key of ['degree', 'left', 'right', 'top', 'bottom'] as const) {
+    const value = gradient[key];
+    if (value !== undefined && Number.isFinite(value)) attributes.push(`${key}="${String(value)}"`);
+  }
+  const stops = gradient.stops
+    .map(
+      (stop) =>
+        `<stop position="${String(stop.position)}">${colorElementXml('color', stop.color, stop.theme) ?? '<color auto="1"/>'}</stop>`,
+    )
+    .join('');
+  return `<fill><gradientFill${attributes.length === 0 ? '' : ` ${attributes.join(' ')}`}>${stops}</gradientFill></fill>`;
+}
+
+/**
  * Builds a `<fill>` element from the model.
  *
  * @param fill Fill to write.
  * @returns The element.
  */
 function fillElement(fill: FillModel): string {
+  if (fill.gradient !== undefined && fill.gradient.stops.length > 0) return gradientFillElement(fill.gradient);
   const pattern = fill.pattern ?? 'solid';
   const children: string[] = [];
-  if (fill.fgColor !== undefined) children.push(`<fgColor rgb="${escapeAttribute(fill.fgColor)}"/>`);
-  if (fill.bgColor !== undefined) children.push(`<bgColor rgb="${escapeAttribute(fill.bgColor)}"/>`);
+  const foreground = colorElementXml('fgColor', fill.fgColor, fill.fgTheme);
+  if (foreground !== undefined) children.push(foreground);
+  const background = colorElementXml('bgColor', fill.bgColor, fill.bgTheme);
+  if (background !== undefined) children.push(background);
   else if (pattern === 'solid') children.push('<bgColor indexed="64"/>');
   return `<fill><patternFill patternType="${escapeAttribute(pattern)}">${children.join('')}</patternFill></fill>`;
 }
@@ -843,8 +1004,9 @@ function borderElement(border: BordersModel): string {
     const edge = border[side];
     if (edge?.style === undefined) return `<${side}/>`;
     // A side without a colour is written in the self-closing form Excel uses.
-    if (edge.color === undefined) return `<${side} style="${escapeAttribute(edge.style)}"/>`;
-    return `<${side} style="${escapeAttribute(edge.style)}"><color rgb="${escapeAttribute(edge.color)}"/></${side}>`;
+    const color = colorElementXml('color', edge.color, edge.colorTheme);
+    if (color === undefined) return `<${side} style="${escapeAttribute(edge.style)}"/>`;
+    return `<${side} style="${escapeAttribute(edge.style)}">${color}</${side}>`;
   }).join('');
   const directions = [
     border.diagonalUp === true ? 'diagonalUp="1"' : '',
@@ -922,7 +1084,9 @@ function patchXfElement(
  * @returns `true` when this layer has to write it.
  */
 function fillNeedsPatch(fill: FillModel | undefined): boolean {
-  return fill?.pattern !== undefined && fill.pattern !== 'solid';
+  if (fill === undefined) return false;
+  if (fill.gradient !== undefined || fill.fgTheme !== undefined || fill.bgTheme !== undefined) return true;
+  return fill.pattern !== undefined && fill.pattern !== 'solid';
 }
 
 /**
@@ -939,7 +1103,9 @@ function borderNeedsPatch(border: BordersModel | undefined): boolean {
   // the file keeps what the model says rather than losing it in silence.
   if (border.diagonal !== undefined) return true;
   return BORDER_SIDES.some((side) => {
-    const style = border[side]?.style;
+    const edge = border[side];
+    if (edge?.colorTheme !== undefined) return true;
+    const style = edge?.style;
     return style !== undefined && !LIBRARY_BORDER_STYLES.has(style);
   });
 }
@@ -1171,68 +1337,6 @@ function colorOfElement(element: string | undefined): string | undefined {
 }
 
 /**
- * Reports whether a colour element names a colour the model cannot hold.
- *
- * A theme colour has no hexadecimal value in the file, and an indexed colour
- * names a palette entry rather than a value. Two of them are what a file says
- * when it means "the default" — `theme="1"` for text and `indexed="64"` for the
- * automatic background — so they are not reported: warning on them would fire on
- * nearly every workbook and teach the user that the warning means nothing.
- *
- * @param element Colour element, when present.
- * @returns `true` when the colour is lost and worth reporting.
- */
-function isUnrepresentableColor(element: string | undefined): boolean {
-  if (element === undefined) return false;
-  const theme = attributeOf(element, 'theme');
-  if (theme !== undefined && theme !== '1') return true;
-  const indexed = attributeOf(element, 'indexed');
-  return indexed !== undefined && indexed !== '64';
-}
-
-/**
- * Reports whether a font takes one of its colours from outside the model.
- *
- * @param fontXml Raw font element.
- * @returns `true` when a colour is lost and worth reporting.
- */
-function fontHoldsThemeColor(fontXml: string): boolean {
-  return fontChildren(fontXml).some((child) => {
-    const name = new RegExp(`^<${PREFIX}([a-zA-Z]+)`).exec(child)?.[1]?.toLowerCase() ?? '';
-    return name === 'color' && isUnrepresentableColor(child);
-  });
-}
-
-/**
- * Reports whether a fill takes one of its colours from outside the model.
- *
- * @param fillXml Raw fill element.
- * @returns `true` when a colour is lost and worth reporting.
- */
-function fillHoldsThemeColor(fillXml: string): boolean {
-  const patternFill = childElement(fillXml, 'patternFill');
-  if (patternFill === undefined) return false;
-  return (
-    isUnrepresentableColor(childElement(patternFill, 'fgColor')) ||
-    isUnrepresentableColor(childElement(patternFill, 'bgColor'))
-  );
-}
-
-/**
- * Reports whether a border side takes its colour from outside the model.
- *
- * @param borderXml Raw border element.
- * @returns `true` when a colour is lost and worth reporting.
- */
-function borderHoldsThemeColor(borderXml: string): boolean {
-  return BORDER_SIDES.some((side) => {
-    const edge = childElement(borderXml, side);
-    return edge !== undefined && isUnrepresentableColor(childElement(edge, 'color'));
-  });
-}
-
-
-/**
  * Reads an `<alignment>` element into the model.
  *
  * @param element Alignment element, when present.
@@ -1257,11 +1361,11 @@ function alignmentFromElement(element: string | undefined): AlignmentModel | und
 }
 
 /**
- * Reports whether a font sets something the model has no field for.
+ * Reports whether a font sets something the model still has no field for.
  *
- * A double underline and a superscript both change what a reader shows, and the
- * model carries neither, so a file that uses them would lose them in silence —
- * which is the one thing this layer exists to prevent.
+ * Double and accounting underlines, super- and subscript, and theme colours are
+ * carried now; what remains are the text effects of the oldest Excel fonts
+ * (outline, shadow, condense, extend), which a save drops.
  *
  * @param fontXml Raw font element.
  * @returns `true` when the font carries an attribute the model cannot keep.
@@ -1269,10 +1373,9 @@ function alignmentFromElement(element: string | undefined): AlignmentModel | und
 function fontHoldsUnrepresentableAttributes(fontXml: string): boolean {
   for (const child of fontChildren(fontXml)) {
     const name = new RegExp(`^<${PREFIX}([a-zA-Z]+)`).exec(child)?.[1]?.toLowerCase() ?? '';
-    if (name === 'vertalign') return true;
-    if (name === 'u') {
+    if (['outline', 'shadow', 'condense', 'extend'].includes(name)) {
       const value = attributeOf(child, 'val');
-      if (value !== undefined && value.toLowerCase() !== 'single') return true;
+      if (value === undefined || !FALSY_VALUES.has(value.toLowerCase())) return true;
     }
   }
   return false;
@@ -1323,22 +1426,86 @@ function dynamicArrayCells(archive: Record<string, Uint8Array>): Map<string, Set
 }
 
 /**
+ * Reads a `<gradientFill>` element.
+ *
+ * @param fill Raw `<fill>` element holding the gradient.
+ * @param context Palette theme colours resolve against.
+ * @returns The gradient, or `undefined` when it has no stop to keep.
+ */
+function readGradientFill(fill: string, context: ColorContext): GradientFillModel | undefined {
+  const element = findElement(fill, 'gradientFill');
+  if (element === undefined) return undefined;
+  const opening = `<gradientFill${element.attributes}>`;
+  const number = (name: string): number | undefined => {
+    const raw = attributeOf(opening, name);
+    const value = raw === undefined ? NaN : Number(raw);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const stops = childElements(element.body, 'stop').flatMap((stop) => {
+    const position = Number(attributeOf(stop, 'position') ?? '0');
+    const color = readColor(childElement(stop, 'color'), context);
+    if (!Number.isFinite(position) || color === undefined) return [];
+    return [
+      {
+        position,
+        ...(color.rgb === undefined ? {} : { color: color.rgb }),
+        ...(color.theme === undefined ? {} : { theme: color.theme }),
+      },
+    ];
+  });
+  if (stops.length === 0) return undefined;
+  const type = attributeOf(opening, 'type');
+  const degree = number('degree');
+  const left = number('left');
+  const right = number('right');
+  const top = number('top');
+  const bottom = number('bottom');
+  return {
+    ...(type === 'path' ? { type: 'path' as const } : {}),
+    ...(degree === undefined ? {} : { degree }),
+    ...(left === undefined ? {} : { left }),
+    ...(right === undefined ? {} : { right }),
+    ...(top === undefined ? {} : { top }),
+    ...(bottom === undefined ? {} : { bottom }),
+    stops,
+  };
+}
+
+/**
+ * Reads the colour palette a file's styles override.
+ *
+ * @param xml Content of `xl/styles.xml`.
+ * @returns The 64 indexed colours, the file's own when it states them.
+ */
+function readIndexedColors(xml: string): readonly string[] {
+  const custom = childElements(findElement(xml, 'indexedColors')?.body ?? '', 'rgbColor').map((entry) =>
+    (attributeOf(entry, 'rgb') ?? '').toUpperCase(),
+  );
+  return custom.length >= 56 && custom.every((value) => /^[0-9A-F]{8}$/.test(value))
+    ? custom
+    : DEFAULT_INDEXED_COLORS;
+}
+
+/**
  * Reads the parts of `styles.xml` the library reduces.
  *
  * Only the entries the library cannot carry are kept, so a caller can add them
  * back without duplicating what has already been read.
  *
  * @param xml Content of `xl/styles.xml`.
+ * @param palette The file's theme colours, which theme references resolve to.
  * @returns The recovered style parts.
  */
-function readRawStyles(xml: string): RawStyleParts {
+function readRawStyles(xml: string, palette: readonly string[] = DEFAULT_THEME_PALETTE): RawStyleParts {
   const parts: RawStyleParts = {
     decorationsByFont: [],
     xfs: [],
     fontAttributes: false,
     preservedStyles: new Map(),
     gradientFill: false,
+    unresolvedColors: false,
   };
+  const context: ColorContext = { palette, indexed: readIndexedColors(xml), unresolved: false };
 
   // `<dxfs>` holds the differential formats a conditional formatting rule
   // points at; nothing else in this layer interprets it, so it is kept as is.
@@ -1348,46 +1515,79 @@ function readRawStyles(xml: string): RawStyleParts {
   }
 
   const fontElements = childElements(findElement(xml, 'fonts')?.body ?? '', 'font');
-  parts.decorationsByFont = fontElements.map(decorationsOfFont);
+  parts.decorationsByFont = fontElements.map((font) => decorationsOfFont(font, context));
   parts.fontAttributes = fontElements.some(fontHoldsUnrepresentableAttributes);
-  const themedFonts = fontElements.map(fontHoldsThemeColor);
 
-  const themedFills: boolean[] = [];
   const fills: (FillModel | undefined)[] = [];
   for (const fill of childElements(findElement(xml, 'fills')?.body ?? '', 'fill')) {
-    if (fill.includes('<gradientFill')) parts.gradientFill = true;
-    themedFills.push(fillHoldsThemeColor(fill));
+    if (fill.includes('<gradientFill')) {
+      const gradient = readGradientFill(fill, context);
+      if (gradient === undefined) {
+        parts.gradientFill = true;
+        fills.push(undefined);
+      } else {
+        // The first stop doubles as the flat colour a view without gradients draws.
+        const first = gradient.stops[0]!;
+        fills.push({ gradient, ...(first.color === undefined ? {} : { fgColor: first.color }) });
+      }
+      continue;
+    }
     const patternFill = childElement(fill, 'patternFill');
     const pattern = patternFill === undefined ? undefined : attributeOf(patternFill, 'patternType');
-    const fgColor = colorOfElement(childElement(patternFill ?? '', 'fgColor'));
-    const bgColor = colorOfElement(childElement(patternFill ?? '', 'bgColor'));
-    // `solid` is what the library carries, and `none` is the absence of a fill.
-    if (pattern === undefined || pattern === 'solid' || pattern === 'none') {
+    const foreground = readColor(childElement(patternFill ?? '', 'fgColor'), context);
+    const background = readColor(childElement(patternFill ?? '', 'bgColor'), context);
+    // `none` is the absence of a fill.
+    if (pattern === undefined || pattern === 'none') {
       fills.push(undefined);
+      continue;
+    }
+    if (pattern === 'solid') {
+      // A flat explicit colour is what the library carries; one taken from the
+      // theme or the legacy palette is not, and is recovered here.
+      if (foreground === undefined || (foreground.theme === undefined && foreground.indexed !== true)) {
+        fills.push(undefined);
+        continue;
+      }
+      fills.push({
+        pattern,
+        ...(foreground.rgb === undefined ? {} : { fgColor: foreground.rgb }),
+        ...(foreground.theme === undefined ? {} : { fgTheme: foreground.theme }),
+        ...(background?.theme === undefined
+          ? {}
+          : { bgColor: background.rgb ?? '', bgTheme: background.theme }),
+      });
       continue;
     }
     fills.push({
       pattern,
-      ...(fgColor === undefined ? {} : { fgColor }),
-      ...(bgColor === undefined ? {} : { bgColor }),
+      ...(foreground?.rgb === undefined ? {} : { fgColor: foreground.rgb }),
+      ...(background?.rgb === undefined ? {} : { bgColor: background.rgb }),
+      ...(foreground?.theme === undefined ? {} : { fgTheme: foreground.theme }),
+      ...(background?.theme === undefined ? {} : { bgTheme: background.theme }),
     });
   }
 
-  const themedBorders: boolean[] = [];
   const borders: (BordersModel | undefined)[] = [];
   for (const border of childElements(findElement(xml, 'borders')?.body ?? '', 'border')) {
-    themedBorders.push(borderHoldsThemeColor(border));
     const parsed: BordersModel = {};
+    let recoversColor = false;
     for (const side of BORDER_SIDES) {
       const edge = childElement(border, side);
       const style = edge === undefined ? undefined : attributeOf(edge, 'style');
       if (edge === undefined || style === undefined) continue;
-      const color = colorOfElement(childElement(edge, 'color'));
-      parsed[side] = { style, ...(color === undefined ? {} : { color }) };
+      const color = readColor(childElement(edge, 'color'), context);
+      const themed = color?.theme !== undefined && !isDefaultTextTheme(color);
+      // A palette index is written back as its value, which the library never read.
+      if (themed || color?.indexed === true) recoversColor = true;
+      parsed[side] = {
+        style,
+        ...(color?.rgb === undefined ? {} : { color: color.rgb }),
+        ...(themed ? { colorTheme: color!.theme! } : {}),
+      };
     }
     if (attributeOf(border, 'diagonalUp') === '1') parsed.diagonalUp = true;
     if (attributeOf(border, 'diagonalDown') === '1') parsed.diagonalDown = true;
-    borders.push(borderNeedsPatch(parsed) ? parsed : undefined);
+    borders.push(borderNeedsPatch(parsed) || recoversColor ? parsed : undefined);
   }
 
   for (const xf of childElements(findElement(xml, 'cellXfs')?.body ?? '', 'xf')) {
@@ -1397,19 +1597,40 @@ function readRawStyles(xml: string): RawStyleParts {
     const decorations = parts.decorationsByFont[fontId];
     const fill = fills[fillId];
     const border = borders[borderId];
-    const themeColor =
-      themedFonts[fontId] === true || themedFills[fillId] === true || themedBorders[borderId] === true;
     const alignment = alignmentFromElement(childElement(xf, 'alignment'));
     parts.xfs.push({
       ...(decorations === undefined || Object.keys(decorations).length === 0 ? {} : { decorations }),
       ...(fill === undefined ? {} : { fill }),
       ...(border === undefined ? {} : { border }),
       ...(alignment === undefined || !alignmentNeedsPatch(alignment) ? {} : { alignment }),
-      ...(themeColor ? { themeColor } : {}),
     });
   }
+  parts.unresolvedColors = context.unresolved;
 
   return parts;
+}
+
+/**
+ * Reads the twelve colours of a theme part.
+ *
+ * @param xml Content of `xl/theme/theme1.xml`.
+ * @returns The colours in the order styles index them, or `undefined` when the part states no complete scheme.
+ */
+export function readThemePalette(xml: string): string[] | undefined {
+  const scheme = findElement(xml, 'clrScheme');
+  if (scheme === undefined) return undefined;
+  const slot = (name: string): string | undefined => {
+    const element = findElement(scheme.body, name);
+    if (element === undefined) return undefined;
+    const value =
+      /<(?:\w+:)?srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/.exec(element.body)?.[1] ??
+      /<(?:\w+:)?sysClr\b[^>]*\blastClr="([0-9A-Fa-f]{6})"/.exec(element.body)?.[1];
+    return value === undefined ? undefined : `FF${value.toUpperCase()}`;
+  };
+  // Styles index lt1 before dk1 and lt2 before dk2, unlike the scheme's own order.
+  const order = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
+  const colors = order.map(slot);
+  return colors.every((color) => color !== undefined) ? (colors as string[]) : undefined;
 }
 
 /** Where a rich text run can live: shared strings, and inline strings. */
@@ -1491,6 +1712,11 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
   }
 
   const stylesPart = archive['xl/styles.xml'];
+  // The file's own theme: theme references are resolved against it, and the
+  // palette travels in the model so an edit can resolve a new reference too.
+  const themePart = archive['xl/theme/theme1.xml'];
+  const themePalette = themePart === undefined ? undefined : readThemePalette(strFromU8(themePart));
+  if (themePalette !== undefined) model.themePalette = themePalette;
   const raw: RawStyleParts =
     stylesPart === undefined
       ? {
@@ -1499,10 +1725,12 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
           fontAttributes: false,
           preservedStyles: new Map(),
           gradientFill: false,
+          unresolvedColors: false,
         }
-      : readRawStyles(strFromU8(stylesPart));
+      : readRawStyles(strFromU8(stylesPart), themePalette);
   findings.fontAttributes = raw.fontAttributes;
   findings.gradientFill = raw.gradientFill;
+  findings.themeColors = raw.unresolvedColors;
   for (const [name, fragments] of raw.preservedStyles) model.styles.preservedElements.set(name, fragments);
 
   const partPaths = sheetPartPaths(archive);
@@ -1526,10 +1754,6 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
 
       const xf = raw.xfs[Number(styleIndex)];
       if (xf === undefined) continue;
-      // A colour the model cannot hold is only worth reporting for the formats a
-      // cell actually uses: the default font names `theme="1"` on almost every
-      // workbook, and warning on it would mean nothing.
-      if (xf.themeColor === true) findings.themeColors = true;
       const hasExtras = xf.fill !== undefined || xf.border !== undefined || xf.alignment !== undefined;
       if (xf.decorations === undefined && !hasExtras) continue;
 
@@ -1539,6 +1763,12 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
         if (xf.decorations.italic === true) merged.font.italic = true;
         if (xf.decorations.underline === true) merged.font.underline = true;
         if (xf.decorations.strike === true) merged.font.strike = true;
+        if (xf.decorations.underlineStyle !== undefined) merged.font.underlineStyle = xf.decorations.underlineStyle;
+        if (xf.decorations.vertAlign !== undefined) merged.font.vertAlign = xf.decorations.vertAlign;
+        if (xf.decorations.colorTheme !== undefined) merged.font.colorTheme = { ...xf.decorations.colorTheme };
+        // A colour taken from the theme or the legacy palette is one the library
+        // never read: the value it resolved to stands in for it.
+        if (xf.decorations.color !== undefined) merged.font.color = xf.decorations.color;
       }
       if (xf.fill !== undefined) merged.fill = { ...xf.fill };
       // The raw parts carry every side the library kept as well, so merging the

@@ -192,3 +192,114 @@ describe('a style the user changed wins', () => {
     expect(back.font?.bold).toBe(true);
   });
 });
+
+describe('superscript, subscript and the double underline', () => {
+  it('states them to the grid in its own terms', () => {
+    expect(toUniverStyle({ font: { vertAlign: 'superscript' } })?.va).toBe(3);
+    expect(toUniverStyle({ font: { vertAlign: 'subscript' } })?.va).toBe(2);
+    expect(toUniverStyle({ font: { underline: true } })?.ul).toEqual({ s: 1 });
+    expect(toUniverStyle({ font: { underline: true, underlineStyle: 'double' } })?.ul).toEqual({ s: 1, t: 10 });
+    expect(toUniverStyle({ font: { underline: true, underlineStyle: 'doubleAccounting' } })?.ul).toEqual({ s: 1, t: 10 });
+  });
+
+  it('carries them both ways', () => {
+    expect(styleAfterTheGrid({ font: { vertAlign: 'superscript' } }).font?.vertAlign).toBe('superscript');
+    expect(styleAfterTheGrid({ font: { vertAlign: 'subscript' } }).font?.vertAlign).toBe('subscript');
+    expect(styleAfterTheGrid({ font: { underline: true, underlineStyle: 'double' } }).font).toMatchObject({
+      underline: true,
+      underlineStyle: 'double',
+    });
+  });
+
+  it('adopts a superscript the user applied in the grid', () => {
+    const back = styleAfterTheGrid({}, (cell) => {
+      cell.s = { va: 3 };
+    });
+
+    expect(back.font?.vertAlign).toBe('superscript');
+  });
+});
+
+describe('what the grid cannot show is restored while its stand-in is unchanged', () => {
+  const palette = [
+    'FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31',
+    'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72',
+  ];
+
+  it('keeps a theme colour when the user makes the cell bold', () => {
+    const style: CellStyleModel = {
+      font: { color: 'FF4472C4', colorTheme: { theme: 4 } },
+      fill: { pattern: 'solid', fgColor: 'FF8FAADC', fgTheme: { theme: 4, tint: 0.4 } },
+      border: { top: { style: 'thin', color: 'FF4472C4', colorTheme: { theme: 4 } } },
+    };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.s = { ...(cell.s as Record<string, unknown>), bl: 1 } as ICellData['s'];
+    });
+
+    expect(back.font?.bold).toBe(true);
+    expect(back.font?.colorTheme).toEqual({ theme: 4 });
+    expect(back.fill?.fgTheme).toEqual({ theme: 4, tint: 0.4 });
+    expect(back.border?.top?.colorTheme).toEqual({ theme: 4 });
+  });
+
+  it('drops the theme reference when the user picks another colour', () => {
+    const back = styleAfterTheGrid({ font: { color: 'FF4472C4', colorTheme: { theme: 4 } } }, (cell) => {
+      cell.s = { ...(cell.s as Record<string, unknown>), cl: { rgb: '#FF0000' } } as ICellData['s'];
+    });
+
+    expect(back.font?.color).toBe('FFFF0000');
+    expect(back.font?.colorTheme).toBeUndefined();
+  });
+
+  it('keeps a gradient and a pattern fill when the user makes the cell italic', () => {
+    const gradient: CellStyleModel = {
+      fill: {
+        pattern: 'solid',
+        fgColor: 'FF0000FF',
+        gradient: {
+          degree: 90,
+          stops: [
+            { position: 0, color: 'FF0000FF' },
+            { position: 1, color: 'FFFFFFFF' },
+          ],
+        },
+      },
+    };
+    const italic = (cell: ICellData): void => {
+      cell.s = { ...(cell.s as Record<string, unknown>), it: 1 } as ICellData['s'];
+    };
+    expect(toUniverStyle(gradient)?.bg?.rgb).toBe('#0000FF');
+    expect(styleAfterTheGrid(gradient, italic).fill?.gradient?.stops).toHaveLength(2);
+
+    const pattern: CellStyleModel = { fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' } };
+    expect(styleAfterTheGrid(pattern, italic).fill).toEqual(pattern.fill);
+  });
+
+  it('drops the gradient when the user paints the cell', () => {
+    const back = styleAfterTheGrid(
+      { fill: { fgColor: 'FF0000FF', gradient: { stops: [{ position: 0, color: 'FF0000FF' }] } } },
+      (cell) => {
+        cell.s = { bg: { rgb: '#00FF00' } };
+      },
+    );
+
+    expect(back.fill).toEqual({ pattern: 'solid', fgColor: 'FF00FF00' });
+  });
+
+  it('keeps an accounting underline while the line stays on', () => {
+    const style: CellStyleModel = { font: { underline: true, underlineStyle: 'doubleAccounting' } };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.s = { ...(cell.s as Record<string, unknown>), bl: 1 } as ICellData['s'];
+    });
+
+    expect(back.font?.underlineStyle).toBe('doubleAccounting');
+  });
+
+  it('carries the theme palette through', () => {
+    const workbook = createEmptyWorkbook();
+    workbook.themePalette = palette;
+    const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+
+    expect(fromUniverWorkbook(snapshot, { previous: workbook }).themePalette).toEqual(palette);
+  });
+});

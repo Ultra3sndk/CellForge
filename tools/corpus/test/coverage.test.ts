@@ -242,6 +242,9 @@ const BREAK_WORKBOOK: Record<
   preservedWorkbookRelationships: (workbook) => {
     workbook.preservedWorkbookRelationships = undefined;
   },
+  themePalette: (workbook) => {
+    workbook.themePalette = workbook.themePalette?.map((color, slot) => (slot === 4 ? 'FF000001' : color));
+  },
 };
 
 /**
@@ -360,6 +363,7 @@ function completeWorkbook(): WorkbookModel {
   workbook.preservedWorkbookRelationships = [
     { element: '<pivotCache r:id="rId9"/>', partName: 'xl/pivotCache/pivotCacheDefinition1.xml', external: false },
   ];
+  workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   return workbook;
 }
 

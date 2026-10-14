@@ -101,6 +101,7 @@ const WORKBOOK_FIELDS = [
   'preservedWorkbookElements',
   'preservedWorkbookRelationships',
   'preservedWorkbookNamespaces',
+  'themePalette',
 ] as const;
 
 /**
@@ -187,6 +188,7 @@ function completeWorkbook(): WorkbookModel {
   workbook.dateSystem = '1904';
   workbook.activeSheet = 1;
   workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$B$2" });
+  workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
   workbook.preservedContentTypes = '<Types/>';

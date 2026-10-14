@@ -74,7 +74,25 @@ Les macros VBA restent exclues par décision.
       de données, courbes de tendance, styles `c14/c16`, caméra 3D tournante
       interactive (le rendu ignore `rotY`), édition de la caméra dans la boîte de
       dialogue, vérification dans Excel lui-même.
-- [ ] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice, couleurs de thème.
+- [x] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice,
+      couleurs de thème. Portés par le modèle (`ThemeColorModel`, `GradientFillModel`,
+      `FontModel.underlineStyle` / `vertAlign`, `WorkbookModel.themePalette`), lus et
+      écrits par `ooxml.ts` (qui écrit aussi `<vertAlign>` à sa place dans le schéma),
+      conservés à l'aller-retour — la couleur de thème est gardée **comme référence**
+      (numéro + teinte) à côté de sa valeur résolue contre le thème du fichier. Les
+      couleurs indexées sont résolues vers leur valeur. Grille : exposant, indice et
+      double soulignement s'affichent ; le dégradé s'affiche en aplat (première
+      couleur), et la référence de thème, le dégradé, le motif et le soulignement
+      comptable sont **restitués** tant que la couleur ou le trait que la grille sait
+      montrer n'a pas changé (recolorier une cellule abandonne la référence).
+      Mesuré par `theme-styles.test.ts`, `degradations.test.ts`, `theme-colors.test.ts`,
+      `style-round-trip.test.ts`, `verify_styles.py` (openpyxl) et le harnais
+      d'écrivain étranger. Reste : sélecteur de couleur de thème et de dégradé dans
+      l'interface (le modèle les édite par `themeFill`, `gradientFill`, `patchStyle`),
+      rendu réel du dégradé dans la grille, dégradés sur les formats différentiels
+      (mise en forme conditionnelle), thèmes à `sysClr` exotiques, effets de police
+      `outline` / `shadow` / `condense` / `extend` (toujours signalés), recalcul des
+      teintes à l'entier près d'Excel (écart d'un cran sur certaines teintes).
 - [ ] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE, XLOOKUP, LET, LAMBDA) + débordement.
 - [ ] **Lot 8 — Liaisons vers d'autres classeurs** : lecture, mise à jour, conservation.
 - [ ] **Lot 9 — Solveur et valeur cible**.
@@ -117,9 +135,9 @@ La couche OOXML maison, qui lève les limites de `xlsx-format` :
       diagonale et ses deux sens, remplissages à motif avec leurs deux couleurs,
       alignements exotiques, `textRotation`, `indent`, `shrinkToFit`,
       `readingOrder`. L'italique, le souligné et le barré étaient déjà là.
-      Deux limites restent, désormais **signalées** au lieu d'être silencieuses :
-      les remplissages dégradés (`<gradientFill>`) sont ramenés à un aplat, et
-      une couleur de thème ou indexée n'a pas de valeur hexadécimale à porter.
+      Les remplissages dégradés, les soulignements doubles, l'exposant, l'indice et
+      les couleurs de thème, d'abord **signalés** comme dégradés, sont désormais
+      portés par le modèle (lot 6).
 - [x] **Regroupements de lignes et de colonnes** : `outlineLevel` sur les lignes
       et les colonnes, y compris une ligne groupée qui ne porte aucune cellule et
       qui doit donc être insérée dans `sheetData`, et les totaux
