@@ -476,7 +476,39 @@ export interface TableModel {
  * `bar` is horizontal. Unsupported kinds from an imported file use
  * {@link ChartModel.rawXml} instead of this discriminant.
  */
-export type ChartType = 'col' | 'bar' | 'line' | 'pie' | 'doughnut' | 'area' | 'scatter';
+export type ChartType =
+  | 'col'
+  | 'bar'
+  | 'line'
+  | 'pie'
+  | 'doughnut'
+  | 'area'
+  | 'scatter'
+  | 'radar'
+  | 'bubble'
+  | 'surface';
+
+/**
+ * 3D camera of a chart (`<c:view3D>`).
+ *
+ * Its presence on {@link ChartModel.view3D} is what makes a chart three-dimensional:
+ * the writer then emits the `*3DChart` plot element of the kind (`bar3DChart`,
+ * `pie3DChart`, `surface3DChart`…). Angles are degrees, as in OOXML.
+ */
+export interface ChartView3DModel {
+  /** Elevation of the camera, -90…90. */
+  rotX?: number;
+  /** Rotation around the vertical axis, 0…360. */
+  rotY?: number;
+  /** Height as a percentage of the width (`hPercent`), 5…500. */
+  heightPercent?: number;
+  /** Depth as a percentage of the width (`depthPercent`), 20…2000. */
+  depthPercent?: number;
+  /** Right-angle axes (oblique projection) rather than a perspective camera. */
+  rightAngleAxes?: boolean;
+  /** Perspective field of view, 0…240, when `rightAngleAxes` is off. */
+  perspective?: number;
+}
 
 /** Where the legend sits relative to the plot. */
 export type ChartLegendPosition = 'r' | 'l' | 't' | 'b' | 'tr';
@@ -489,8 +521,10 @@ export interface ChartSeriesModel {
   categories?: string;
   /** Values as an A1 formula. */
   values: string;
-  /** Scatter X values; ignored for other chart kinds. */
+  /** Scatter / bubble X values; ignored for other chart kinds. */
   xValues?: string;
+  /** Bubble sizes as an A1 formula; ignored for other chart kinds. */
+  sizes?: string;
 }
 
 /** Cell anchor offset, in English Metric Units (EMU). */
@@ -587,6 +621,13 @@ export interface ChartModel {
   legendPosition?: ChartLegendPosition;
   series: ChartSeriesModel[];
   anchor: ChartAnchorModel;
+  /**
+   * 3D camera. Present means the chart is drawn and written as its 3D variant;
+   * only meaningful for `col`, `bar`, `line`, `area`, `pie` and `surface`.
+   */
+  view3D?: ChartView3DModel;
+  /** Radar only: fill the polygons (`radarStyle=filled`) instead of drawing lines. */
+  radarFilled?: boolean;
   /**
    * Whether the type is one this application edits.
    *

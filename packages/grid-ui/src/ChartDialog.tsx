@@ -4,6 +4,7 @@
 
 import {
   EDITABLE_CHART_TYPES,
+  supportsView3D,
   type ChartLegendPosition,
   type ChartModel,
   type ChartType,
@@ -30,6 +31,10 @@ export interface ChartDialogDraft {
   showLegend: boolean;
   legendPosition: ChartLegendPosition;
   dataRange: string;
+  /** Draw and write the 3D variant (ignored for kinds without one). */
+  view3D: boolean;
+  /** Radar only: filled polygons. */
+  radarFilled: boolean;
 }
 
 /**
@@ -47,6 +52,8 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
     props.chart?.legendPosition ?? 'r',
   );
   const [dataRange, setDataRange] = useState(props.initialRange);
+  const [view3D, setView3D] = useState(props.chart?.view3D !== undefined);
+  const [radarFilled, setRadarFilled] = useState(props.chart?.radarFilled === true);
   const typeLabels = useMemo(() => typeLabelsFor(props.copy), [props.copy]);
 
   return (
@@ -58,7 +65,15 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
-          props.onSubmit({ type, title, showLegend, legendPosition, dataRange });
+          props.onSubmit({
+            type,
+            title,
+            showLegend,
+            legendPosition,
+            dataRange,
+            view3D: view3D && supportsView3D(type),
+            radarFilled: radarFilled && type === 'radar',
+          });
         }}
       >
         <header className="cf-dialog-header">
@@ -79,6 +94,22 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
               ))}
             </select>
           </label>
+          {supportsView3D(type) ? (
+            <label className="cf-field cf-field-inline">
+              <input type="checkbox" checked={view3D} onChange={(event) => setView3D(event.target.checked)} />
+              <span>{props.copy.chart3D}</span>
+            </label>
+          ) : null}
+          {type === 'radar' ? (
+            <label className="cf-field cf-field-inline">
+              <input
+                type="checkbox"
+                checked={radarFilled}
+                onChange={(event) => setRadarFilled(event.target.checked)}
+              />
+              <span>{props.copy.chartRadarFilled}</span>
+            </label>
+          ) : null}
           <label className="cf-field">
             <span>{props.copy.chartTitle}</span>
             <input value={title} onChange={(event) => setTitle(event.target.value)} />
@@ -135,5 +166,8 @@ function typeLabelsFor(copy: GridCopy): Record<ChartType, string> {
     doughnut: copy.chartTypeDoughnut,
     area: copy.chartTypeArea,
     scatter: copy.chartTypeScatter,
+    radar: copy.chartTypeRadar,
+    bubble: copy.chartTypeBubble,
+    surface: copy.chartTypeSurface,
   };
 }

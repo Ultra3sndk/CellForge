@@ -297,6 +297,8 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
         legendPosition: chart.legendPosition,
         editable: chart.editable,
         series: chart.series,
+        view3D: chart.view3D,
+        radarFilled: chart.radarFilled,
         anchor: chart.anchor,
         rawXml: chart.rawXml,
       })),

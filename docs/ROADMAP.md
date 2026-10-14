@@ -57,7 +57,23 @@ Les macros VBA restent exclues par décision.
       « déplacer et dimensionner avec les cellules » (`editAs`) ; objets d'un autre
       outil listés dans le modèle ; taille d'un ancrage à deux cellules en
       unités de cellule (le redimensionnement passe en ancrage à une cellule).
-- [ ] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D**.
+- [x] **Lot 5 — Graphiques radar, bulles, surface, rendu 3D** : `ChartType` gagne
+      `radar`, `bubble` (`ChartSeriesModel.sizes`) et `surface` ; `ChartModel.view3D`
+      (`ChartView3DModel`) rend 3D les colonnes, barres, lignes, aires, secteurs et
+      surfaces (`bar3DChart`, `line3DChart`, `area3DChart`, `pie3DChart`,
+      `surface3DChart` + `<c:view3D>` + `serAx`), `radarFilled` pour le radar
+      rempli. Lecture et écriture dans `packages/xlsx-io/src/charts.ts`, tracé SVG
+      dans la grille (`chart-geometry.ts`, `chart-svg.tsx`), boîte de dialogue avec
+      les trois types, la case « Rendu 3D » et « Radar rempli ». Un graphique qui
+      mêle plusieurs éléments de tracé (combiné) ou un type exotique (boursier,
+      secteur de secteur) reste **brut** : plus de séries perdues en silence.
+      Vérifié par openpyxl (les 15 graphiques relus avec leur classe) ; le test
+      LibreOffice est écrit mais saute sans `soffice` (absent ici). Reste : histogramme
+      empilé / 100 %, barres groupées 3D (`standard`), `wireframe`, `bubble3D`,
+      `bubbleScale`, `sizeRepresents`, axes (titres, bornes, échelle log), étiquettes
+      de données, courbes de tendance, styles `c14/c16`, caméra 3D tournante
+      interactive (le rendu ignore `rotY`), édition de la caméra dans la boîte de
+      dialogue, vérification dans Excel lui-même.
 - [ ] **Lot 6 — Mise en forme** : dégradés, double soulignement, exposant, indice, couleurs de thème.
 - [ ] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE, XLOOKUP, LET, LAMBDA) + débordement.
 - [ ] **Lot 8 — Liaisons vers d'autres classeurs** : lecture, mise à jour, conservation.
@@ -175,7 +191,8 @@ entièrement.
 ## Phase 3 — Compatibilité mesurée (en cours)
 
 - [x] **Graphiques DrawingML** : création et édition depuis une plage (histogramme,
-      barres, lignes, secteurs, anneau, aires, nuage de points) — commande
+      barres, lignes, secteurs, anneau, aires, nuage de points, radar, bulles,
+      surface, variantes 3D) — commande
       Insertion ▸ Graphique… / barre d'outils, objet déplaçable et redimensionnable
       dans la grille, mise à jour quand les données changent, écriture en vrais
       graphiques Excel (`xl/charts/` + drawing). Les types non supportés d'un

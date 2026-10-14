@@ -24,6 +24,7 @@ import {
   type IWorksheetData,
 } from '@univerjs/core';
 import {
+  cloneChart,
   cloneDrawing,
   createStyleTable,
   internStyle,
@@ -557,16 +558,7 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   // Charts are drawn by the shell overlay, not by Univer's snapshot: they must
   // survive a grid round trip the same way a preserved drawing relationship does.
   if (source.charts !== undefined) {
-    target.charts = source.charts.map((chart) => ({
-      ...chart,
-      series: chart.series.map((series) => ({ ...series })),
-      anchor: {
-        ...chart.anchor,
-        from: { ...chart.anchor.from },
-        ...(chart.anchor.to === undefined ? {} : { to: { ...chart.anchor.to } }),
-        ...(chart.anchor.ext === undefined ? {} : { ext: { ...chart.anchor.ext } }),
-      },
-    }));
+    target.charts = source.charts.map((chart) => cloneChart(chart));
   }
   // Pivot tables are not drawn by Univer's snapshot; they must survive a grid
   // round trip the same way charts and preserved relationships do.

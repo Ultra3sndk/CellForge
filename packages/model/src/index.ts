@@ -86,9 +86,11 @@ export {
   addChart,
   cloneChart,
   createChart,
+  defaultView3D,
   nextChartId,
   removeChart,
   seriesFromRange,
+  supportsView3D,
   updateChart,
 } from './charts.js';
 
@@ -186,6 +188,7 @@ export {
   type ChartModel,
   type ChartSeriesModel,
   type ChartType,
+  type ChartView3DModel,
   type DateSystem,
   type PivotAggregation,
   type PivotDataFieldModel,

@@ -20,7 +20,19 @@ const pythonPath = fileURLToPath(new URL('../../../.cache/venv/bin/python', impo
 const verifierPath = fileURLToPath(new URL('../verify_charts.py', import.meta.url));
 const workbookPath = fileURLToPath(new URL('../../../.cache/verify/charts.xlsx', import.meta.url));
 
-const TYPES: readonly ChartType[] = ['col', 'bar', 'line', 'pie', 'doughnut', 'area', 'scatter'];
+const TYPES: readonly ChartType[] = [
+  'col',
+  'bar',
+  'line',
+  'pie',
+  'doughnut',
+  'area',
+  'scatter',
+  'radar',
+  'bubble',
+  'surface',
+];
+const THREE_D: readonly ChartType[] = ['col', 'line', 'area', 'pie', 'surface'];
 
 describe.runIf(exists(pythonPath))('openpyxl chart verification', () => {
   it('reads every chart kind CellForge wrote', async () => {
@@ -38,14 +50,23 @@ describe.runIf(exists(pythonPath))('openpyxl chart verification', () => {
     setCellValue(sheet, 'B11', 2);
     setCellValue(sheet, 'A12', 3);
     setCellValue(sheet, 'B12', 6);
+    setCellValue(sheet, 'C10', 'Size');
+    setCellValue(sheet, 'C11', 4);
+    setCellValue(sheet, 'C12', 8);
 
-    sheet.charts = TYPES.map((type) =>
-      createChart(sheet, {
-        type,
-        title: `Title ${type}`,
-        dataRange: type === 'scatter' ? 'A10:B12' : 'A1:B3',
-      }),
-    );
+    const rangeOf = (type: ChartType): string =>
+      type === 'scatter' ? 'A10:B12' : type === 'bubble' ? 'A10:C12' : 'A1:B3';
+    sheet.charts = [
+      ...TYPES.map((type) => createChart(sheet, { type, title: `Title ${type}`, dataRange: rangeOf(type) })),
+      ...THREE_D.map((type) =>
+        createChart(sheet, {
+          type,
+          title: `Title 3D ${type}`,
+          dataRange: rangeOf(type),
+          view3D: type === 'col' ? { rotX: 20, rotY: 30, rightAngleAxes: true } : true,
+        }),
+      ),
+    ];
 
     const bytes = await writeWorkbook(workbook);
     mkdirSync(dirname(workbookPath), { recursive: true });

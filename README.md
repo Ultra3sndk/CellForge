@@ -12,7 +12,8 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > regroupements de lignes et de colonnes, la mise en forme conditionnelle, la
 > validation de données et la protection sont écrits et relus par une couche
 > OOXML maison. Les **graphiques** (histogramme, barres, lignes, secteurs, anneau,
-> aires, nuage de points) et les **tableaux croisés dynamiques** (création depuis
+> aires, nuage de points, **radar**, **bulles**, **surface**, et la variante
+> **3D** des colonnes, barres, lignes, aires, secteurs et surfaces) et les **tableaux croisés dynamiques** (création depuis
 > une plage, champs lignes/colonnes/valeurs/filtres, agrégations, actualisation)
 > se créent et s'enregistrent en vrais parties Excel ; les TCD importés non
 > remodelables restent recopiés à l'octet près. Les **tableaux structurés** se

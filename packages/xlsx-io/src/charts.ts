@@ -2,9 +2,12 @@
  * DrawingML charts: read from a package into the model, write back as real Excel
  * chart parts that openpyxl, LibreOffice, and Excel can open.
  *
- * Supported kinds (column, bar, line, pie, doughnut, area, scatter) are edited
- * through {@link ChartModel}. Unsupported kinds keep their chart part verbatim
- * and are rewritten byte for byte — the same fidelity rule as a preserved entry.
+ * Supported kinds (column, bar, line, pie, doughnut, area, scatter, radar,
+ * bubble, surface and the 3D variants of column / bar / line / area / pie /
+ * surface) are edited through {@link ChartModel}. Anything else — stock, bar of
+ * pie, combo charts mixing several plot elements — keeps its chart part
+ * verbatim and is rewritten byte for byte, the same fidelity rule as a
+ * preserved entry.
  */
 
 import { strFromU8, strToU8, zipSync } from 'fflate';
@@ -17,7 +20,10 @@ import {
   type ChartModel,
   type ChartSeriesModel,
   type ChartType,
+  type ChartView3DModel,
   type WorkbookModel,
+  defaultView3D,
+  supportsView3D,
 } from '@cellforge/model';
 
 import { safeUnzip } from './archive.js';
@@ -42,14 +48,25 @@ const CT_CHART = 'application/vnd.openxmlformats-officedocument.drawingml.chart+
 const CT_DRAWING = 'application/vnd.openxmlformats-officedocument.drawing+xml';
 
 /** Plot elements that map to an editable chart kind. */
-const PLOT_TO_TYPE: Record<string, ChartType | ((barDir: string | undefined) => ChartType)> = {
-  barChart: (barDir) => (barDir === 'bar' ? 'bar' : 'col'),
-  lineChart: 'line',
-  pieChart: 'pie',
-  doughnutChart: 'doughnut',
-  areaChart: 'area',
-  scatterChart: 'scatter',
+const PLOT_TO_TYPE: Record<string, { type: ChartType | ((barDir: string | undefined) => ChartType); is3D: boolean }> = {
+  barChart: { type: (barDir) => (barDir === 'bar' ? 'bar' : 'col'), is3D: false },
+  bar3DChart: { type: (barDir) => (barDir === 'bar' ? 'bar' : 'col'), is3D: true },
+  lineChart: { type: 'line', is3D: false },
+  line3DChart: { type: 'line', is3D: true },
+  pieChart: { type: 'pie', is3D: false },
+  pie3DChart: { type: 'pie', is3D: true },
+  doughnutChart: { type: 'doughnut', is3D: false },
+  areaChart: { type: 'area', is3D: false },
+  area3DChart: { type: 'area', is3D: true },
+  scatterChart: { type: 'scatter', is3D: false },
+  radarChart: { type: 'radar', is3D: false },
+  bubbleChart: { type: 'bubble', is3D: false },
+  surfaceChart: { type: 'surface', is3D: false },
+  surface3DChart: { type: 'surface', is3D: true },
 };
+
+/** Plot elements that exist but have no editable form: the chart stays raw. */
+const UNSUPPORTED_PLOTS = ['stockChart', 'ofPieChart'];
 
 /**
  * Lifts charts out of preserved archive parts into {@link SheetModel.charts}.
@@ -379,18 +396,32 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
   const body = plot?.body ?? '';
   let type: ChartType | undefined;
   let plotTag: string | undefined;
-  for (const [tag, mapped] of Object.entries(PLOT_TO_TYPE)) {
-    if (findElement(body, tag) !== undefined) {
-      plotTag = tag;
-      type = typeof mapped === 'function' ? mapped(valOf(childElement(body, tag) ?? '', 'barDir')) : mapped;
-      break;
+  let is3D = false;
+  // A combo chart (several plot elements) or an unsupported plot cannot be
+  // rebuilt from one ChartType without losing series: it stays verbatim.
+  const plotCount = [...Object.keys(PLOT_TO_TYPE), ...UNSUPPORTED_PLOTS].reduce(
+    (sum, tag) => sum + countElements(body, tag),
+    0,
+  );
+  if (plotCount === 1) {
+    for (const [tag, mapped] of Object.entries(PLOT_TO_TYPE)) {
+      if (findElement(body, tag) !== undefined) {
+        plotTag = tag;
+        is3D = mapped.is3D;
+        type =
+          typeof mapped.type === 'function'
+            ? mapped.type(valOf(childElement(body, tag) ?? '', 'barDir'))
+            : mapped.type;
+        break;
+      }
     }
   }
 
   const title = readTitle(xml);
   const legend = findElement(xml, 'legend');
   const legendPos = legend === undefined ? undefined : (valOf(legend.body, 'legendPos') as ChartLegendPosition | undefined);
-  const series = plotTag === undefined ? [] : readSeries(body, plotTag, type === 'scatter');
+  const series =
+    plotTag === undefined ? [] : readSeries(body, plotTag, type === 'scatter' || type === 'bubble');
 
   if (type === undefined) {
     return {
@@ -405,6 +436,10 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
     };
   }
 
+  const view3D = is3D && supportsView3D(type) ? readView3D(xml, type) : undefined;
+  const radarFilled =
+    type === 'radar' && valOf(childElement(body, 'radarChart') ?? '', 'radarStyle') === 'filled';
+
   return {
     id: nextChartId(),
     type,
@@ -412,8 +447,39 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
     ...(legendPos === undefined ? {} : { legendPosition: legendPos }),
     ...(title === undefined ? {} : { title }),
     series,
+    ...(view3D === undefined ? {} : { view3D }),
+    ...(radarFilled ? { radarFilled: true } : {}),
     anchor,
     editable: true,
+  };
+}
+
+function countElements(xml: string, tag: string): number {
+  return xml.match(new RegExp(`<(?:\\w+:)?${tag}[\\s/>]`, 'g'))?.length ?? 0;
+}
+
+function readView3D(xml: string, type: ChartType): ChartView3DModel {
+  const element = findElement(xml, 'view3D');
+  const fallback = defaultView3D(type);
+  if (element === undefined) return fallback;
+  const num = (tag: string): number | undefined => {
+    const raw = valOf(element.body, tag);
+    const value = raw === undefined ? NaN : Number(raw);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const rAngAx = valOf(element.body, 'rAngAx');
+  const rotX = num('rotX');
+  const rotY = num('rotY');
+  const heightPercent = num('hPercent');
+  const depthPercent = num('depthPercent');
+  const perspective = num('perspective');
+  return {
+    ...(rotX === undefined ? {} : { rotX }),
+    ...(rotY === undefined ? {} : { rotY }),
+    ...(heightPercent === undefined ? {} : { heightPercent }),
+    ...(depthPercent === undefined ? {} : { depthPercent }),
+    ...(rAngAx === undefined ? {} : { rightAngleAxes: rAngAx === '1' || rAngAx === 'true' }),
+    ...(perspective === undefined ? {} : { perspective }),
   };
 }
 
@@ -424,7 +490,7 @@ function readTitle(xml: string): string | undefined {
   return text?.[1] === undefined ? undefined : decodeText(text[1]);
 }
 
-function readSeries(plotBody: string, plotTag: string, scatter: boolean): ChartSeriesModel[] {
+function readSeries(plotBody: string, plotTag: string, xy: boolean): ChartSeriesModel[] {
   const plot = findElement(plotBody, plotTag);
   if (plot === undefined) return [];
   return childElements(plot.body, 'ser').map((ser) => {
@@ -432,15 +498,17 @@ function readSeries(plotBody: string, plotTag: string, scatter: boolean): ChartS
     const titleLit = ser.match(/<(?:\w+:)?tx\b[^>]*>[\s\S]*?<(?:\w+:)?v\b[^>]*>([^<]*)<\/(?:\w+:)?v\s*>/);
     const categories = formulaOf(ser, 'cat') ?? formulaOf(ser, 'xVal');
     const values = formulaOf(ser, 'val') ?? formulaOf(ser, 'yVal') ?? '';
-    const xValues = scatter ? formulaOf(ser, 'xVal') : undefined;
+    const xValues = xy ? formulaOf(ser, 'xVal') : undefined;
+    const sizes = xy ? formulaOf(ser, 'bubbleSize') : undefined;
     return {
       ...(titleLit?.[1] !== undefined
         ? { title: decodeText(titleLit[1]) }
         : titleRef === undefined
           ? {}
           : { title: titleRef }),
-      ...(categories === undefined || scatter ? {} : { categories }),
+      ...(categories === undefined || xy ? {} : { categories }),
       ...(xValues === undefined ? {} : { xValues }),
+      ...(sizes === undefined ? {} : { sizes }),
       values,
     };
   });
@@ -498,16 +566,27 @@ function serializeChartPart(chart: ChartModel): string {
     ? `<c:legend><c:legendPos val="${chart.legendPosition ?? 'r'}"/></c:legend>`
     : '';
   const series = chart.series.map((entry, index) => serializeSeries(entry, index, type)).join('');
-  const plot = plotAreaXml(type, series);
+  const view3D = chart.view3D !== undefined && supportsView3D(type) ? chart.view3D : undefined;
+  const plot = plotAreaXml(type, series, view3D !== undefined, chart.radarFilled === true);
+  const camera = view3D === undefined ? '' : view3DXml(view3D);
   return (
     `<c:chartSpace xmlns:c="${NS_CHART}" xmlns:a="${NS_A}" xmlns:r="${NS_R}">` +
-    `<c:chart>${title}<c:plotArea>${plot}</c:plotArea>${legend}` +
+    `<c:chart>${title}${camera}<c:plotArea>${plot}</c:plotArea>${legend}` +
     `<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`
   );
 }
 
 function serializeSeries(series: ChartSeriesModel, index: number, type: ChartType): string {
   const title = seriesTitleXml(series.title);
+  if (type === 'bubble') {
+    return (
+      `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${title}<c:invertIfNegative val="0"/>` +
+      `<c:xVal><c:numRef><c:f>${escapeText(series.xValues ?? series.categories ?? series.values)}</c:f></c:numRef></c:xVal>` +
+      `<c:yVal><c:numRef><c:f>${escapeText(series.values)}</c:f></c:numRef></c:yVal>` +
+      `<c:bubbleSize><c:numRef><c:f>${escapeText(series.sizes ?? series.values)}</c:f></c:numRef></c:bubbleSize>` +
+      `<c:bubble3D val="0"/></c:ser>`
+    );
+  }
   if (type === 'scatter') {
     return (
       `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${title}` +
@@ -534,12 +613,27 @@ function seriesTitleXml(title: string | undefined): string {
   return `<c:tx><c:v>${escapeText(title)}</c:v></c:tx>`;
 }
 
-function plotAreaXml(type: ChartType, series: string): string {
+function view3DXml(view: ChartView3DModel): string {
+  const part = (tag: string, value: number | boolean | undefined): string =>
+    value === undefined ? '' : `<c:${tag} val="${typeof value === 'boolean' ? (value ? 1 : 0) : Math.round(value)}"/>`;
+  // CT_View3D order: rotX, hPercent, rotY, depthPercent, rAngAx, perspective.
+  return (
+    `<c:view3D>${part('rotX', view.rotX)}${part('hPercent', view.heightPercent)}${part('rotY', view.rotY)}` +
+    `${part('depthPercent', view.depthPercent)}${part('rAngAx', view.rightAngleAxes)}` +
+    `${part('perspective', view.perspective)}</c:view3D>`
+  );
+}
+
+function plotAreaXml(type: ChartType, series: string, is3D: boolean, radarFilled: boolean): string {
   const axes =
     `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
     `<c:axPos val="b"/><c:crossAx val="100"/></c:catAx>` +
     `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
     `<c:axPos val="l"/><c:majorGridlines/><c:crossAx val="10"/></c:valAx>`;
+  // The depth (series) axis 3D line / area / surface charts need as a third axis.
+  const seriesAxis =
+    `<c:serAx><c:axId val="1000"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+    `<c:axPos val="b"/><c:crossAx val="100"/></c:serAx>`;
   const scatterAxes =
     `<c:valAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
     `<c:axPos val="b"/><c:crossAx val="20"/></c:valAx>` +
@@ -548,19 +642,37 @@ function plotAreaXml(type: ChartType, series: string): string {
 
   switch (type) {
     case 'col':
-      return `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${series}<c:axId val="10"/><c:axId val="100"/></c:barChart>${axes}`;
-    case 'bar':
-      return `<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>${series}<c:axId val="10"/><c:axId val="100"/></c:barChart>${axes}`;
+    case 'bar': {
+      const barDir = `<c:barDir val="${type}"/>`;
+      if (is3D) {
+        return `<c:bar3DChart>${barDir}<c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="150"/><c:shape val="box"/><c:axId val="10"/><c:axId val="100"/></c:bar3DChart>${axes}`;
+      }
+      return `<c:barChart>${barDir}<c:grouping val="clustered"/>${series}<c:axId val="10"/><c:axId val="100"/></c:barChart>${axes}`;
+    }
     case 'line':
-      return `<c:lineChart><c:grouping val="standard"/>${series}<c:axId val="10"/><c:axId val="100"/></c:lineChart>${axes}`;
+      return is3D
+        ? `<c:line3DChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:axId val="10"/><c:axId val="100"/><c:axId val="1000"/></c:line3DChart>${axes}${seriesAxis}`
+        : `<c:lineChart><c:grouping val="standard"/>${series}<c:axId val="10"/><c:axId val="100"/></c:lineChart>${axes}`;
     case 'area':
-      return `<c:areaChart><c:grouping val="standard"/>${series}<c:axId val="10"/><c:axId val="100"/></c:areaChart>${axes}`;
+      return is3D
+        ? `<c:area3DChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:axId val="10"/><c:axId val="100"/><c:axId val="1000"/></c:area3DChart>${axes}${seriesAxis}`
+        : `<c:areaChart><c:grouping val="standard"/>${series}<c:axId val="10"/><c:axId val="100"/></c:areaChart>${axes}`;
     case 'pie':
-      return `<c:pieChart><c:varyColors val="1"/>${series}</c:pieChart>`;
+      return is3D
+        ? `<c:pie3DChart><c:varyColors val="1"/>${series}</c:pie3DChart>`
+        : `<c:pieChart><c:varyColors val="1"/>${series}</c:pieChart>`;
     case 'doughnut':
       return `<c:doughnutChart><c:varyColors val="1"/>${series}<c:holeSize val="50"/></c:doughnutChart>`;
     case 'scatter':
       return `<c:scatterChart><c:scatterStyle val="lineMarker"/>${series}<c:axId val="10"/><c:axId val="20"/></c:scatterChart>${scatterAxes}`;
+    case 'radar':
+      return `<c:radarChart><c:radarStyle val="${radarFilled ? 'filled' : 'marker'}"/><c:varyColors val="0"/>${series}<c:axId val="10"/><c:axId val="100"/></c:radarChart>${axes}`;
+    case 'bubble':
+      return `<c:bubbleChart><c:varyColors val="0"/>${series}<c:bubbleScale val="100"/><c:showNegBubbles val="0"/><c:axId val="10"/><c:axId val="20"/></c:bubbleChart>${scatterAxes}`;
+    case 'surface':
+      return is3D
+        ? `<c:surface3DChart><c:wireframe val="0"/>${series}<c:axId val="10"/><c:axId val="100"/><c:axId val="1000"/></c:surface3DChart>${axes}${seriesAxis}`
+        : `<c:surfaceChart><c:wireframe val="0"/>${series}<c:axId val="10"/><c:axId val="100"/><c:axId val="1000"/></c:surfaceChart>${axes}${seriesAxis}`;
   }
 }
 
