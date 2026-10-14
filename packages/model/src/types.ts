@@ -74,7 +74,13 @@ export interface CellModel {
   f?: string;
   /** Array formula range for legacy CSE formulas (`F` in SheetJS terms). */
   F?: string;
-  /** `true` for a dynamic-array formula, which spills from the anchor cell. */
+  /**
+   * `true` for a dynamic-array formula, which spills from the anchor cell. The
+   * anchor states its spill range in `F` (its own cell when the result is a single
+   * value), and the cells it filled hold plain values; a file writes it as an array
+   * formula marked `cm="1"`. A `D` cell without `F` is kept, but Excel reads it as an
+   * ordinary formula.
+   */
   D?: boolean;
   /** Number format code applied to this cell, for example `#,##0.00`. */
   z?: string;

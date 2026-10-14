@@ -21,7 +21,10 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > créent depuis une plage (en-têtes, ligne de total, style, références
 > `Table1[Col]` résolues en A1) et s'écrivent en `xl/tables` ; seuls ceux que
 > CellForge a écrits (estampillés, réécrits à l'identique) sont remontés dans le
-> modèle, les autres restent recopiés à l'octet près. Les **notes** (commentaires
+> modèle, les autres restent recopiés à l'octet près. Les **tableaux dynamiques**
+> (`FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA`) sont calculés par
+> la grille, leur débordement est relevé dans le modèle (`D`, plage dans `F`, cellules
+> remplies) et enregistré avec les préfixes `_xlfn.` qu'Excel attend. Les **notes** (commentaires
 > classiques) se créent, se modifient et se suppriment par cellule et s'écrivent
 > en `comments` + dessin VML, avec la même règle de fidélité ; une note ajoutée
 > sur une feuille qui porte déjà des commentaires d'un autre outil est fusionnée
@@ -107,7 +110,7 @@ place le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 | `@cellforge/model` | Modèle documentaire : adresses A1, cellules creuses, feuilles, styles, dates 1900/1904. Aucune dépendance, ni DOM ni Node. |
 | `@cellforge/xlsx-io` | Lecture, écriture et rapport de compatibilité. Isomorphe : tourne dans un worker du renderer comme sous Node. |
 | `@cellforge/grid-ui` | La surface tableur : grille Univer, barre de formule, barre d'état, thème clair/sombre, i18n fr/en. |
-| `@cellforge/engine` | Contrat du moteur de calcul (`IEnginePort`) et protocole du worker. |
+| `@cellforge/engine` | Contrat du moteur de calcul (`IEnginePort`), protocole du worker, et un évaluateur de formules en JavaScript pur (`FormulaEngine`) : `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA` et débordement (`D` / `F`). |
 | `@cellforge/desktop` | Processus principal Electron, pont preload, renderer, scripts de build et de packaging. |
 
 ## Décisions techniques (et pourquoi)

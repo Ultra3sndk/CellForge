@@ -93,7 +93,38 @@ Les macros VBA restent exclues par décision.
       (mise en forme conditionnelle), thèmes à `sysClr` exotiques, effets de police
       `outline` / `shadow` / `condense` / `extend` (toujours signalés), recalcul des
       teintes à l'entier près d'Excel (écart d'un cran sur certaines teintes).
-- [ ] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE, XLOOKUP, LET, LAMBDA) + débordement.
+- [x] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE,
+      XLOOKUP, LET, LAMBDA) + débordement.
+      **Dans la grille** : Univer 1.0.3 calcule déjà les sept (vérifié en le faisant
+      tourner sans interface : `SEQUENCE`, `SORT`, `UNIQUE`, `FILTER`, `XLOOKUP`, `LET`,
+      `LAMBDA(x,x+1)(4)`, avec `#SPILL!` quand une cellule gêne). Il garde le résultat
+      d'un débordement dans ses données de formule, **pas dans l'instantané** : une
+      formule saisie dans la grille revenait donc sans `D`, sans plage et sans les
+      cellules remplies — et Excel ouvre une telle formule avec l'intersection
+      implicite. `univer-adapter.ts` relève maintenant le débordement
+      (`SpillSource`, passé par `CellForgeGrid.readWorkbook`) : ancre marquée `D`, plage
+      dans `F`, valeurs des cellules remplies, restes d'un ancien débordement retirés.
+      **Dans `packages/engine`** : `FormulaEngine` (port `IEnginePort`) évalue en
+      JavaScript pur `SEQUENCE`, `SORT`, `SORTBY`, `UNIQUE`, `FILTER`, `XLOOKUP`
+      (mode de correspondance, de recherche, jokers, valeurs multiples), `LET`,
+      `LAMBDA` et `MAP` / `REDUCE` / `SCAN` / `BYROW` / `BYCOL` / `MAKEARRAY`, plus de
+      quoi les composer (`IF`, `SUM`, `INDEX`, `HSTACK`, `A1#`…). Le débordement est
+      calculé (`#SPILL!` si un contenu, une formule, un autre débordement ou le bord de
+      la feuille gêne) et reporté dans le modèle par `applyCalculation`. **À
+      l'écriture** : `xlsx-io` ajoute les préfixes que le fichier exige
+      (`_xlfn._xlws.SORT`, `_xlfn.UNIQUE`, `_xlpm.x` pour les noms de `LET` et
+      `LAMBDA`, `_xlfn.ANCHORARRAY` pour `A1#`) et les retire à la lecture — sans eux,
+      Excel affichait `#NAME?`. Mesuré par `packages/engine/test/formula-*.test.ts`,
+      `packages/grid-ui/test/spill.test.ts`, `packages/xlsx-io/test/dynamic-arrays.test.ts`
+      et `formula-names.test.ts`, et `verify_dynamic_arrays.py` (openpyxl). Reste :
+      Univer ne calcule pas un `LAMBDA` rangé dans un nom de `LET` (`LET(f,LAMBDA(…),f(1))`
+      donne `#NAME?` dans la grille, alors que `FormulaEngine` le calcule) et ne connaît
+      pas `A1#` (la forme `ANCHORARRAY(A1)` qu'un fichier contient, si) ; l'évaluateur
+      n'est pas branché sur la grille (il ne remplace pas Univer) et ne couvre qu'une
+      partie des fonctions (pas de `TAKE`, `DROP`, `TOCOL`, `RANDARRAY`, `XMATCH`,
+      références de colonnes entières, noms définis, références structurées) ;
+      `@` (intersection implicite) et `_xlfn.SINGLE` ; vérification dans Excel
+      lui-même.
 - [ ] **Lot 8 — Liaisons vers d'autres classeurs** : lecture, mise à jour, conservation.
 - [ ] **Lot 9 — Solveur et valeur cible**.
 - [ ] **Lot 10 — Import type Power Query** : CSV, JSON, web, étapes simples.

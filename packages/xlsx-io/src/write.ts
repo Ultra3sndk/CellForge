@@ -27,6 +27,7 @@ import { applyComments, workbookHasComments } from './comments.js';
 import { applyDrawings, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
+import { toFileFormula } from './formula-names.js';
 import {
   decorationPlan,
   structurePlan,
@@ -307,7 +308,7 @@ function toXlsxCell(cell: CellModel, model: WorkbookModel, report: Compatibility
   } else if (cell.v !== undefined) {
     output.v = cell.v;
   }
-  if (cell.f !== undefined) output.f = normalizeSpreadsheetNewlines(cell.f);
+  if (cell.f !== undefined) output.f = toFileFormula(normalizeSpreadsheetNewlines(cell.f));
   if (cell.F !== undefined) output.F = cell.F;
   if (cell.D === true) output.D = true;
   if (cell.z !== undefined) output.z = cell.z;

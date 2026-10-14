@@ -30,6 +30,7 @@ import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
 import { errorTextOf } from './errors.js';
+import { fromFileFormula } from './formula-names.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
 import { normalizeSpreadsheetNewlines } from './xml-text.js';
 import {
@@ -288,7 +289,7 @@ function cellFromXlsx(
   const formula =
     source.f === undefined || source.f === ''
       ? undefined
-      : normalizeSpreadsheetNewlines(source.f);
+      : fromFileFormula(normalizeSpreadsheetNewlines(source.f));
   if (type === undefined) {
     // Excel omits `t` on a cell whose result is a number and on one that holds
     // nothing but a format, so the formula and the style decide between them.

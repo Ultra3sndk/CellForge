@@ -30,12 +30,16 @@ import {
   cloneDrawing,
   cloneStyle,
   createStyleTable,
+  forEachCellInRange,
+  formatRangeA1,
   internStyle,
+  isErrorValue,
   isValidSheetName,
   MAX_COLUMN_INDEX,
   MAX_ROW_INDEX,
   normalizeRange,
   parseCellKey,
+  parseRange,
   resolveStyle,
   toCellKey,
   type BordersModel,
@@ -734,6 +738,109 @@ function viewSetting<T>(sent: T, shown: T, stated: T | undefined): T | undefined
 }
 
 /**
+ * The part of a Univer worksheet that knows which cells a formula spilled into.
+ *
+ * A snapshot does not: Univer keeps the result of a dynamic array in its formula
+ * data and marks the cells it fills when they are read one by one. The grid hands
+ * the adapter the worksheet itself, through this narrow view of it.
+ */
+export interface SpillSource {
+  /** The cell as the grid shows it, spilled values included. */
+  getCell(row: number, col: number): (ICellData & { isInArrayFormulaRange?: boolean | null | void }) | null | undefined | void;
+}
+
+/**
+ * Records, in the model, what the grid's dynamic array formulas spilled.
+ *
+ * Without this, a formula typed in the grid — `=SEQUENCE(3)`, `=SORT(A1:A9)` —
+ * comes back as an ordinary formula with its first value: no `D`, no spill range,
+ * and none of the cells it filled. The file written from that is wrong in the way
+ * that matters most: Excel opens an unmarked formula with implicit intersection
+ * and shows one cell.
+ *
+ * The anchor of a spill is a cell with a formula the grid flags as filling an
+ * array; its extent is the run of flagged cells below and to the right of it,
+ * stopping at the next formula, since a spill never covers another one. The
+ * anchor is marked `D` with the spill range in `F`, and each spilled cell holds
+ * its value, as Excel stores them. A cell the model held from an earlier spill, which the
+ * grid no longer covers and nobody changed, is removed instead of left behind
+ * as a constant.
+ *
+ * @param sheet Worksheet rebuilt from the snapshot, updated in place.
+ * @param source The grid's worksheet.
+ * @param previousSheet Same worksheet in the model the grid was handed.
+ */
+function applySpills(sheet: SheetModel, source: SpillSource, previousSheet: SheetModel | undefined): void {
+  const flagged = (row: number, col: number): boolean => source.getCell(row, col)?.isInArrayFormulaRange === true;
+  const covered = new Set<string>();
+
+  for (const [key, cell] of [...sheet.cells]) {
+    if (cell.f === undefined) continue;
+    const at = parseCellKey(key);
+    if (at === undefined || !flagged(at.row, at.col)) continue;
+
+    let rows = 1;
+    while (flagged(at.row + rows, at.col) && !hasFormula(sheet, { row: at.row + rows, col: at.col })) rows += 1;
+    let cols = 1;
+    while (flagged(at.row, at.col + cols) && !hasFormula(sheet, { row: at.row, col: at.col + cols })) cols += 1;
+
+    const extent = { start: at, end: { row: at.row + rows - 1, col: at.col + cols - 1 } };
+    const anchor: CellModel = { ...cell, D: true, F: formatRangeA1(extent) };
+    if (typeof anchor.v === 'string' && isErrorValue(anchor.v)) anchor.t = 'e';
+    sheet.cells.set(key, anchor);
+    covered.add(key);
+
+    for (let row = extent.start.row; row <= extent.end.row; row += 1) {
+      for (let col = extent.start.col; col <= extent.end.col; col += 1) {
+        if (row === at.row && col === at.col) continue;
+        const spilledKey = toCellKey({ row, col });
+        const shown = source.getCell(row, col);
+        const value = shown?.v ?? undefined;
+        covered.add(spilledKey);
+        const existing = sheet.cells.get(spilledKey);
+        const spilled: CellModel =
+          value === undefined
+            ? { t: 'z' }
+            : { t: typeof value === 'string' && isErrorValue(value) ? 'e' : valueTypeOf(value, shown?.t), v: value };
+        // Style 0 is the table's empty record: carrying it states nothing.
+        if (existing?.s !== undefined && existing.s !== 0) spilled.s = existing.s;
+        if (existing?.z !== undefined) spilled.z = existing.z;
+        sheet.cells.set(spilledKey, spilled);
+      }
+    }
+  }
+
+  // What an earlier spill left, that this one no longer reaches.
+  for (const [anchorKey, anchor] of previousSheet?.cells ?? []) {
+    if (anchor.D !== true || anchor.F === undefined) continue;
+    const range = parseRange(anchor.F);
+    if (range === undefined) continue;
+    forEachCellInRange(range, (ref) => {
+      const key = toCellKey(ref);
+      if (key === anchorKey || covered.has(key)) return;
+      const before = previousSheet?.cells.get(key);
+      const now = sheet.cells.get(key);
+      if (before === undefined || now === undefined || now.f !== undefined || before.f !== undefined) return;
+      if (before.v !== now.v) return;
+      const style = now.s === 0 ? undefined : now.s;
+      if (style === undefined && now.z === undefined) sheet.cells.delete(key);
+      else sheet.cells.set(key, { t: 'z', ...(style === undefined ? {} : { s: style }), ...(now.z === undefined ? {} : { z: now.z }) });
+    });
+  }
+}
+
+/**
+ * Reports whether a cell of the rebuilt worksheet holds a formula.
+ *
+ * @param sheet Worksheet.
+ * @param ref Cell to look at.
+ * @returns Whether it holds one.
+ */
+function hasFormula(sheet: SheetModel, ref: { row: number; col: number }): boolean {
+  return sheet.cells.get(toCellKey(ref))?.f !== undefined;
+}
+
+/**
  * Rebuilds a model from a Univer snapshot.
  *
  * Cells whose value and formula are unchanged keep the model's own record, which
@@ -745,7 +852,7 @@ function viewSetting<T>(sent: T, shown: T, stated: T | undefined): T | undefined
  */
 export function fromUniverWorkbook(
   snapshot: IWorkbookData,
-  options: { previous?: WorkbookModel; activeSheetId?: string } = {},
+  options: { previous?: WorkbookModel; activeSheetId?: string; spillSources?: ReadonlyMap<string, SpillSource> } = {},
 ): WorkbookModel {
   const previous = options.previous;
   const styleTable = createStyleTable();
@@ -756,6 +863,8 @@ export function fromUniverWorkbook(
     if (source === undefined) continue;
     const previousSheet = previous?.sheets.find((sheet) => sheet.id === sheetId);
     const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet, previous);
+    const spills = options.spillSources?.get(sheetId);
+    if (spills !== undefined) applySpills(sheet, spills, previousSheet);
     sheets.push(sheet);
   }
 

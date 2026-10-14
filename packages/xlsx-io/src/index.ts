@@ -28,6 +28,8 @@ export {
   type ReportFeature,
 } from './report.js';
 
+export { fromFileFormula, toFileFormula } from './formula-names.js';
+
 export { readWorkbook, type ReadWorkbookOptions, type ReadWorkbookResult } from './read.js';
 
 export { writeWorkbook, type WriteWorkbookOptions } from './write.js';

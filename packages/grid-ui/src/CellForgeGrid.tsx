@@ -41,7 +41,7 @@ import {
   tableFromClipboard,
   type ClipboardValue,
 } from './clipboard.js';
-import { fromUniverWorkbook, toUniverWorkbook } from './univer-adapter.js';
+import { fromUniverWorkbook, toUniverWorkbook, type SpillSource } from './univer-adapter.js';
 
 /** Aggregates the status bar shows for the current selection. */
 export interface SelectionSummary {
@@ -234,9 +234,15 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         const snapshot = book?.save();
         if (snapshot === undefined) return undefined;
         const activeSheetId = book?.getActiveSheet()?.getSheetId();
+        // A snapshot does not say what a dynamic array formula spilled into; the
+        // worksheet does. Each is handed over so `=SEQUENCE(3)` is read back as a
+        // spill, not as a formula that happens to show its first value.
+        const spillSources = new Map<string, SpillSource>();
+        for (const sheet of book?.getSheets() ?? []) spillSources.set(sheet.getSheetId(), sheet.getSheet());
         const model = fromUniverWorkbook(snapshot, {
           ...(modelRef.current === undefined ? {} : { previous: modelRef.current }),
           ...(activeSheetId === undefined ? {} : { activeSheetId }),
+          spillSources,
         });
         modelRef.current = model;
         return model;
