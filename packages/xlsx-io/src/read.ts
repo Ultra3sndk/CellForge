@@ -26,6 +26,7 @@ import { read } from 'xlsx-format';
 import { extractCharts } from './charts.js';
 import { extractPivots } from './pivots.js';
 import { extractTables } from './tables.js';
+import { extractExternalLinks } from './external-links.js';
 import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
 import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
@@ -148,6 +149,8 @@ export async function readWorkbook(
   // Tables are lifted only when this application wrote them (stamped, and
   // byte-identical once re-serialized); every other table stays carried.
   extractTables(model);
+  // Links to other workbooks: lifted only when every one is a plain workbook link.
+  extractExternalLinks(model);
   // Notes follow the same rule: lifted only when written by this application.
   extractComments(model);
   // Pictures and shapes likewise — after the charts, whose extraction leaves them the drawing.

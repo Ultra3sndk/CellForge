@@ -577,6 +577,26 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
     });
   }
 
+  // Links to other workbooks, compared by what they mean: where they point, which
+  // sheets they list and the values they cache. The carried original is not
+  // compared — it is a fidelity device, not content.
+  const linksOf = (model: WorkbookModel): string =>
+    JSON.stringify(
+      (model.externalLinks ?? []).map((link) => ({
+        target: link.target,
+        sheetNames: link.sheetNames,
+        cache: link.cache.map((sheet) => ({
+          sheet: sheet.sheet,
+          refreshError: sheet.refreshError === true,
+          cells: [...sheet.cells].sort((a, b) => a.ref.localeCompare(b.ref)),
+        })),
+        definedNames: link.definedNames ?? [],
+      })),
+    );
+  if (linksOf(left) !== linksOf(right)) {
+    into.push({ where: 'workbook (externalLinks)', detail: `${linksOf(left)} became ${linksOf(right)}` });
+  }
+
   // The theme's colours: a themed colour is stored as a slot number, so a palette
   // that changed between the two reads recolours every cell that uses it without a
   // single style differing. Compared only when the first read found one — the

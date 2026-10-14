@@ -28,6 +28,7 @@ import {
 import {
   cloneChart,
   cloneDrawing,
+  cloneExternalLink,
   cloneStyle,
   createStyleTable,
   forEachCellInRange,
@@ -898,6 +899,11 @@ export function fromUniverWorkbook(
     ...(previous?.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships }),
+    // Links to other workbooks live in formulas the grid keeps as text: the link
+    // list and its cached values are the model's, not the snapshot's.
+    ...(previous?.externalLinks === undefined
+      ? {}
+      : { externalLinks: previous.externalLinks.map((link) => cloneExternalLink(link)) }),
   };
 }
 

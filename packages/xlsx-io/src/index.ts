@@ -70,6 +70,24 @@ export {
   workbookHasComments,
 } from './comments.js';
 
+export {
+  applyExternalLinks,
+  extractExternalLinks,
+  parseExternalLink,
+  serializeExternalLink,
+  serializeExternalLinkRelationships,
+  workbookHasExternalLinks,
+} from './external-links.js';
+
+export {
+  refreshExternalLinks,
+  resolveExternalTarget,
+  type ExternalLinkOutcome,
+  type ExternalLinkResolver,
+  type ExternalTarget,
+  type RefreshExternalLinksOptions,
+} from './external-refresh.js';
+
 export { applyTables, extractTables, parseTable, serializeTable, workbookHasTables } from './tables.js';
 
 export {

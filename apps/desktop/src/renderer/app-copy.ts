@@ -52,7 +52,8 @@ const FRENCH: AppCopy = {
       'Les tableaux structurés créés ici sont lus et réécrits ; ceux d’un autre outil sont conservés à l’identique.',
     comments:
       'Les notes créées ici sont lues et réécrites ; les commentaires d’un autre outil, fils de discussion compris, sont conservés à l’identique.',
-    externalLinks: 'Les liaisons vers d’autres classeurs sont conservées telles quelles.',
+    externalLinks:
+      'Les liaisons vers d’autres classeurs sont conservées avec leurs valeurs en cache ; elles ne sont actualisées que sur demande.',
     drawings:
       'Les formes simples créées ici sont lues et réécrites ; les autres formes et zones de texte sont conservées à l’identique.',
     conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
@@ -100,7 +101,8 @@ const ENGLISH: AppCopy = {
       'Structured tables created here are read and rewritten; those written by another tool are kept byte for byte.',
     comments:
       'Notes created here are read and rewritten; comments written by another tool, threaded ones included, are kept byte for byte.',
-    externalLinks: 'Links to other workbooks are kept as they are.',
+    externalLinks:
+      'Links to other workbooks are kept with their cached values; they are only refreshed on request.',
     drawings:
       'Simple shapes created here are read and rewritten; other shapes and text boxes are kept byte for byte.',
     conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',

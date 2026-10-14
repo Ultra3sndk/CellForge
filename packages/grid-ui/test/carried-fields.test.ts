@@ -20,6 +20,9 @@ import {
   createChart,
   createEmptyWorkbook,
   createComment,
+  addExternalLink,
+  createExternalLink,
+  setExternalCell,
   createImage,
   createShape,
   createPivotTable,
@@ -102,6 +105,7 @@ const WORKBOOK_FIELDS = [
   'preservedWorkbookRelationships',
   'preservedWorkbookNamespaces',
   'themePalette',
+  'externalLinks',
 ] as const;
 
 /**
@@ -191,6 +195,9 @@ function completeWorkbook(): WorkbookModel {
   workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
   workbook.preservedParts.set('xl/charts/chart1.xml', new TextEncoder().encode('<c:chartSpace/>'));
+  const link = createExternalLink({ target: 'source.xlsx', sheetNames: ['Feuil1'] });
+  setExternalCell(link, 'Feuil1', 'A1', 12);
+  addExternalLink(workbook, link);
   workbook.preservedContentTypes = '<Types/>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
   workbook.preservedWorkbookNamespaces = {

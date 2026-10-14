@@ -21,6 +21,7 @@ import { createStyleTable, internStyle } from './styles.js';
 import { cloneChart } from './charts.js';
 import { clonePivot } from './pivots.js';
 import { cloneTable } from './tables.js';
+import { cloneExternalLink } from './external-links.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
 import type {
@@ -602,6 +603,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     ...(workbook.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: workbook.preservedWorkbookRelationships.map((entry) => ({ ...entry })) }),
+    ...(workbook.externalLinks === undefined
+      ? {}
+      : { externalLinks: workbook.externalLinks.map((link) => cloneExternalLink(link)) }),
   };
 }
 

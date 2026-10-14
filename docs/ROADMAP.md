@@ -125,7 +125,31 @@ Les macros VBA restent exclues par décision.
       références de colonnes entières, noms définis, références structurées) ;
       `@` (intersection implicite) et `_xlfn.SINGLE` ; vérification dans Excel
       lui-même.
-- [ ] **Lot 8 — Liaisons vers d'autres classeurs** : lecture, mise à jour, conservation.
+- [x] **Lot 8 — Liaisons vers d'autres classeurs** : `ExternalLinkModel` sur
+      `WorkbookModel.externalLinks` (cible, noms de feuilles, cellules en cache typées,
+      noms définis du classeur lié). `packages/model/src/external-links.ts` :
+      `createExternalLink`, `addExternalLink`, `setExternalLinkTarget`,
+      `removeExternalLink` (les références deviennent `#REF!`, les liens suivants sont
+      renumérotés), `findExternalReferences` / `rewriteExternalReferences` (`[1]Feuil1!A1`,
+      `'[2]Deux mots'!A1:B2`, `[1]!Nom`, sans se laisser prendre par une chaîne ou une
+      référence structurée), `refreshExternalLink` (ne relit que les cellules que les
+      formules nomment, plus celles déjà en cache ; une formule qui n'est qu'une
+      référence reçoit la valeur). `packages/xlsx-io` : `xl/externalLinks/externalLinkN.xml`
+      + relation `externalLinkPath` + `<externalReferences>` à sa place du schéma, relus
+      par openpyxl (`verify_links.py`, dans les deux sens : un lien écrit par openpyxl est
+      remonté, actualisé, réécrit). Fidélité : tous les liens sont remontés ou aucun (une
+      formule désigne un lien par son rang) ; un lien non modifié est réécrit **tel que
+      le fichier le portait** (`ExternalLinkModel.source`, valable tant que l'empreinte
+      des champs ne change pas). `refreshExternalLinks(model, { resolve })` : l'hôte dit
+      comment aller chercher une cible (chemin local, `file:///`, relatif au classeur, URL),
+      une cible indisponible laisse le cache intact. Reste : branchement dans l'application
+      (commande « Modifier les liens » et lecture disque côté Electron — `resolve` n'a pas
+      encore d'implémentation hôte), recalcul des formules composées (seule la référence
+      seule est mise à jour ; Excel recalcule à l'ouverture, `fullCalcOnLoad`), prise en
+      charge des références de la grille Univer (`[1]Feuil1!A1` n'y est pas évalué), liens
+      DDE / OLE (restent recopiés), `refreshError` par feuille en lecture seule, cibles
+      relatives à d'autres systèmes (UNC), sécurité d'une actualisation automatique à
+      l'ouverture (désactivée : aucune lecture de fichier sans demande).
 - [ ] **Lot 9 — Solveur et valeur cible**.
 - [ ] **Lot 10 — Import type Power Query** : CSV, JSON, web, étapes simples.
 - [ ] **Lot 11 — Mise en page et impression** : aperçu, zone d'impression, en-têtes/pieds, export PDF.

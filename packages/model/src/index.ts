@@ -190,6 +190,27 @@ export {
 } from './tables.js';
 
 export {
+  addExternalLink,
+  cloneExternalLink,
+  compareCachedCells,
+  createExternalLink,
+  externalLinkFingerprint,
+  externalReferenceText,
+  findExternalReferences,
+  getExternalCell,
+  getExternalLink,
+  listExternalLinks,
+  nextExternalLinkId,
+  refreshExternalLink,
+  removeExternalLink,
+  rewriteExternalReferences,
+  setExternalCell,
+  setExternalLinkTarget,
+  type ExternalReference,
+  type ExternalRefreshResult,
+} from './external-links.js';
+
+export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
   type BorderEdgeModel,
@@ -209,6 +230,11 @@ export {
   type ChartType,
   type ChartView3DModel,
   type DateSystem,
+  type ExternalCellModel,
+  type ExternalCellType,
+  type ExternalDefinedNameModel,
+  type ExternalLinkModel,
+  type ExternalSheetCacheModel,
   type PivotAggregation,
   type PivotDataFieldModel,
   type PivotTableModel,

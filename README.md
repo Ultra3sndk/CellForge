@@ -34,7 +34,12 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > par des fonctions du modèle, et s'écrivent dans la partie dessin de la feuille,
 > à côté des graphiques ; tout dessin d'un autre outil (formes groupées,
 > connecteurs, SmartArt, images retouchées) reste recopié à l'octet près avec ses
-> médias. Les liaisons externes restent transportées telles quelles.
+> médias. Les **liaisons vers d'autres classeurs** (`[1]Feuil1!A1`) sont lues dans
+> `WorkbookModel.externalLinks` (cible, noms de feuilles, valeurs en cache) et
+> réécrites en `xl/externalLinks` ; on peut les repointer, les supprimer en
+> renumérotant les formules, et **actualiser leurs valeurs** quand le fichier cible
+> est disponible (`refreshExternalLinks`). Un lien que CellForge ne sait pas
+> régénérer (DDE, OLE) laisse tous les liens recopiés à l'octet près.
 > L'édition collaborative temps réel est **hors périmètre** (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 

@@ -23,6 +23,7 @@ import { write } from 'xlsx-format';
 import { applyCharts, workbookHasCharts } from './charts.js';
 import { applyPivots, workbookHasPivots } from './pivots.js';
 import { applyTables, workbookHasTables } from './tables.js';
+import { applyExternalLinks, workbookHasExternalLinks } from './external-links.js';
 import { applyComments, workbookHasComments } from './comments.js';
 import { applyDrawings, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
@@ -141,11 +142,13 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (workbookHasPivots(model)) output = applyPivots(output, model);
   if (workbookHasTables(model)) output = applyTables(output, model, report);
   if (workbookHasComments(model)) output = applyComments(output, model, report);
+  if (workbookHasExternalLinks(model)) output = applyExternalLinks(output, model, report);
   if (
     workbookHasCharts(model) ||
     workbookHasPivots(model) ||
     workbookHasTables(model) ||
     workbookHasComments(model) ||
+    workbookHasExternalLinks(model) ||
     workbookHasDrawings(model)
   ) {
     return output;

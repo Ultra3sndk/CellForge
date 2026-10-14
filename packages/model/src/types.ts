@@ -777,6 +777,59 @@ export interface PreservedRelationshipModel {
   external: boolean;
 }
 
+/** Value kinds an external link caches: number, string, boolean, error. */
+export type ExternalCellType = 'n' | 's' | 'b' | 'e';
+
+/** One cached cell of a linked workbook. */
+export interface ExternalCellModel {
+  /** Cell address in the linked sheet, such as `B2`. */
+  ref: string;
+  t: ExternalCellType;
+  /** Cached value; an error is its text (`#REF!`), a boolean is `true` or `false`. */
+  v: number | string | boolean;
+}
+
+/** The cached cells of one sheet of a linked workbook. */
+export interface ExternalSheetCacheModel {
+  /** Name of the sheet in the linked workbook. */
+  sheet: string;
+  cells: ExternalCellModel[];
+  /** Set when the last refresh of this sheet failed, as the file states it. */
+  refreshError?: boolean;
+}
+
+/** A name defined in the linked workbook, as `[1]!Name` reaches it. */
+export interface ExternalDefinedNameModel {
+  name: string;
+  refersTo?: string;
+  /** Index into {@link ExternalLinkModel.sheetNames} when the name is sheet-scoped. */
+  sheetId?: number;
+}
+
+/**
+ * A link to another workbook (`xl/externalLinks/externalLinkN.xml`).
+ *
+ * Formulas reach it as `[n]Sheet1!A1`, where `n` is the 1-based position of the
+ * link in {@link WorkbookModel.externalLinks}; the values Excel shows without
+ * opening the other file are the cached cells held here.
+ */
+export interface ExternalLinkModel {
+  /** Stable identity inside the open document. */
+  id: string;
+  /** Path or URL of the linked workbook, as the file states it (relative paths stay relative). */
+  target: string;
+  /** Every sheet name of the linked workbook, in order. */
+  sheetNames: string[];
+  /** Cached values, by sheet. */
+  cache: ExternalSheetCacheModel[];
+  definedNames?: ExternalDefinedNameModel[];
+  /**
+   * The part as the file carried it, written back untouched while the fields
+   * above still match `fingerprint`; once they change the part is regenerated.
+   */
+  source?: { xml: string; rels: string; fingerprint: string };
+}
+
 /** A whole workbook. */
 export interface WorkbookModel {
   /**
@@ -849,4 +902,12 @@ export interface WorkbookModel {
   preservedWorkbookNamespaces?: Record<string, string>;
   /** Relationships the workbook part declared, for the same reason. */
   preservedWorkbookRelationships?: PreservedRelationshipModel[];
+  /**
+   * Links to other workbooks, in the order `[1]`, `[2]`… name them in formulas.
+   *
+   * Lifted from the package only when every link is a plain workbook link this
+   * application can regenerate; otherwise all of them stay in the carried parts
+   * (their order is what the formulas refer to, so they are never split).
+   */
+  externalLinks?: ExternalLinkModel[];
 }
