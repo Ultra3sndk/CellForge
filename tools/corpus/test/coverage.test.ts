@@ -92,6 +92,9 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   tabColor: (sheet) => {
     sheet.tabColor = 'FF00FF00';
   },
+  pageSetup: (sheet) => {
+    sheet.pageSetup = { orientation: 'landscape', scale: 55 };
+  },
   defaultColWidth: (sheet) => {
     sheet.defaultColWidth = 15;
   },
@@ -289,6 +292,16 @@ function completeWorkbook(): WorkbookModel {
   ];
   first.autoFilter = parseRange('A1:D4')!;
   first.tabColor = 'FFFF0000';
+  first.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9,
+    scale: 80,
+    margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+    headerFooter: { oddHeader: '&CTitre', oddFooter: '&LPage &P sur &N' },
+    printGridlines: true,
+    rowBreaks: [20],
+    colBreaks: [4],
+  };
   first.defaultColWidth = 12.5;
   first.defaultRowHeight = 18;
   first.showGridLines = false;

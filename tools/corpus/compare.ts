@@ -288,6 +288,21 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     into.push({ where: where('tabColor'), detail: `${describe(left.tabColor)} became ${describe(right.tabColor)}` });
   }
 
+  // How the sheet prints, compared by meaning: keys in a fixed order, so a file that
+  // states the same attributes in another order is not reported as a change.
+  // A relationship id (`r:id` of the printer settings) is renumbered by the writer: its
+  // presence is compared, not its spelling — the relationship itself is compared elsewhere.
+  const stable = (value: unknown): string =>
+    JSON.stringify(value, (key, entry: unknown) => {
+      if (key === 'r:id') return '<relationship>';
+      return entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+        ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
+        : entry;
+    });
+  if (stable(left.pageSetup) !== stable(right.pageSetup)) {
+    into.push({ where: where('pageSetup'), detail: `${stable(left.pageSetup)} became ${stable(right.pageSetup)}` });
+  }
+
   const chartsOf = (sheet: SheetModel): string =>
     JSON.stringify(
       (sheet.charts ?? []).map((chart) => ({

@@ -212,7 +212,54 @@ Les macros VBA restent exclues par décision.
       colonnes calculées, de dates typées (une date CSV reste du texte), ni de chargement
       en tableau structuré ; une feuille renommée n'est pas suivie (le chargement suivant
       en créerait une) ; pas d'actualisation à l'ouverture, ni périodique.
-- [ ] **Lot 11 — Mise en page et impression** : aperçu, zone d'impression, en-têtes/pieds, export PDF.
+- [x] **Lot 11 — Mise en page et impression** : mise en page dans le modèle, pages
+      calculées pour l'aperçu, export PDF.
+      **Modèle** (`packages/model/src/print.ts`) : `SheetModel.pageSetup` (`PageSetupModel` :
+      orientation, code papier, échelle, ajustement `fitToPage` / `fitToWidth` /
+      `fitToHeight`, numéro de première page, ordre des pages, noir et blanc, brouillon,
+      marges en pouces, quadrillage, en-têtes de lignes et colonnes, centrage, en-têtes et
+      pieds, sauts manuels de ligne et de colonne). `setPageSetup` applique un correctif et
+      valide le **résultat entier** (échelle 10–400, marges, sauts strictement croissants,
+      255 caractères par texte) avant de toucher la feuille ; `applyMarginPreset`,
+      `insertPageBreak`, `removePageBreak`. La **zone d'impression** et les **titres à
+      répéter** restent des noms définis de la feuille (`_xlnm.Print_Area`,
+      `_xlnm.Print_Titles`), comme Excel les écrit : `getPrintArea` / `setPrintArea` /
+      `getPrintTitles` / `setPrintTitles`, et `renameSheet` les suit. `parseHeaderFooter` /
+      `renderHeaderFooter` résolvent `&P`, `&N`, `&A`, `&F`, `&D`, `&T`, `&&`, `&P+n` et
+      ignorent les codes de style ; `headerFooterFor` choisit première page, page paire ou
+      impaire. **Aperçu** (`print-layout.ts`) : `computePrintLayout(workbook, sheet)`
+      renvoie le papier, l'échelle retenue, et pour chaque page sa plage de cellules, ses
+      titres répétés, son numéro, son en-tête et son pied déjà résolus, plus des
+      avertissements nommés (feuille vide, papier inconnu, colonne ou ligne plus grande que
+      la page, ajustement impossible) ; l'ajustement cherche le plus grand pourcentage qui
+      tient, sans jamais agrandir ; les sauts manuels sont ignorés quand la feuille est
+      ajustée, comme dans Excel. **Fichier** (`packages/xlsx-io/src/page-setup.ts`) : les six
+      éléments `printOptions`, `pageMargins`, `pageSetup`, `headerFooter`, `rowBreaks`,
+      `colBreaks` et `pageSetUpPr` sont remontés dans le modèle **tout ou rien** (un seul
+      élément illisible laisse tout le groupe recopié tel quel), puis réécrits depuis lui,
+      dans l'ordre du schéma ; ce que le modèle n'a pas (résolution d'imprimante, copies,
+      relation `printerSettings`) est gardé par nom ; une relation d'imprimante absente est
+      retirée de `pageSetup` plutôt que de faire disparaître le papier et l'orientation.
+      Les écrivains qui énoncent des textes vides (`<evenHeader />`) ou 16383 pour un saut
+      de colonne (openpyxl) sont lus. **PDF** (`packages/xlsx-io/src/pdf.ts`) :
+      `workbookToPdf(model, { sheets, fileName, now })`, sans dépendance, isomorphe : une
+      page par page imprimée, taille du papier, échelle, titres répétés, en-têtes et pieds,
+      quadrillage, en-têtes de lignes et de colonnes, remplissages unis, cellules fusionnées,
+      alignement, retour à la ligne, gras, italique, souligné, taille et couleur ; un nombre
+      qui ne tient pas devient `####` comme à l'écran. Mesuré par
+      `packages/model/test/print.test.ts`, `packages/xlsx-io/test/page-setup.test.ts`,
+      `packages/xlsx-io/test/pdf.test.ts` (table de références croisées relue, flux
+      décompressés) et `tools/xlsx-verify/verify_print.py` (openpyxl relit la mise en page
+      écrite, relit celle d'un fichier qu'il a écrit après un aller-retour, et le moteur de
+      rendu de macOS ouvre le PDF). Reste : aucune boîte de dialogue de mise en page, aucun
+      panneau d'aperçu, aucune commande « Imprimer » ni « Exporter en PDF » dans Electron ;
+      le PDF n'emploie que Helvetica (aucune police du classeur), WinAnsi / Latin-1 seulement,
+      sans bordures, images, formes ni graphiques, et il écrit le texte mis en cache (le
+      format numérique n'est pas rappliqué) ; les coupures de page approchent celles d'Excel
+      sans les reproduire au pixel (les polices diffèrent) ; une cellule fusionnée qui
+      traverse une page est dessinée en partie ; en-têtes et pieds sans image ni style
+      (`legacyDrawingHF` reste recopié) ; un papier personnalisé retombe sur A4 ; la zone
+      d'impression ne suit pas les insertions de lignes ou de colonnes.
 
 ## Phase 0 — Socle ✅
 

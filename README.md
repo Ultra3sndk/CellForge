@@ -51,7 +51,14 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > changement de type, doublons) et **chargent le résultat dans une feuille**
 > (`refreshQuery`) ; leur définition est enregistrée dans le fichier (partie XML
 > personnalisée), à côté du `DataMashup` d'Excel qui, lui, reste recopié tel quel.
-> L'édition collaborative temps réel est **hors périmètre** (documentée seulement). Le tout est vérifié par openpyxl et le harnais
+> La **mise en page** (`SheetModel.pageSetup` : papier, orientation, échelle ou
+> ajustement en pages, marges, en-têtes et pieds, sauts de page ; zone d'impression et
+> titres à répéter dans les noms définis) est lue, éditable et réécrite à partir du
+> modèle ; `computePrintLayout` donne les pages d'une feuille (données d'aperçu) et
+> `workbookToPdf` en tire un **PDF** sans dépendance (Helvetica, texte, remplissages,
+> quadrillage), sans boîte de dialogue pour l'instant.
+> L'édition collaborative temps réel est **hors périmètre** (documentée seulement) et
+> les macros VBA restent exclues. Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »

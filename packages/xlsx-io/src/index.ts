@@ -156,3 +156,19 @@ export {
   type QueryRefreshResult,
   type WebFetcherOptions,
 } from './query-source.js';
+
+export {
+  PAGE_ELEMENTS,
+  liftPageSetup,
+  pageSetupFragments,
+  splitPageSetUpPr,
+  withPageSetUpPr,
+  type SheetPrFlags,
+} from './page-setup.js';
+
+export {
+  PdfExportError,
+  workbookToPdf,
+  type PdfExport,
+  type PdfExportOptions,
+} from './pdf.js';

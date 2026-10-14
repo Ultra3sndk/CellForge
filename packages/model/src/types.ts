@@ -426,6 +426,103 @@ export interface SheetModel {
    * pictures with effects) stays in the carried drawing and its media, unchanged.
    */
   drawings?: DrawingObjectModel[];
+  /**
+   * How the sheet prints: orientation, paper, scale, margins, headers and footers,
+   * manual page breaks.
+   *
+   * Lifted from `pageSetup`, `pageMargins`, `printOptions`, `headerFooter`,
+   * `rowBreaks` and `colBreaks` (and `pageSetUpPr` of `sheetPr`) when the file
+   * states them in a form this model can regenerate. The print area and the rows
+   * and columns repeated on every page are defined names (`_xlnm.Print_Area`,
+   * `_xlnm.Print_Titles`) and stay in {@link WorkbookModel.definedNames}, where
+   * `getPrintArea` and `getPrintTitles` read them.
+   */
+  pageSetup?: PageSetupModel;
+}
+
+/** Paper orientation. */
+export type PageOrientation = 'portrait' | 'landscape';
+
+/** Page margins in inches, as the file states them. */
+export interface PageMarginsModel {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  /** Distance from the top edge to the header. */
+  header: number;
+  /** Distance from the bottom edge to the footer. */
+  footer: number;
+}
+
+/**
+ * Headers and footers, in Excel's code language (`&L`, `&C`, `&R`, `&P`, `&N`,
+ * `&D`, `&F`, `&A`…). The text is kept as written: `parseHeaderFooter` and
+ * `renderHeaderFooter` read it.
+ */
+export interface HeaderFooterModel {
+  oddHeader?: string;
+  oddFooter?: string;
+  evenHeader?: string;
+  evenFooter?: string;
+  firstHeader?: string;
+  firstFooter?: string;
+  /** Even pages use `evenHeader` / `evenFooter`. */
+  differentOddEven?: boolean;
+  /** The first page uses `firstHeader` / `firstFooter`. */
+  differentFirst?: boolean;
+  scaleWithDoc?: boolean;
+  alignWithMargins?: boolean;
+}
+
+/** Order the pages of a sheet that spans several are numbered in. */
+export type PageOrder = 'downThenOver' | 'overThenDown';
+
+/** Page setup of one worksheet. Every field is optional: absent means the file did not state it. */
+export interface PageSetupModel {
+  orientation?: PageOrientation;
+  /** Excel paper size code (`1` Letter, `9` A4, `8` A3, `5` Legal…). */
+  paperSize?: number;
+  /** Percentage, 10 to 400. Ignored by Excel when `fitToPage` is on. */
+  scale?: number;
+  /** Fit the print to `fitToWidth` by `fitToHeight` pages (`pageSetUpPr` of `sheetPr`). */
+  fitToPage?: boolean;
+  /** Pages across; `0` is as many as needed. */
+  fitToWidth?: number;
+  /** Pages down; `0` is as many as needed. */
+  fitToHeight?: number;
+  /** Number of the first page. */
+  firstPageNumber?: number;
+  pageOrder?: PageOrder;
+  blackAndWhite?: boolean;
+  draft?: boolean;
+  margins?: PageMarginsModel;
+  /** Print the gridlines (`printOptions gridLines`). */
+  printGridlines?: boolean;
+  /** Print the row and column headings (`printOptions headings`). */
+  printHeadings?: boolean;
+  centerHorizontally?: boolean;
+  centerVertically?: boolean;
+  headerFooter?: HeaderFooterModel;
+  /**
+   * Manual page breaks before these 0-based rows, ascending: a break before row
+   * index 20 starts a page with the 21st row (Excel's `brk id="20"`).
+   */
+  rowBreaks?: number[];
+  /** Manual page breaks before these 0-based columns, ascending. */
+  colBreaks?: number[];
+  /**
+   * `autoPageBreaks="0"` of `pageSetUpPr`: whether Excel shows automatic breaks
+   * (`false` hides them).
+   */
+  autoPageBreaks?: boolean;
+  /**
+   * Attributes of `<pageSetup>` this model does not interpret (`horizontalDpi`,
+   * `verticalDpi`, `copies`, `paperWidth`, and `r:id` of the printer settings),
+   * written back as they were. The relationship an `r:id` names is carried with
+   * the sheet's other relationships.
+   */
+  preservedAttributes?: Record<string, string>;
 }
 
 /** Raster formats a picture can be embedded in. */

@@ -37,6 +37,7 @@ import {
   type DocumentPropsModel,
   type FillModel,
   type GradientFillModel,
+  type PageSetupModel,
   type PreservedRelationshipModel,
   type SelectionModel,
   type SplitPanesModel,
@@ -48,6 +49,13 @@ import {
 import { strFromU8, strToU8, zipSync } from 'fflate';
 
 import { ArchiveLimitError, safeUnzip } from './archive.js';
+import {
+  liftPageSetup,
+  pageSetupFragments,
+  splitPageSetUpPr,
+  withPageSetUpPr,
+  type SheetPrFlags,
+} from './page-setup.js';
 import {
   XML_PREFIX,
   assertXmlBudget,
@@ -98,6 +106,8 @@ export interface ArchivePatches {
   preserved?: WorkbookPreserved;
   /** Tab colours to write, from {@link tabColorPlan}. */
   tabColors?: WorkbookTabColors;
+  /** Whether each sheet is fitted to pages (`pageSetUpPr`), from {@link pageSetUpPrPlan}. */
+  pageSetUpPr?: WorkbookPageSetUpPr;
   /** Namespace declarations to state on the worksheet roots, from the model. */
   sheetNamespaces?: WorkbookSheetNamespaces;
   /** Style parts to restore, from {@link preservedStylesPlan}. */
@@ -1841,9 +1851,17 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
     // and once at the worksheet level. Excel does that on data bars, and the
     // corpus harness found it on three files.
     const carried: { name: string; fragment: string }[] = [];
+    let sheetPrFlags: SheetPrFlags = {};
     for (const name of PRESERVED_ELEMENTS) {
-      for (const fragment of childElements(xml, name)) {
-        if (!repeatsTabColor(fragment, name, sheet.tabColor)) carried.push({ name, fragment });
+      for (const original of childElements(xml, name)) {
+        // `pageSetUpPr` is a field of the page setup, not something the sheet carries.
+        let fragment: string | undefined = original;
+        if (name === 'sheetPr') {
+          const split = splitPageSetUpPr(original);
+          fragment = split.fragment;
+          sheetPrFlags = { ...sheetPrFlags, ...split.flags };
+        }
+        if (fragment !== undefined && !repeatsTabColor(fragment, name, sheet.tabColor)) carried.push({ name, fragment });
       }
     }
     for (const { name, fragment } of carried) {
@@ -1853,6 +1871,8 @@ export function mergeRawParts(model: WorkbookModel, bytes: Uint8Array): RawArchi
       if (fragments === undefined) sheet.preservedElements.set(name, [fragment]);
       else fragments.push(fragment);
     }
+    // How the sheet prints: lifted from what was just carried, all or nothing.
+    liftPageSetup(sheet, sheetPrFlags);
 
     // The dynamic-array marker lives in the cell metadata, not in the cell, and
     // the library resolves neither the `cm` reference nor the record it names.
@@ -2500,6 +2520,10 @@ export function preservedPlan(model: WorkbookModel): WorkbookPreserved {
       const fragments = (sheet.preservedElements.get(name) ?? []).filter((fragment) => fragment.trim() !== '');
       if (fragments.length > 0) entries.set(name, fragments);
     }
+    // What the page setup says replaces a carried element of the same name.
+    if (sheet.pageSetup !== undefined) {
+      for (const [name, fragments] of pageSetupFragments(sheet.pageSetup)) entries.set(name, fragments);
+    }
     if (entries.size > 0) plan.set(index, entries);
   });
   return plan;
@@ -2559,6 +2583,21 @@ function referencesOnlyRestoredIds(fragment: string, idMap: ReadonlyMap<string, 
   const references = [...fragment.matchAll(/\br:id="([^"]*)"/g)].map((match) => match[1]!);
   if (references.length === 0) return true;
   return references.every((id) => idMap?.has(id) === true);
+}
+
+/**
+ * Takes the printer-settings reference off a `pageSetup` whose relationship is gone.
+ *
+ * The reference is the one thing in `pageSetup` that points outside the part, and
+ * it only names the printer's own settings. Dropping the whole element for it
+ * would lose the paper, the orientation and the scale, which are what matter.
+ *
+ * @param fragment `pageSetup` element.
+ * @param idMap Original relationship id to written id.
+ * @returns The element, without an `r:id` that nothing answers.
+ */
+function withoutDanglingPrinterSettings(fragment: string, idMap: ReadonlyMap<string, string> | undefined): string {
+  return fragment.replace(/\s+r:id="([^"]*)"/, (match, id: string) => (idMap?.has(id) === true ? match : ''));
 }
 
 /**
@@ -2624,7 +2663,9 @@ function insertPreservedElements(
     if (fragments === undefined || fragments.length === 0) continue;
     // A file the library already states itself is left as it is.
     if (findElement(xml, name) !== undefined) continue;
-    const kept = fragments.filter((fragment) => referencesOnlyRestoredIds(fragment, idMap));
+    const kept = fragments
+      .map((fragment) => (name === 'pageSetup' ? withoutDanglingPrinterSettings(fragment, idMap) : fragment))
+      .filter((fragment) => referencesOnlyRestoredIds(fragment, idMap));
     if (kept.length === 0) continue;
     const at = insertionPoint(xml, name, sequence);
     byPosition.set(at, [
@@ -2779,6 +2820,52 @@ function applyTabColors(
       const at = opening.index + opening[0].length;
       updated = `${xml.slice(0, at)}<sheetPr>${tabColor}</sheetPr>${xml.slice(at)}`;
     }
+    if (updated === xml) continue;
+    archive[partName] = strToU8(updated);
+    patched = true;
+  }
+  return patched;
+}
+
+/** Page setups whose `sheetPr` facts (fit to page, automatic breaks) must be written, by sheet index. */
+export type WorkbookPageSetUpPr = Map<number, PageSetupModel>;
+
+/**
+ * Collects the sheets whose page setup states `pageSetUpPr`.
+ *
+ * @param model Workbook about to be written.
+ * @returns The plan, empty when no sheet states it.
+ */
+export function pageSetUpPrPlan(model: WorkbookModel): WorkbookPageSetUpPr {
+  const plan: WorkbookPageSetUpPr = new Map();
+  model.sheets.forEach((sheet, index) => {
+    const setup = sheet.pageSetup;
+    if (setup !== undefined && (setup.fitToPage !== undefined || setup.autoPageBreaks !== undefined)) plan.set(index, setup);
+  });
+  return plan;
+}
+
+/**
+ * Writes `pageSetUpPr` into the worksheets that state it.
+ *
+ * @param archive Decompressed archive, edited in place.
+ * @param plan Page setups to write, from {@link pageSetUpPrPlan}.
+ * @param partPaths Worksheet part of each sheet, in workbook order.
+ * @returns `true` when the archive was changed.
+ */
+function applyPageSetUpPr(
+  archive: Record<string, Uint8Array>,
+  plan: WorkbookPageSetUpPr,
+  partPaths: readonly (string | undefined)[],
+): boolean {
+  let patched = false;
+  for (const [sheetIndex, setup] of plan) {
+    const partName = partPaths[sheetIndex];
+    if (partName === undefined) continue;
+    const part = archive[partName];
+    if (part === undefined) continue;
+    const xml = strFromU8(part);
+    const updated = withPageSetUpPr(xml, setup);
     if (updated === xml) continue;
     archive[partName] = strToU8(updated);
     patched = true;
@@ -3603,6 +3690,8 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
   const hasPreserved = preserved !== undefined && preserved.size > 0;
   const tabColors = patches.tabColors;
   const hasTabColors = tabColors !== undefined && tabColors.size > 0;
+  const pageSetUpPr = patches.pageSetUpPr;
+  const hasPageSetUpPr = pageSetUpPr !== undefined && pageSetUpPr.size > 0;
   const sheetNamespaces = patches.sheetNamespaces;
   const preservedStyles = patches.preservedStyles;
   const hasPreservedStyles = preservedStyles !== undefined && preservedStyles.size > 0;
@@ -3618,6 +3707,7 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
     !hasStructure &&
     !hasPreserved &&
     !hasTabColors &&
+    !hasPageSetUpPr &&
     !hasPreservedStyles &&
     !hasPreservedParts &&
     !(sheetNamespaces !== undefined && sheetNamespaces.size > 0) &&
@@ -3651,6 +3741,7 @@ export function patchWorkbookArchive(bytes: Uint8Array, patches: ArchivePatches)
   if (hasPreserved) changed = applyPreserved(archive, preserved, partPaths, relationships) || changed;
   if (hasRelationships) changed = applyRelationships(archive, relationships, partPaths) || changed;
   if (hasTabColors) changed = applyTabColors(archive, tabColors, partPaths) || changed;
+  if (hasPageSetUpPr) changed = applyPageSetUpPr(archive, pageSetUpPr, partPaths) || changed;
   if (sheetNamespaces !== undefined && sheetNamespaces.size > 0) {
     changed = applySheetNamespaces(archive, sheetNamespaces, partPaths) || changed;
   }

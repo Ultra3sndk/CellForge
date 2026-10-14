@@ -39,6 +39,7 @@ import {
   preservedStylesPlan,
   relationshipsPlan,
   styleExtrasPlan,
+  pageSetUpPrPlan,
   sheetNamespacePlan,
   tabColorPlan,
   workbookPartsPlan,
@@ -112,6 +113,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   const structure = structurePlan(model);
   const preserved = preservedPlan(model);
   const tabColors = tabColorPlan(model);
+  const pageSetUpPr = pageSetUpPrPlan(model);
   const sheetNamespaces = sheetNamespacePlan(model);
   const preservedStyles = preservedStylesPlan(model);
   const relationships = relationshipsPlan(model);
@@ -122,6 +124,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
     structure,
     preserved,
     tabColors,
+    ...(pageSetUpPr.size === 0 ? {} : { pageSetUpPr }),
     ...(sheetNamespaces.size === 0 ? {} : { sheetNamespaces }),
     preservedStyles,
     preservedParts: model.preservedParts,

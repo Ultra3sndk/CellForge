@@ -67,6 +67,7 @@ const SHEET_FIELDS = [
   'preservedRelationships',
   'autoFilter',
   'tabColor',
+  'pageSetup',
   'defaultColWidth',
   'defaultRowHeight',
   'showGridLines',
@@ -146,6 +147,16 @@ function completeWorkbook(): WorkbookModel {
   first.preservedRelationships = [{ element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/drawing1.xml', external: false }];
   first.autoFilter = parseRange('A1:D4')!;
   first.tabColor = 'FFFF0000';
+  first.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+    headerFooter: { oddFooter: '&CPage &P' },
+    rowBreaks: [20],
+  };
   first.defaultColWidth = 12.5;
   first.defaultRowHeight = 18;
   first.showGridLines = false;

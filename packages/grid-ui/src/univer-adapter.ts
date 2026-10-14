@@ -29,6 +29,7 @@ import {
   cloneChart,
   cloneDrawing,
   cloneExternalLink,
+  clonePageSetup,
   cloneQuery,
   cloneStyle,
   createStyleTable,
@@ -573,6 +574,8 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   if (source.selections !== undefined) {
     target.selections = source.selections.map((selection) => ({ ...selection }));
   }
+  // How the sheet prints is not drawn by the grid either.
+  if (source.pageSetup !== undefined) target.pageSetup = clonePageSetup(source.pageSetup);
   // A split view is not a frozen pane — it is a divider the user dragged — and no
   // grid shown by this application draws one. It is kept rather than dropped.
   if (source.splitPanes !== undefined) target.splitPanes = { ...source.splitPanes };

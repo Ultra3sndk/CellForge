@@ -22,6 +22,7 @@ import { cloneChart } from './charts.js';
 import { clonePivot } from './pivots.js';
 import { cloneTable } from './tables.js';
 import { cloneExternalLink } from './external-links.js';
+import { clonePageSetup, retargetPrintNames } from './print.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
 import type {
@@ -267,6 +268,8 @@ export function renameSheet(workbook: WorkbookModel, id: string, name: string): 
   const clash = sheetByName(workbook, name);
   if (clash !== undefined && clash.id !== id) throw new Error(`A worksheet is already named "${name}"`);
   sheet.name = name;
+  // A sheet's print area and titles name it in their formulas.
+  retargetPrintNames(workbook, sheet);
 }
 
 /**
@@ -571,6 +574,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     if (sheet.drawings !== undefined) {
       copy.drawings = sheet.drawings.map((drawing) => cloneDrawing(drawing));
     }
+    if (sheet.pageSetup !== undefined) copy.pageSetup = clonePageSetup(sheet.pageSetup);
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
       if (cell.l !== undefined) cellCopy.l = { ...cell.l };
