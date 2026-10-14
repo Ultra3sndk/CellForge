@@ -40,6 +40,11 @@ fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est p
 > renumérotant les formules, et **actualiser leurs valeurs** quand le fichier cible
 > est disponible (`refreshExternalLinks`). Un lien que CellForge ne sait pas
 > régénérer (DDE, OLE) laisse tous les liens recopiés à l'octet près.
+> `packages/engine` porte aussi la **valeur cible** (`goalSeek`,
+> `goalSeekWorkbook` : Newton puis bissection, borné, qui dit « pas de racine » plutôt que
+> d'inventer) et un **solveur** (`solveWorkbook` : simplexe en deux phases avec variables
+> entières par séparation-évaluation pour un modèle mesuré linéaire, recherche non
+> linéaire locale sinon) ; ce sont des fonctions, sans boîte de dialogue pour l'instant.
 > L'édition collaborative temps réel est **hors périmètre** (documentée seulement). Le tout est vérifié par openpyxl et le harnais
 > LibreOffice. Voir `docs/ROADMAP.md`.
 

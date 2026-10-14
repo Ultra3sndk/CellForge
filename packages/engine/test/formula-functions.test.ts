@@ -446,3 +446,18 @@ describe('the other functions', () => {
     expect(value('undefinedname')).toBe('#NAME?');
   });
 });
+
+describe('SUMPRODUCT', () => {
+  it('multiplies arrays cell by cell and adds', () => {
+    expect(value('SUMPRODUCT(D1:E2,D1:E2)')).toBe(1 + 4 + 9 + 16);
+    expect(value('SUMPRODUCT(D1:E1,D2:E2)')).toBe(1 * 3 + 2 * 4);
+    expect(value('SUMPRODUCT(D1:E2)')).toBe(10);
+  });
+
+  it('counts text as zero, refuses arrays of another shape and passes errors through', () => {
+    expect(value('SUMPRODUCT(A1:A2,B1:B2)')).toBe(0);
+    expect(value('SUMPRODUCT(D1:E1,D1:D2)')).toBe('#VALUE!');
+    expect(value('SUMPRODUCT(D1:E1,D1:E1/0)')).toBe('#DIV/0!');
+    expect(value('SUMPRODUCT()')).toBe('#VALUE!');
+  });
+});

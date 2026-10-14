@@ -134,6 +134,26 @@ register('SUM', (args) => {
   const numbers = collectNumbers(args);
   return isError(numbers) ? numbers : numbers.reduce((total, n) => total + n, 0);
 });
+register('SUMPRODUCT', (args) => {
+  // Arrays of one shape multiplied cell by cell and added; anything that is not a number counts as zero.
+  const shapes = args.map((arg) => (arg === undefined || isLambda(arg) ? undefined : toRows(arg)));
+  if (shapes.length === 0 || shapes.some((rows) => rows === undefined)) return error('#VALUE!');
+  const first = shapes[0]!;
+  if (shapes.some((rows) => rows!.length !== first.length || widthOf(rows!) !== widthOf(first))) return error('#VALUE!');
+  let total = 0;
+  for (let row = 0; row < first.length; row += 1) {
+    for (let column = 0; column < widthOf(first); column += 1) {
+      let product = 1;
+      for (const rows of shapes) {
+        const item = rows![row]![column];
+        if (isError(item)) return item;
+        product *= typeof item === 'number' ? item : 0;
+      }
+      total += product;
+    }
+  }
+  return total;
+});
 register('AVERAGE', (args) => {
   const numbers = collectNumbers(args);
   if (isError(numbers)) return numbers;

@@ -150,7 +150,34 @@ Les macros VBA restent exclues par décision.
       DDE / OLE (restent recopiés), `refreshError` par feuille en lecture seule, cibles
       relatives à d'autres systèmes (UNC), sécurité d'une actualisation automatique à
       l'ouverture (désactivée : aucune lecture de fichier sans demande).
-- [ ] **Lot 9 — Solveur et valeur cible**.
+- [x] **Lot 9 — Solveur et valeur cible** : `packages/engine/src/solver/`, sans état
+      ni dépendance autre que le modèle.
+      **Valeur cible** — `goalSeek(f, { target, guess, min, max, method })` : Newton
+      (pente par différence centrée, bornée à l'intervalle permis), puis, si Newton
+      s'écarte, recherche d'un changement de signe autour de l'hypothèse et bissection ;
+      résultat `converged` / `reason` (`no-root`, `max-evaluations`, `invalid-function`),
+      jamais une approximation présentée comme une réponse. `goalSeekWorkbook(workbook,
+      { target, value, changing })` l'applique à un classeur : copie privée, recalcul par
+      `FormulaEngine`, écriture de la réponse seulement avec `apply` et seulement si elle
+      converge (les dépendantes sont recalculées).
+      **Solveur** — `solveLinearProgram` (simplexe en deux phases, règle de Bland qui ne
+      boucle pas, bornes, variables libres, `<=` `>=` `=`, entières et binaires par
+      séparation-évaluation) et `solveNonlinear` (Lagrangien augmenté sur Nelder–Mead,
+      sans dérivées, multi-départs déterministes : optimum **local**). `solveWorkbook` lit
+      un modèle `{ objectif, max | min | valeur, variables, contraintes, entier | binaire }`
+      sur des cellules, **mesure** s'il est linéaire (origine, vecteurs unités, quelques points
+      de contrôle) et choisit le simplexe (exact) ou la recherche non linéaire ; le résultat
+      dit laquelle a tourné, l'état de chaque contrainte (écart) et ne touche le classeur
+      qu'avec `apply`. `FormulaEngine` gagne `SUMPRODUCT`, qu'un modèle linéaire utilise
+      presque toujours. Mesuré par `goal-seek.test.ts`, `solver.test.ts` et
+      `formula-functions.test.ts`. Reste : boîtes de dialogue « Valeur cible » et « Solveur »
+      dans le bureau (aucune commande de menu n'appelle encore ces fonctions), sauvegarde
+      d'un modèle de Solveur dans le classeur (Excel le range dans des noms `solver_*`),
+      GRG / évolutionnaire d'Excel (la recherche non linéaire est plus lente et moins
+      robuste), entiers avec modèle non linéaire, rapports de sensibilité et de limites,
+      rapidité sur un gros classeur (chaque évaluation recalcule tout le classeur),
+      fonctions que `FormulaEngine` ne connaît pas encore (une cellule en `#NAME?` rend le
+      modèle inutilisable) — la grille Univer n'est pas utilisée pour chercher.
 - [ ] **Lot 10 — Import type Power Query** : CSV, JSON, web, étapes simples.
 - [ ] **Lot 11 — Mise en page et impression** : aperçu, zone d'impression, en-têtes/pieds, export PDF.
 
@@ -250,7 +277,7 @@ La couche OOXML maison, qui lève les limites de `xlsx-format` :
       *modèle construit → modèle relu* de la matrice qui l'a nommé, en montrant
       huit attributs de volet là où deux attributs de vue étaient attendus.
 
-Sortie : un classeur de référence contenant ces fonctions survit à trois
+Sortie : un classeur de référence contenant ces fonctions survit à quelques
 aller-retours consécutifs sans dérive. La condition est tenue pour les styles
 (`style-extras.test.ts`), les regroupements (`grouping.test.ts`) et les éléments
 conservés tels quels (`preserved-parts.test.ts`).
@@ -912,7 +939,7 @@ est ouvert. L'écrivain ne peut pas recopier ce qu'on ne lui a pas donné.
       Au passage, deux filets qui ne servaient à rien : le typecheck ne couvrait
       **pas `tools/`**, donc le filet de compilation du corpus ne s'exécutait
       nulle part — il tourne maintenant, et il a immédiatement exigé une décision
-      pour chaque champ ajouté ; et l'audit lui-même a d'abord signalé trois
+      pour chaque champ ajouté ; et l'audit lui-même a d'abord signalé quelques
       fichiers pour un `..` non normalisé et deux refus d'openpyxl qui venaient
       d'openpyxl, pas de nous — il compare désormais avec l'original.
 

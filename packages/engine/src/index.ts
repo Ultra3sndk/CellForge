@@ -50,3 +50,5 @@ export {
 } from './formula/calculator.js';
 
 export { FormulaSyntaxError, parseFormula, type Node as FormulaNode } from './formula/parser.js';
+
+export * from './solver/index.js';
