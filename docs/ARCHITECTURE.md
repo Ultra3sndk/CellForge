@@ -236,3 +236,23 @@ pas une réussite.
 Deux étapes d'optimisation restent prévues : réduire les locales importées
 d'Univer, et sortir `xlsx-io` et le recalcul dans un worker pour que le rendu ne
 se bloque pas sur un gros fichier.
+
+## Schéma d'ensemble (Mermaid)
+
+> Section ajoutée le 13 nov 2026 lors de l'audit de documentation ; elle reprend les couches et processus décrits plus haut.
+
+```mermaid
+flowchart LR
+  subgraph Desktop["@cellforge/desktop (Electron 44)"]
+    MAIN["main (ESM)<br/>fenêtre, menus, dialogues, writeFileAtomic,<br/>recovery/ toutes les 20 s"] <-->|IPC window.cellforge| PRE["preload (CJS, sandboxé)"]
+    PRE <--> REN["renderer (sandboxé)<br/>React + Univer"]
+  end
+  REN --> GRID["@cellforge/grid-ui<br/>grille Univer, barre de formule, i18n fr/en"]
+  REN --> IO["@cellforge/xlsx-io<br/>readWorkbook / writeWorkbook, CSV,<br/>rapport de compatibilité, couche OOXML maison"]
+  REN --> ENG["@cellforge/engine<br/>IEnginePort, worker, FormulaEngine"]
+  IO --> MODEL["@cellforge/model<br/>WorkbookModel (source de vérité)"]
+  GRID <-->|toUniverWorkbook / fromUniverWorkbook| MODEL
+  IO <--> XLSX[".xlsx / .csv sur disque (via main)"]
+  MAIN --> UD["userData : preferences.json, recovery/"]
+  TOOLS["tools/ : xlsx-verify (openpyxl), corpus, libreoffice, excel"] -.->|vérifient| IO
+```
