@@ -3,7 +3,7 @@
  */
 
 import type { ChartModel, SheetModel, WorkbookModel } from '@cellforge/model';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { resolveChartData } from './chart-data.js';
 import { anchorFromBox, chartBox, type ChartBox } from './chart-layout.js';
@@ -39,35 +39,39 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
   const charts = props.sheet.charts ?? [];
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [drag, setDrag] = useState<DragState | undefined>(undefined);
+  const dragRef = useRef<DragState | undefined>(undefined);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const dragging = drag !== undefined;
 
-  const commitBox = useCallback(
-    (chartId: string, box: ChartBox) => {
-      const next = charts.map((chart) =>
-        chart.id === chartId ? { ...chart, anchor: anchorFromBox(props.sheet, box) } : chart,
-      );
-      props.onChange(next);
-    },
-    [charts, props],
-  );
+  const commitBox = useCallback((chartId: string, box: ChartBox) => {
+    const currentProps = propsRef.current;
+    const currentCharts = currentProps.sheet.charts ?? [];
+    const next = currentCharts.map((chart) =>
+      chart.id === chartId ? { ...chart, anchor: anchorFromBox(currentProps.sheet, box) } : chart,
+    );
+    currentProps.onChange(next);
+  }, []);
 
   useEffect(() => {
-    if (drag === undefined) return;
+    if (!dragging) return;
     const onMove = (event: MouseEvent): void => {
-      setDrag((current) =>
-        current === undefined
-          ? undefined
-          : { ...current, currentX: event.clientX, currentY: event.clientY },
-      );
+      const current = dragRef.current;
+      if (current === undefined) return;
+      const next: DragState = { ...current, currentX: event.clientX, currentY: event.clientY };
+      dragRef.current = next;
+      setDrag(next);
     };
     const onUp = (event: MouseEvent): void => {
-      setDrag((current) => {
-        if (current === undefined) return undefined;
-        commitBox(
-          current.id,
-          draggedBox(current.origin, current.mode, current.startX, current.startY, event.clientX, event.clientY),
-        );
-        return undefined;
-      });
+      const current = dragRef.current;
+      dragRef.current = undefined;
+      setDrag(undefined);
+      if (current === undefined) return;
+      if (event.clientX === current.startX && event.clientY === current.startY) return;
+      commitBox(
+        current.id,
+        draggedBox(current.origin, current.mode, current.startX, current.startY, event.clientX, event.clientY),
+      );
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -75,7 +79,7 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [commitBox, drag]);
+  }, [commitBox, dragging]);
 
   if (charts.length === 0) return null;
 
@@ -98,7 +102,7 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
               event.preventDefault();
               event.stopPropagation();
               setSelectedId(chart.id);
-              setDrag({
+              const nextDrag: DragState = {
                 id: chart.id,
                 mode: 'move',
                 startX: event.clientX,
@@ -106,7 +110,9 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
                 origin: base,
                 currentX: event.clientX,
                 currentY: event.clientY,
-              });
+              };
+              dragRef.current = nextDrag;
+              setDrag(nextDrag);
             }}
             onDoubleClick={(event) => {
               event.preventDefault();
@@ -123,7 +129,7 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
                 onMouseDown={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  setDrag({
+                  const nextDrag: DragState = {
                     id: chart.id,
                     mode: 'resize',
                     startX: event.clientX,
@@ -131,7 +137,9 @@ export function ChartLayer(props: ChartLayerProps): ReactElement | null {
                     origin: base,
                     currentX: event.clientX,
                     currentY: event.clientY,
-                  });
+                  };
+                  dragRef.current = nextDrag;
+                  setDrag(nextDrag);
                 }}
               />
             ) : null}

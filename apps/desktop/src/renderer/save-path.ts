@@ -55,3 +55,23 @@ export function suggestedWorkbookName(documentName: string): string {
     ? documentName.replace(WORKBOOK_EXTENSIONS, '.xlsx')
     : `${documentName}.xlsx`;
 }
+
+/**
+ * Builds the CSV file name offered when exporting the active sheet.
+ *
+ * @param documentName Name of the document, extension included.
+ * @returns That name with any workbook extension replaced by `.csv`.
+ */
+export function suggestedCsvName(documentName: string): string {
+  return `${documentName.replace(WORKBOOK_EXTENSIONS, '')}.csv`;
+}
+
+/**
+ * Builds the PDF file name offered when exporting the active sheet.
+ *
+ * @param documentName Name of the document, extension included.
+ * @returns That name with any workbook extension replaced by `.pdf`.
+ */
+export function suggestedPdfName(documentName: string): string {
+  return `${documentName.replace(WORKBOOK_EXTENSIONS, '')}.pdf`;
+}

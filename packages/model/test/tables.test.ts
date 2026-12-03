@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  MAX_ROW_INDEX,
   addTable,
   cloneWorkbook,
   createEmptyWorkbook,
@@ -17,8 +18,11 @@ import {
   renameTable,
   resizeTable,
   resolveStructuredReference,
+  setCell,
   setCellValue,
+  setFormula,
   setTableTotals,
+  syncTableCells,
   tableAt,
   tableRows,
   uniqueColumnNames,
@@ -48,13 +52,24 @@ describe('table names', () => {
     }
   });
 
-  it('picks the next free name and skips defined names', () => {
+  it('picks the next free name, skips defined names, avoids A1 addresses, and respects the 255-char limit', () => {
     const { workbook, sheet } = sampleWorkbook();
     expect(uniqueTableName(workbook)).toBe('Table1');
     insertTable(workbook, sheet, { range: 'A1:B4' });
     expect(uniqueTableName(workbook)).toBe('Table2');
     workbook.definedNames.push({ name: 'Table2', refersTo: 'Data!$A$1' });
     expect(uniqueTableName(workbook)).toBe('Table3');
+
+    workbook.definedNames.push({ name: 'Q', refersTo: 'Data!$A$1' });
+    const qNext = uniqueTableName(workbook, 'Q');
+    expect(isValidTableName(qNext)).toBe(true);
+    expect(qNext).toBe('Q_2');
+
+    const longName = 'T'.repeat(255);
+    workbook.definedNames.push({ name: longName, refersTo: 'Data!$A$1' });
+    const longNext = uniqueTableName(workbook, longName);
+    expect(longNext.length).toBeLessThanOrEqual(255);
+    expect(isValidTableName(longNext)).toBe(true);
   });
 
   it('makes column names unique the way Excel does', () => {
@@ -113,44 +128,95 @@ describe('createTable', () => {
     expect(sheet.cells.get('A5')).toMatchObject({ t: 's', v: 'Total' });
     expect(sheet.cells.get('B5')?.f).toBe('SUBTOTAL(109,B2:B4)');
     expect(tableRows(table)).toEqual({ header: 0, dataStart: 1, dataEnd: 3, totals: 4 });
+
+    // Explicit 'none' on column 0 suppresses the default 'Total' label.
+    const second = createEmptyWorkbook({ firstSheetName: 'S' });
+    const s = second.sheets[0]!;
+    setCellValue(s, 'A1', 'Region');
+    setCellValue(s, 'B1', 'Sales');
+    setCellValue(s, 'A2', 'East');
+    setCellValue(s, 'B2', 10);
+    const quiet = insertTable(second, s, { range: 'A1:B3', totalsRow: true, totals: { Region: 'none' } });
+    expect(quiet.columns[0]!.totalsRowLabel).toBeUndefined();
+    expect(s.cells.has('A3')).toBe(false);
   });
 });
 
 describe('table edits', () => {
-  it('toggles the totals row, refusing to overwrite what is below', () => {
+  it('toggles the totals row, checks bounds/overlaps/merges, respects none on col 0, and preserves z/l', () => {
     const { workbook, sheet } = sampleWorkbook();
     const table = insertTable(workbook, sheet, { range: 'A1:B4' });
     setCellValue(sheet, 'A5', 'occupé');
     expect(() => setTableTotals(sheet, table, true)).toThrow(/not empty/);
     setCellValue(sheet, 'A5', null);
-    setTableTotals(sheet, table, true, { Sales: 'average' });
+
+    // Rejects overlap with a merge or another table below.
+    sheet.merges.push(parseRange('A5:B5')!);
+    expect(() => setTableTotals(sheet, table, true)).toThrow(/merged/);
+    sheet.merges.pop();
+
+    const below = createTable(workbook, sheet, { range: 'A5:B6', name: 'Below' });
+    sheet.tables!.push(below);
+    expect(() => setTableTotals(sheet, table, true)).toThrow(/overlaps table Below/);
+    sheet.tables!.pop();
+
+    setTableTotals(sheet, table, true, { Region: 'none', Sales: 'average' });
     expect(table.ref).toBe('A1:B5');
+    expect(table.columns[0]!.totalsRowLabel).toBeUndefined();
     expect(sheet.cells.get('B5')?.f).toBe('SUBTOTAL(101,B2:B4)');
+
+    // Preserves z and l when syncing, and cleans SUBTOTAL when switching back to 'none'.
+    setCell(sheet, 'B5', { t: 'n', f: 'SUBTOTAL(101,B2:B4)', s: 2, z: '0.00', l: { target: 'https://example.com' } });
+    table.columns[1]!.totalsRowFunction = 'none';
+    syncTableCells(sheet, table);
+    expect(sheet.cells.get('B5')).toEqual({ t: 'z', s: 2, z: '0.00', l: { target: 'https://example.com' } });
+
     setTableTotals(sheet, table, false);
     expect(table.ref).toBe('A1:B4');
     expect(sheet.cells.has('B5')).toBe(false);
     expect(table.columns.some((column) => column.totalsRowFunction !== undefined)).toBe(false);
+
+    // Refuses extending totals row beyond MAX_ROW_INDEX.
+    const bottomWb = createEmptyWorkbook();
+    const bottomSheet = bottomWb.sheets[0]!;
+    const bottomTable = insertTable(bottomWb, bottomSheet, {
+      range: { start: { row: MAX_ROW_INDEX - 1, col: 0 }, end: { row: MAX_ROW_INDEX, col: 1 } },
+    });
+    expect(() => setTableTotals(bottomSheet, bottomTable, true)).toThrow(/row limit/);
   });
 
-  it('resizes from the top-left corner and names new columns', () => {
+  it('resizes from the top-left corner, rejects inverted corners and merges, and names new columns', () => {
     const { workbook, sheet } = sampleWorkbook();
     const table = insertTable(workbook, sheet, { range: 'A1:B4' });
     setCellValue(sheet, 'C1', 'Cost');
     resizeTable(sheet, table, 'C6');
     expect(table.ref).toBe('A1:C6');
     expect(table.columns.map((column) => column.name)).toEqual(['Region', 'Sales', 'Cost']);
+    sheet.merges.push(parseRange('D1:D2')!);
+    expect(() => resizeTable(sheet, table, 'D6')).toThrow(/merged/);
+    sheet.merges.pop();
     resizeTable(sheet, table, 'A3');
     expect(table.columns).toHaveLength(1);
     expect(() => resizeTable(sheet, table, 'A1')).toThrow(/no data row/);
+
+    // Rejects a corner that precedes the table's top-left cell.
+    const offset = insertTable(workbook, sheet, { range: 'C3:D5', name: 'Offset' });
+    expect(() => resizeTable(sheet, offset, 'B2')).toThrow(/precede/);
+    expect(() => resizeTable(sheet, offset, 'D2')).toThrow(/precede/);
+    expect(() => resizeTable(sheet, offset, 'B5')).toThrow(/precede/);
   });
 
-  it('finds, renames, updates and removes a table', () => {
+  it('finds, renames (updating structured references), updates and removes a table', () => {
     const { workbook, sheet } = sampleWorkbook();
     const table = insertTable(workbook, sheet, { range: 'A1:B4', name: 'Ventes' });
+    setFormula(sheet, 'D1', 'SUM(Ventes[Sales])+SUM(ventes[[#Headers],[Sales]])+"Ventes[Sales]"');
+    workbook.definedNames.push({ name: 'TotalVentes', refersTo: 'SUM(Ventes[Sales])' });
     expect(tableAt(sheet, 'B3')).toBe(table);
     expect(tableAt(sheet, 'D3')).toBeUndefined();
     renameTable(workbook, table, 'Chiffres');
     expect(sheet.tables?.[0]?.name).toBe('Chiffres');
+    expect(sheet.cells.get('D1')?.f).toBe('SUM(Chiffres[Sales])+SUM(Chiffres[[#Headers],[Sales]])+"Ventes[Sales]"');
+    expect(workbook.definedNames[0]?.refersTo).toBe('SUM(Chiffres[Sales])');
     expect(() => renameTable(workbook, table, '1x')).toThrow();
     const edited = { ...table, columns: [{ name: 'Zone' }, { name: 'Sales' }] };
     expect(updateTable(sheet, edited)).toBe(true);
@@ -196,8 +262,17 @@ describe('structured references', () => {
     expect(resolveStructuredReference(workbook, 'Ventes[[#Totals],[Sales]]')).toBe('Data!$B$5');
     expect(resolveStructuredReference(workbook, 'Ventes[#All]')).toBe('Data!$A$1:$B$5');
     expect(resolveStructuredReference(workbook, 'Ventes[#Data]')).toBe('Data!$A$2:$B$4');
+    expect(resolveStructuredReference(workbook, 'Ventes[]')).toBe('Data!$A$2:$B$4');
     expect(resolveStructuredReference(workbook, 'Ventes[[Region]:[Sales]]')).toBe('Data!$A$2:$B$4');
+    expect(resolveStructuredReference(workbook, 'Ventes[[Region] : [Sales]]')).toBe('Data!$A$2:$B$4');
+    expect(resolveStructuredReference(workbook, 'Ventes[[#Headers], [Sales]]')).toBe('Data!$B$1');
     expect(resolveStructuredReference(workbook, 'Ventes[[#Headers],[#Data],[Sales]]')).toBe('Data!$B$1:$B$4');
+    expect(resolveStructuredReference(workbook, 'Ventes[[#Headers],[#Totals]]')).toBeUndefined();
+    expect(resolveStructuredReference(workbook, 'Ventes[[#Headers],[#Totals],[Sales]]')).toBeUndefined();
+    expect(resolveStructuredReference(workbook, 'Ventes[#Inconnue]')).toBeUndefined();
+    expect(resolveStructuredReference(workbook, 'Ventes[[#Headers]:[Sales]]')).toBeUndefined();
+    expect(resolveStructuredReference(workbook, 'Ventes[[Region]:[Sales]:[Sales]]')).toBeUndefined();
+    expect(resolveStructuredReference(workbook, 'Ventes[[Region],[Sales]]')).toBeUndefined();
     expect(resolveStructuredReference(workbook, 'Ventes[Inconnue]')).toBeUndefined();
     expect(resolveStructuredReference(workbook, 'Rien[Sales]')).toBeUndefined();
   });
@@ -226,5 +301,20 @@ describe('structured references', () => {
     expect(expandStructuredReferences(workbook, "'Ventes'!A1+Ventes[Inconnue]")).toBe("'Ventes'!A1+Ventes[Inconnue]");
     expect(expandStructuredReferences(workbook, '[1]Feuil1!A1')).toBe('[1]Feuil1!A1');
     expect(expandStructuredReferences(workbook, '[@Sales]*2', { sheet, row: 1, col: 1 })).toBe('Data!$B$2*2');
+    expect(expandStructuredReferences(workbook, '=SUM(Data!Ventes[Sales])')).toBe('=SUM(Data!$B$2:$B$4)');
+    expect(expandStructuredReferences(workbook, '=SUM([1]Data!Ventes[Sales])')).toBe('=SUM([1]Data!Ventes[Sales])');
+
+    // A table with a column named "1" must not corrupt `[1]Sheet1!A1` or `[1]!Name`.
+    const numericColWb = createEmptyWorkbook({ firstSheetName: 'S' });
+    const numSheet = numericColWb.sheets[0]!;
+    setCellValue(numSheet, 'A1', '1');
+    setCellValue(numSheet, 'A2', 42);
+    insertTable(numericColWb, numSheet, { range: 'A1:A2', name: 'T' });
+    expect(expandStructuredReferences(numericColWb, '=SUM([1]Sheet1!A1)', { sheet: numSheet, row: 1, col: 0 })).toBe(
+      '=SUM([1]Sheet1!A1)',
+    );
+    expect(expandStructuredReferences(numericColWb, '=[1]!TaxRate', { sheet: numSheet, row: 1, col: 0 })).toBe(
+      '=[1]!TaxRate',
+    );
   });
 });

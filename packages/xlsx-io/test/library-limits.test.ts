@@ -30,21 +30,6 @@ import { readWorkbook, writeWorkbook } from '@cellforge/xlsx-io';
 
 import { partOf, withPart } from './support/archive.js';
 
-/**
- * Builds a file holding two rows of values.
- *
- * @returns The content of the file.
- */
-async function twoRows(): Promise<Uint8Array> {
-  const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
-  const sheet = workbook.sheets[0]!;
-  setCellValue(sheet, 'A1', 'premier');
-  setCellValue(sheet, 'B1', 1);
-  setCellValue(sheet, 'A2', 'second');
-  setCellValue(sheet, 'B2', 2);
-  return writeWorkbook(workbook);
-}
-
 describe('a row written in its short form', () => {
   it('is read as a row, not as the row it was glued to', async () => {
     const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });

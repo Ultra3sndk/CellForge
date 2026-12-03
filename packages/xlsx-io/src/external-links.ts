@@ -26,7 +26,7 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { safeUnzip } from './archive.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 import {
   addRelationship,
   ensureContentType,
@@ -43,7 +43,7 @@ import {
   stripContentType,
 } from './package-parts.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
-import { attributeOf, childElement, childElements, decodeText, findElement } from './xml-text.js';
+import { assertXmlBudget, attributeOf, childElement, childElements, decodeText, findElement } from './xml-text.js';
 
 const REL_EXTERNAL_LINK = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink';
 const REL_EXTERNAL_LINK_PATH = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath';
@@ -149,6 +149,8 @@ export function serializeExternalLinkRelationships(link: ExternalLinkModel): str
  * @returns The link, or `undefined` when this is not a plain workbook link.
  */
 export function parseExternalLink(xml: string, relationshipsXml: string): ExternalLinkModel | undefined {
+  assertXmlBudget(xml, 'externalLink');
+  assertXmlBudget(relationshipsXml, 'externalLink.rels');
   const root = findElement(xml, 'externalLink');
   const book = findElement(xml, 'externalBook');
   if (root === undefined || book === undefined) return undefined;
@@ -174,18 +176,24 @@ export function parseExternalLink(xml: string, relationshipsXml: string): Extern
     const name = attributeOf(element, 'name');
     if (name === undefined) return undefined;
     const refersTo = attributeOf(element, 'refersTo');
-    const sheetId = attributeOf(element, 'sheetId');
+    const rawSheetId = attributeOf(element, 'sheetId');
+    const parsedSheetId =
+      rawSheetId !== undefined && rawSheetId.trim() !== '' && Number.isInteger(Number(rawSheetId)) && Number(rawSheetId) >= 0
+        ? Number(rawSheetId)
+        : undefined;
     definedNames.push({
       name: decodeText(name),
       ...(refersTo === undefined ? {} : { refersTo: decodeText(refersTo) }),
-      ...(sheetId === undefined || !Number.isInteger(Number(sheetId)) ? {} : { sheetId: Number(sheetId) }),
+      ...(parsedSheetId === undefined ? {} : { sheetId: parsedSheetId }),
     });
   }
 
   const cache: ExternalSheetCacheModel[] = [];
   const dataSet = findElement(book.body, 'sheetDataSet');
   for (const sheetData of dataSet === undefined ? [] : childElements(dataSet.body, 'sheetData')) {
-    const sheetId = Number(attributeOf(sheetData, 'sheetId'));
+    const rawSheetId = attributeOf(sheetData, 'sheetId');
+    if (rawSheetId === undefined || rawSheetId.trim() === '') return undefined;
+    const sheetId = Number(rawSheetId);
     const sheet = sheetNames[sheetId];
     if (!Number.isInteger(sheetId) || sheet === undefined) return undefined;
     const cells: ExternalCellModel[] = [];
@@ -194,10 +202,11 @@ export function parseExternalLink(xml: string, relationshipsXml: string): Extern
       if (cell === 'invalid') return undefined;
       if (cell !== undefined) cells.push(cell);
     }
+    const refreshError = attributeOf(sheetData, 'refreshError');
     cache.push({
       sheet,
       cells,
-      ...(attributeOf(sheetData, 'refreshError') === '1' ? { refreshError: true } : {}),
+      ...(refreshError === '1' || refreshError === 'true' ? { refreshError: true } : {}),
     });
   }
 
@@ -291,25 +300,28 @@ export function extractExternalLinks(model: WorkbookModel): void {
 }
 
 /**
- * Writes the modelled links into a package after the hybrid patches.
+ * Writes the modelled links directly into an already-decompressed archive map.
  *
- * @param bytes Package produced by the hybrid writer.
+ * @param archive Decompressed package, edited in place.
  * @param model Workbook owning the links.
  * @param report Report receiving a degradation when the package already names links of its own.
- * @returns The package with the link parts attached.
+ * @returns `true` when the archive was modified.
  */
-export function applyExternalLinks(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
+export function applyExternalLinksArchive(
+  archive: Record<string, Uint8Array>,
+  model: WorkbookModel,
+  report?: CompatibilityReport,
+): boolean {
   const links = model.externalLinks ?? [];
-  if (links.length === 0) return bytes;
-  const archive = safeUnzip(bytes);
+  if (links.length === 0) return false;
   const workbookPart = archive['xl/workbook.xml'];
-  if (workbookPart === undefined) return bytes;
+  if (workbookPart === undefined) return false;
   let workbookXml = strFromU8(workbookPart);
 
   // Two lists would be two numberings of `[1]`: refuse rather than guess which wins.
   if (/<(?:\w+:)?externalReferences\b/.test(workbookXml)) {
     if (report !== undefined) reportDegradation(report, 'externalLinks');
-    return bytes;
+    return false;
   }
 
   let index = nextIndex(Object.keys(archive), LINK_PART);
@@ -331,12 +343,33 @@ export function applyExternalLinks(bytes: Uint8Array, model: WorkbookModel, repo
   const anchor = findElement(workbookXml, 'functionGroups') ?? findElement(workbookXml, 'sheets');
   if (anchor === undefined) {
     if (report !== undefined) reportDegradation(report, 'externalLinks');
-    return bytes;
+    return false;
   }
   workbookXml = workbookXml.slice(0, anchor.end) + fragment + workbookXml.slice(anchor.end);
   if (!/<(?:\w+:)?workbook\b[^>]*\bxmlns:r=/.test(workbookXml)) {
     workbookXml = workbookXml.replace(/<(\w+:)?workbook\b/, `<$1workbook xmlns:r="${NS_R}"`);
   }
   archive['xl/workbook.xml'] = strToU8(workbookXml);
-  return zipSync(archive, { level: 6 });
+  return true;
+}
+
+/**
+ * Writes the modelled links into a package after the hybrid patches.
+ *
+ * @param bytes Package produced by the hybrid writer.
+ * @param model Workbook owning the links.
+ * @param report Report receiving a degradation when the package already names links of its own.
+ * @returns The package with the link parts attached.
+ */
+export function applyExternalLinks(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
+  if (!workbookHasExternalLinks(model)) return bytes;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    if (report !== undefined) reportDegradation(report, 'externalLinks');
+    return bytes;
+  }
+  return applyExternalLinksArchive(archive, model, report) ? zipSync(archive, { level: 6 }) : bytes;
 }

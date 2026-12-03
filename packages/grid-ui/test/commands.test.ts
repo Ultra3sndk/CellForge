@@ -19,8 +19,24 @@ describe('editsDocument', () => {
 
   it('does not count scrolling or switching sheets as an edit', () => {
     expect(editsDocument('sheet.operation.scroll-to-cell')).toBe(false);
+    expect(editsDocument('sheet.operation.scroll-to-range')).toBe(false);
+    expect(editsDocument('sheet.operation.set-scroll')).toBe(false);
+    expect(editsDocument('sheet.command.scroll-view')).toBe(false);
+    expect(editsDocument('sheet.command.scroll-view-reset')).toBe(false);
+    expect(editsDocument('sheet.command.set-scroll-relative')).toBe(false);
+    expect(editsDocument('sheet.command.scroll-to-cell')).toBe(false);
     expect(editsDocument('sheet.operation.set-worksheet-active')).toBe(false);
     expect(editsDocument('sheet.command.set-worksheet-activate')).toBe(false);
+  });
+
+  it('does not count navigation, select-all, copy, or opening the editor as an edit', () => {
+    expect(editsDocument('sheet.command.move-selection')).toBe(false);
+    expect(editsDocument('sheet.command.move-selection-enter-tab')).toBe(false);
+    expect(editsDocument('sheet.command.expand-selection')).toBe(false);
+    expect(editsDocument('sheet.command.select-all')).toBe(false);
+    expect(editsDocument('sheet.command.copy')).toBe(false);
+    expect(editsDocument('sheet.operation.set-cell-edit-visible')).toBe(false);
+    expect(editsDocument('sheet.operation.set-activate-cell-edit')).toBe(false);
   });
 
   it('counts writing a value, a style or a formula as an edit', () => {

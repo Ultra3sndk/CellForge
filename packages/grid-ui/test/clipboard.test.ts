@@ -35,6 +35,19 @@ describe('tab-separated paste', () => {
   it('reads an empty payload as nothing to paste', () => {
     expect(parseClipboardText('')).toEqual([]);
   });
+
+  it('keeps mid-field quotes in unquoted TSV fields without merging subsequent rows', () => {
+    expect(parseClipboardText('Ecran 24"\t100\nLigne 2\t200')).toEqual([
+      [{ value: 'Ecran 24"' }, { value: 100 }],
+      [{ value: 'Ligne 2' }, { value: 200 }],
+    ]);
+  });
+
+  it('parses TRUE and FALSE booleans in TSV', () => {
+    expect(parseClipboardText('TRUE\tFALSE\ttrue')).toEqual([
+      [{ value: true }, { value: false }, { value: 'true' }],
+    ]);
+  });
 });
 
 describe('html paste', () => {
@@ -102,6 +115,53 @@ describe('copy', () => {
     expect(tableFromClipboard({ html: serializeClipboardHtml(rows) })).toEqual([
       [{ value: 'Poste' }, { value: 'Montant' }],
       [{ value: 'Loyer' }, { value: 1250.5 }],
+    ]);
+  });
+
+  it('handles out-of-range numeric entities, surrogates and malformed decimal entities without throwing', () => {
+    const html = '<table><tr><td>&#9999999;</td><td>&#xD800;</td><td>&#12a;</td><td>&#x41;</td></tr></table>';
+    expect(parseClipboardHtml(html)).toEqual([
+      [{ value: '&#9999999;' }, { value: '&#xD800;' }, { value: '&#12a;' }, { value: 'A' }],
+    ]);
+  });
+
+  it('decodes HTML entities inside x:fmla attributes', () => {
+    const html = '<table><tr><td x:fmla="=IF(A1&gt;0,&quot;ok&quot;,&quot;no&quot;)">ok</td></tr></table>';
+    expect(parseClipboardHtml(html)).toEqual([
+      [{ value: 'ok', formula: '=IF(A1>0,"ok","no")' }],
+    ]);
+  });
+
+  it('parses English thousands separators and keeps x:str numeric strings intact', () => {
+    const html =
+      '<table><tr><td x:num>1,250.5</td><td x:num>1,250,000</td><td x:str>00123</td></tr></table>';
+    expect(parseClipboardHtml(html)).toEqual([
+      [{ value: 1250.5 }, { value: 1250000 }, { value: '00123' }],
+    ]);
+  });
+
+  it('preserves line breaks including trailing newlines and round-trips formulas and booleans via HTML', () => {
+    const html = serializeClipboardHtml(
+      [
+        ['ligne1\nligne2\n', '00123', true, 15],
+      ],
+      [[undefined, undefined, undefined, '=IF(A1>0,15,0)']],
+    );
+    expect(html).toContain('ligne1<br>ligne2<br>');
+    expect(html).toContain('x:str');
+    expect(html).toContain('x:fmla="=IF(A1&gt;0,15,0)"');
+
+    expect(parseClipboardHtml(html)).toEqual([
+      [
+        { value: 'ligne1\nligne2\n' },
+        { value: '00123' },
+        { value: true },
+        { value: 15, formula: '=IF(A1>0,15,0)' },
+      ],
+    ]);
+    // A wrapping paragraph tag still does not invent a trailing newline.
+    expect(parseClipboardHtml('<table><tr><td><p>un</p><p>deux</p></td></tr></table>')).toEqual([
+      [{ value: 'un\ndeux' }],
     ]);
   });
 });

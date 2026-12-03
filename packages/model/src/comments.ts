@@ -56,12 +56,23 @@ function canonicalRef(ref: string): string {
   return toCellKey(parsed);
 }
 
+function assertCommentSize(width: number | undefined, height: number | undefined): void {
+  for (const [name, value] of [
+    ['width', width],
+    ['height', height],
+  ] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
+      throw new Error(`A comment ${name} must be a positive number of points`);
+    }
+  }
+}
+
 /**
  * Builds a note ready to add to a sheet.
  *
  * @param options Cell, text, and optional author, visibility and box size.
  * @returns The new comment model.
- * @throws Error when the cell address is invalid.
+ * @throws Error when the cell address or box size is invalid.
  */
 export function createComment(options: {
   ref: string;
@@ -71,11 +82,7 @@ export function createComment(options: {
   width?: number;
   height?: number;
 }): CommentModel {
-  for (const [name, value] of [['width', options.width], ['height', options.height]] as const) {
-    if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
-      throw new Error(`A comment ${name} must be a positive number of points`);
-    }
-  }
+  assertCommentSize(options.width, options.height);
   return {
     id: nextCommentId(),
     ref: canonicalRef(options.ref),
@@ -121,9 +128,12 @@ export function listComments(sheet: SheetModel): CommentModel[] {
  * @throws Error when the cell already has a note; use {@link setComment} to replace it.
  */
 export function addComment(sheet: SheetModel, comment: CommentModel): void {
-  if (getComment(sheet, comment.ref) !== undefined) {
-    throw new Error(`Cell ${comment.ref} already has a comment`);
+  assertCommentSize(comment.width, comment.height);
+  const key = canonicalRef(comment.ref);
+  if (sheet.comments?.some((entry) => entry.ref === key)) {
+    throw new Error(`Cell ${key} already has a comment`);
   }
+  comment.ref = key;
   if (sheet.comments === undefined) sheet.comments = [];
   sheet.comments.push(comment);
 }
@@ -149,6 +159,7 @@ export function setComment(
     addComment(sheet, created);
     return created;
   }
+  assertCommentSize(options.width, options.height);
   existing.text = normalizeText(text);
   if (options.author !== undefined) {
     if (options.author === '') delete existing.author;
@@ -169,17 +180,21 @@ export function setComment(
  * @param sheet Worksheet to edit.
  * @param comment Note that replaces the one with the same id.
  * @returns `true` when a note was replaced.
- * @throws Error when the new cell already holds another note.
+ * @throws Error when the new cell already holds another note or the box size is invalid.
  */
 export function updateComment(sheet: SheetModel, comment: CommentModel): boolean {
   if (sheet.comments === undefined) return false;
   const index = sheet.comments.findIndex((entry) => entry.id === comment.id);
   if (index < 0) return false;
+  assertCommentSize(comment.width, comment.height);
   const key = canonicalRef(comment.ref);
   if (sheet.comments.some((entry) => entry.id !== comment.id && entry.ref === key)) {
     throw new Error(`Cell ${key} already has a comment`);
   }
-  sheet.comments[index] = { ...comment, ref: key, text: normalizeText(comment.text) };
+  const next: CommentModel = { ...comment, ref: key, text: normalizeText(comment.text) };
+  if (next.author === '') delete next.author;
+  if (next.visible !== true) delete next.visible;
+  sheet.comments[index] = next;
   return true;
 }
 

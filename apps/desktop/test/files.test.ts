@@ -136,6 +136,18 @@ describe('writeFileAtomic', () => {
     expect(isFirst || isSecond).toBe(true);
     expect(await temporaryFiles(directory)).toEqual([]);
   });
+
+  it('removes the temporary file when handle.writeFile fails after opening it', async () => {
+    // Passing a non-buffer makes `open(temporary, 'w')` succeed and `handle.writeFile`
+    // throw, exercising the same cleanup path as a mid-write ENOSPC failure.
+    const target = path.join(directory, 'echoue.xlsx');
+    await writeFileAtomic(target, new TextEncoder().encode('intact'));
+
+    await expect(writeFileAtomic(target, null as unknown as Uint8Array)).rejects.toThrow();
+
+    expect(await textOf(target)).toBe('intact');
+    expect(await temporaryFiles(directory)).toEqual([]);
+  });
 });
 
 describe('readFileBytes', () => {
@@ -158,6 +170,14 @@ describe('readFileBytes', () => {
 
   it('fails on a file that is not there rather than returning nothing', async () => {
     await expect(readFileBytes(path.join(directory, 'absent.xlsx'))).rejects.toThrow();
+  });
+
+  it('enforces an optional maxBytes ceiling', async () => {
+    const target = path.join(directory, 'borne.bin');
+    await writeFile(target, new Uint8Array(64).fill(0x41));
+
+    expect((await readFileBytes(target, 64)).byteLength).toBe(64);
+    await expect(readFileBytes(target, 63)).rejects.toThrow(/exceeds/i);
   });
 });
 
@@ -217,6 +237,34 @@ describe('text files', () => {
     const target = path.join(directory, 'vide.csv');
     await writeFile(target, '');
     expect(await readTextFile(target)).toBe('');
+  });
+
+  it('decodes UTF-16LE and UTF-16BE files with their BOM stripped', async () => {
+    const sample = 'nom;ville\néàü;Zürich';
+    const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(sample, 'utf16le')]);
+    const lePath = path.join(directory, 'unicode-le.csv');
+    await writeFile(lePath, utf16le);
+    expect(await readTextFile(lePath)).toBe(sample);
+
+    // Swap each 16-bit code unit to build the big-endian representation.
+    const bodyBe = Buffer.from(sample, 'utf16le');
+    for (let i = 0; i < bodyBe.length; i += 2) {
+      const low = bodyBe[i]!;
+      bodyBe[i] = bodyBe[i + 1]!;
+      bodyBe[i + 1] = low;
+    }
+    const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), bodyBe]);
+    const bePath = path.join(directory, 'unicode-be.csv');
+    await writeFile(bePath, utf16be);
+    expect(await readTextFile(bePath)).toBe(sample);
+  });
+
+  it('enforces an optional maxBytes ceiling when reading text', async () => {
+    const target = path.join(directory, 'grand.csv');
+    await writeFile(target, 'a;b\n'.repeat(20), 'utf8');
+
+    expect(await readTextFile(target, 80)).toHaveLength(80);
+    await expect(readTextFile(target, 79)).rejects.toThrow(/exceeds/i);
   });
 });
 

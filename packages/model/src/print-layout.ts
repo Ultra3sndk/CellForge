@@ -37,17 +37,20 @@ const POINTS_PER_PIXEL = 0.75;
 /** Smallest and largest scale Excel accepts. */
 const MIN_SCALE = 10;
 
-/** Width of a column in points, hidden columns being zero. */
+/** Width of a column in points, hidden or non-positive columns being zero. */
 export function columnWidthPoints(sheet: SheetModel, column: number): number {
   if (sheet.hiddenCols.has(column)) return 0;
   const characters = sheet.colWidths.get(column) ?? sheet.defaultColWidth;
-  return Math.round(characters * CHARACTER_PIXELS + PADDING_PIXELS) * POINTS_PER_PIXEL;
+  if (!Number.isFinite(characters) || characters <= 0) return 0;
+  return Math.max(0, Math.round(characters * CHARACTER_PIXELS + PADDING_PIXELS) * POINTS_PER_PIXEL);
 }
 
-/** Height of a row in points, hidden rows being zero. */
+/** Height of a row in points, hidden or non-positive rows being zero. */
 export function rowHeightPoints(sheet: SheetModel, row: number): number {
   if (sheet.hiddenRows.has(row)) return 0;
-  return sheet.rowHeights.get(row) ?? sheet.defaultRowHeight;
+  const height = sheet.rowHeights.get(row) ?? sheet.defaultRowHeight;
+  if (!Number.isFinite(height) || height <= 0) return 0;
+  return height;
 }
 
 /** Something a preview can warn about. */
@@ -156,27 +159,35 @@ function cut(
 }
 
 /**
- * Clamps a print area to the cells that hold something.
+ * Clamps a print area to the cells that hold something, and drops unbounded
+ * whole-row / whole-column areas when the sheet has no used cells at all.
  *
  * Whole-row and whole-column areas run to the edge of the sheet; printing
- * 16,384 columns of nothing is not what anyone asked for.
+ * 1,048,576 rows or 16,384 columns of nothing would stall layout and export.
  *
  * @param area Area as the file states it.
- * @param used Used range of the sheet.
- * @returns The area limited to the used range along the axes it spans completely.
+ * @param used Used range of the sheet, or `undefined` on an empty sheet.
+ * @returns The bounded area, or `undefined` when nothing in it can be printed.
  */
-function clampToUsed(area: CellRange, used: CellRange): CellRange {
+function resolvePrintArea(area: CellRange, used: CellRange | undefined): CellRange | undefined {
   const normalized = normalizeRange(area);
-  const allColumns = normalized.start.col === 0 && normalized.end.col === MAX_COLUMN_INDEX;
-  const allRows = normalized.start.row === 0 && normalized.end.row === MAX_ROW_INDEX;
+  const spansMaxRows = normalized.end.row === MAX_ROW_INDEX;
+  const spansMaxCols = normalized.end.col === MAX_COLUMN_INDEX;
+  if (used === undefined) {
+    if (spansMaxRows || spansMaxCols) return undefined;
+    return normalized;
+  }
+  const endRow = spansMaxRows ? used.end.row : normalized.end.row;
+  const endCol = spansMaxCols ? used.end.col : normalized.end.col;
+  if (endRow < normalized.start.row || endCol < normalized.start.col) return undefined;
   return {
     start: {
       row: normalized.start.row,
       col: normalized.start.col,
     },
     end: {
-      row: allRows ? used.end.row : normalized.end.row,
-      col: allColumns ? used.end.col : normalized.end.col,
+      row: endRow,
+      col: endCol,
     },
   };
 }
@@ -201,13 +212,13 @@ export function computePrintLayout(workbook: WorkbookModel, sheet: SheetModel, o
   const used = getUsedRange(sheet);
   const printArea = getPrintArea(workbook, sheet);
   const areas: CellRange[] =
-    printArea !== undefined && used !== undefined
-      ? printArea.map((area) => clampToUsed(area, used))
-      : printArea !== undefined
-        ? printArea.map((area) => normalizeRange(area))
-        : used !== undefined
-          ? [used]
-          : [];
+    printArea !== undefined
+      ? printArea
+          .map((area) => resolvePrintArea(area, used))
+          .filter((area): area is CellRange => area !== undefined)
+      : used !== undefined
+        ? [used]
+        : [];
   if (areas.length === 0) warnings.push({ code: 'emptySheet', message: 'There is nothing to print.' });
 
   const titles = getPrintTitles(workbook, sheet);

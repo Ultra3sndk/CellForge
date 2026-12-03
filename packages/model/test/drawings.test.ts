@@ -54,29 +54,68 @@ describe('sniffImage', () => {
     expect(sniffImage(gif)).toEqual({ format: 'gif', width: 320, height: 240 });
   });
 
-  it('recognizes a BMP, with a top-down (negative) height', () => {
-    const bmp = new Uint8Array(30);
+  it('recognizes a BMP (BITMAPINFOHEADER with negative height and BITMAPCOREHEADER)', () => {
+    const bmp = new Uint8Array(54);
     bmp.set([0x42, 0x4d]);
     const view = new DataView(bmp.buffer);
+    view.setUint32(14, 40, true);
     view.setInt32(18, 100, true);
     view.setInt32(22, -50, true);
     expect(sniffImage(bmp)).toEqual({ format: 'bmp', width: 100, height: 50 });
+
+    // OS/2 BITMAPCOREHEADER (DIB size 12).
+    const core = new Uint8Array(26);
+    core.set([0x42, 0x4d]);
+    const coreView = new DataView(core.buffer);
+    coreView.setUint32(14, 12, true);
+    coreView.setUint16(18, 32, true);
+    coreView.setUint16(20, 16, true);
+    expect(sniffImage(core)).toEqual({ format: 'bmp', width: 32, height: 16 });
+
+    // Invalid DIB header size or truncated BITMAPINFOHEADER is rejected.
+    const badBmp = new Uint8Array(30);
+    badBmp.set([0x42, 0x4d]);
+    new DataView(badBmp.buffer).setUint32(14, 40, true);
+    expect(sniffImage(badBmp)).toBeUndefined();
   });
 
-  it('recognizes a JPEG by walking to its frame header', () => {
+  it('recognizes a JPEG by walking to its frame header and rejects malformed/truncated streams', () => {
     const jpeg = Uint8Array.from([
       0xff, 0xd8, // SOI
       0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, // APP0 with a 2-byte body
       0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x20, 0x00, 0x40, 0x01, 0x01, 0x11, 0x00, // SOF0: 64 × 32
     ]);
     expect(sniffImage(jpeg)).toEqual({ format: 'jpeg', width: 64, height: 32 });
+
+    // EOI or SOS before SOF must stop scanning and return undefined.
+    const sosBeforeSof = Uint8Array.from([
+      0xff, 0xd8,
+      0xff, 0xda, 0x00, 0x02,
+      0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x20, 0x00, 0x40, 0x01, 0x01, 0x11, 0x00,
+    ]);
+    expect(sniffImage(sosBeforeSof)).toBeUndefined();
+
+    const eoiBeforeSof = Uint8Array.from([
+      0xff, 0xd8,
+      0xff, 0xd9,
+      0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x20, 0x00, 0x40, 0x01, 0x01, 0x11, 0x00,
+    ]);
+    expect(sniffImage(eoiBeforeSof)).toBeUndefined();
+
+    // SOF with length < 7 or truncated payload is rejected.
+    const shortSof = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08, 0x00, 0x20]);
+    expect(sniffImage(shortSof)).toBeUndefined();
+    expect(sniffImage(jpeg.slice(0, jpeg.length - 1))).toBeUndefined();
   });
 
-  it('refuses anything else, and truncated files', () => {
+  it('refuses anything else, non-IHDR PNGs, and truncated files', () => {
     expect(sniffImage(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeUndefined();
     expect(sniffImage(PNG_1X1.slice(0, 20))).toBeUndefined();
     expect(sniffImage(new Uint8Array())).toBeUndefined();
     expect(sniffImage(pngHeader(0, 5))).toBeUndefined();
+    const badChunk = pngHeader(10, 10);
+    badChunk[12] = 0x58; // XHDR instead of IHDR
+    expect(sniffImage(badChunk)).toBeUndefined();
   });
 });
 
@@ -100,10 +139,12 @@ describe('createImage', () => {
     expect(image.anchor.ext!.cy).toBe(Math.round(MAX_INSERTED_IMAGE_SIDE / 4));
   });
 
-  it('derives the other side from one given side', () => {
+  it('derives the other side from one given side, rounding before bounds checking', () => {
     const { sheet } = sheetOf();
     const image = createImage(sheet, { data: pngHeader(200, 100), at: 'A1', width: 1_000_000 });
     expect(image.anchor.ext).toEqual({ cx: 1_000_000, cy: 500_000 });
+    const thin = createImage(sheet, { data: pngHeader(200, 100), at: 'A1', width: 1 });
+    expect(thin.anchor.ext).toEqual({ cx: 1, cy: 1 });
   });
 
   it('refuses unsupported content, a bad cell and a bad size', () => {
@@ -165,15 +206,24 @@ describe('editing', () => {
     const shape = createShape(sheet, { preset: 'rect', at: 'A1' });
     expect(() => addDrawing(sheet, { ...shape, kind: 'image' })).toThrow(/picture needs/);
     expect(() => addDrawing(sheet, { ...shape, anchor: { kind: 'twoCell', from: shape.anchor.from } })).toThrow(/two-cell/);
+    expect(() => addDrawing(sheet, { ...shape, name: '' })).toThrow(/non-empty name/);
+    expect(() => addDrawing(sheet, { ...shape, shape: { preset: 'cloud' as never } })).toThrow(/Unsupported shape/);
+    expect(() => addDrawing(sheet, { ...shape, shape: { preset: 'rect', fill: 'nope' } })).toThrow(/Invalid colour/);
+    expect(() =>
+      addDrawing(sheet, { ...shape, anchor: { ...shape.anchor, from: { col: 0, row: 0, colOff: Number.NaN, rowOff: 0 } } }),
+    ).toThrow(/finite/);
   });
 
-  it('moves a one-cell object', () => {
+  it('moves a one-cell object and rejects invalid offsets', () => {
     const { sheet } = sheetOf();
     const shape = createShape(sheet, { preset: 'rect', at: 'A1' });
     addDrawing(sheet, shape);
     expect(moveDrawing(sheet, shape.id, { col: 3, row: 5, colOff: 100, rowOff: 50 })).toBe(true);
     expect(shape.anchor.from).toEqual({ col: 3, row: 5, colOff: 100, rowOff: 50 });
     expect(shape.anchor.ext).toEqual({ cx: 1_828_800, cy: 914_400 });
+    expect(() => moveDrawing(sheet, shape.id, { col: 3, row: 5, colOff: Number.NaN })).toThrow(/finite/);
+    expect(() => moveDrawing(sheet, shape.id, { col: 3, row: 5, rowOff: Number.POSITIVE_INFINITY })).toThrow(/finite/);
+    expect(() => moveDrawing(sheet, shape.id, { col: 3, row: 5, colOff: -1 })).toThrow(/non-negative/);
     expect(moveDrawing(sheet, 'absent', 'A1')).toBe(false);
   });
 
@@ -217,7 +267,11 @@ describe('editing', () => {
     expect(shape.shape).not.toHaveProperty('text');
     restyleDrawing(sheet, picture.id, { description: '' });
     expect(picture).not.toHaveProperty('description');
-    expect(() => restyleDrawing(sheet, picture.id, { fill: 'FF0000' })).toThrow(/Only a shape/);
+    expect(() => restyleDrawing(sheet, picture.id, { name: 'ShouldNotApply', fill: 'FF0000' })).toThrow(/Only a shape/);
+    expect(picture.name).toBe('Picture 1');
+    expect(() => restyleDrawing(sheet, shape.id, { name: 'HalfApplied', fill: '112233', line: 'bad-colour' })).toThrow(/Invalid colour/);
+    expect(shape.name).toBe('Cadre');
+    expect(shape.shape?.fill).toBeUndefined();
     expect(restyleDrawing(sheet, 'absent', {})).toBe(false);
   });
 

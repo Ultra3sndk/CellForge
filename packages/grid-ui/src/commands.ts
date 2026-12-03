@@ -29,8 +29,22 @@ const VIEW_ONLY_COMMANDS: readonly string[] = [
   'sheet.operation.set-selections',
   'sheet.command.select-range',
   'sheet.command.clear-selection-all',
+  'sheet.command.move-selection',
+  'sheet.command.move-selection-enter-tab',
+  'sheet.command.expand-selection',
+  'sheet.command.select-all',
   // Bringing a cell into view, which the user does by scrolling.
   'sheet.operation.scroll-to-cell',
+  'sheet.operation.scroll-to-range',
+  'sheet.operation.set-scroll',
+  'sheet.command.scroll-view',
+  'sheet.command.scroll-view-reset',
+  'sheet.command.set-scroll-relative',
+  'sheet.command.scroll-to-cell',
+  // Reading from the grid or opening/closing the cell editor without committing.
+  'sheet.command.copy',
+  'sheet.operation.set-cell-edit-visible',
+  'sheet.operation.set-activate-cell-edit',
   // Showing another sheet. Excel does not consider this a modification either.
   'sheet.operation.set-worksheet-active',
   'sheet.command.set-worksheet-activate',

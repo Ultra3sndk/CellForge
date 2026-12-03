@@ -64,6 +64,21 @@ describe('goalSeek', () => {
   it('accepts a start that already is the answer', () => {
     expect(goalSeek((x) => 2 * x, { target: 10, guess: 5 })).toMatchObject({ converged: true, evaluations: 1 });
   });
+
+  it('validates min, max, and tolerance against NaN and negative values', () => {
+    expect(goalSeek((x) => x, { target: 0, guess: 1, min: Number.NaN }).reason).toBe('invalid-function');
+    expect(goalSeek((x) => x, { target: 0, guess: 1, max: Number.NaN }).reason).toBe('invalid-function');
+    expect(goalSeek((x) => x, { target: 0, guess: 1, tolerance: Number.NaN }).reason).toBe('invalid-function');
+    expect(goalSeek((x) => x, { target: 0, guess: 1, tolerance: -1e-6 }).reason).toBe('invalid-function');
+  });
+
+  it('reports method bisection when Newton falls back and bisection exhausts maxEvaluations', () => {
+    // Flat slope 0 around x=0 makes Newton stop after 3 evaluations, then bisection spends the remaining budget.
+    const result = goalSeek((x) => (Math.abs(x) < 1 ? 1 : x - 50), { target: 0, guess: 0, maxEvaluations: 15 });
+    expect(result.converged).toBe(false);
+    expect(result.reason).toBe('max-evaluations');
+    expect(result.method).toBe('bisection');
+  });
 });
 
 describe('goalSeekWorkbook', () => {

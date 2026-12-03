@@ -55,16 +55,39 @@ export interface SafeUnzipOptions {
   filter?: UnzipFileFilter;
 }
 
+/** Property names that could pollute or collide with `Object.prototype`. */
+const FORBIDDEN_ENTRY_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Checks whether a ZIP entry name is unsafe (path traversal, absolute path,
+ * backslash, NUL byte, or prototype-polluting key).
+ *
+ * @param name Raw entry name from the ZIP central directory.
+ * @returns `true` when the entry name must be rejected.
+ */
+function isDangerousEntryName(name: string): boolean {
+  if (name.length === 0 || name.startsWith('/') || name.includes('\\') || name.includes('\0')) {
+    return true;
+  }
+  if (FORBIDDEN_ENTRY_SEGMENTS.has(name)) return true;
+  for (const segment of name.split('/')) {
+    if (segment === '..' || FORBIDDEN_ENTRY_SEGMENTS.has(segment)) return true;
+  }
+  return false;
+}
+
 /**
  * Decompresses a workbook ZIP, refusing packages that look like zip bombs.
  *
  * Ceilings are enforced from the central-directory metadata *before* an entry
- * is inflated, so a hostile archive is rejected without allocating its payload.
+ * is inflated, and verified again against the actual extracted byte lengths,
+ * so both deflated and `STORED` (`compression === 0`) hostile archives are
+ * rejected without exhausting memory.
  *
  * @param bytes Compressed package.
  * @param options Optional entry filter.
- * @returns Decompressed entries that passed the filter.
- * @throws {ArchiveLimitError} When a ceiling is exceeded.
+ * @returns Decompressed entries (null-prototype map) that passed the filter.
+ * @throws {ArchiveLimitError} When a ceiling is exceeded or an entry name is unsafe.
  */
 export function safeUnzip(bytes: Uint8Array, options: SafeUnzipOptions = {}): Unzipped {
   if (bytes.byteLength > MAX_COMPRESSED_BYTES) {
@@ -77,20 +100,27 @@ export function safeUnzip(bytes: Uint8Array, options: SafeUnzipOptions = {}): Un
   let uncompressedTotal = 0;
   const outerFilter = options.filter;
 
-  return unzipSync(bytes, {
+  const raw = unzipSync(bytes, {
     filter: (file) => {
+      if (isDangerousEntryName(file.name)) {
+        throw new ArchiveLimitError(`Workbook entry "${file.name}" has an unsafe path`);
+      }
       entries += 1;
       if (entries > MAX_ZIP_ENTRIES) {
         throw new ArchiveLimitError(
           `Workbook archive declares more than ${String(MAX_ZIP_ENTRIES)} entries`,
         );
       }
-      if (file.originalSize > MAX_ENTRY_BYTES) {
+      // For `STORED` entries (compression === 0), fflate allocates `file.size`
+      // bytes ignoring `file.originalSize`; bounding the maximum of both closes
+      // overlapping-offset stored zip bombs as well as inflated ones.
+      const declaredSize = Math.max(file.originalSize, file.size);
+      if (declaredSize > MAX_ENTRY_BYTES) {
         throw new ArchiveLimitError(
-          `Workbook entry "${file.name}" expands to ${String(file.originalSize)} bytes; the limit is ${String(MAX_ENTRY_BYTES)}`,
+          `Workbook entry "${file.name}" expands to ${String(declaredSize)} bytes; the limit is ${String(MAX_ENTRY_BYTES)}`,
         );
       }
-      uncompressedTotal += file.originalSize;
+      uncompressedTotal += declaredSize;
       if (uncompressedTotal > MAX_UNCOMPRESSED_BYTES) {
         throw new ArchiveLimitError(
           `Workbook archive expands to more than ${String(MAX_UNCOMPRESSED_BYTES)} bytes`,
@@ -109,4 +139,25 @@ export function safeUnzip(bytes: Uint8Array, options: SafeUnzipOptions = {}): Un
       return outerFilter === undefined ? true : outerFilter(file);
     },
   });
+
+  let actualTotal = 0;
+  const safe = Object.create(null) as Unzipped;
+  for (const [name, data] of Object.entries(raw)) {
+    if (isDangerousEntryName(name)) {
+      throw new ArchiveLimitError(`Workbook entry "${name}" has an unsafe path`);
+    }
+    if (data.byteLength > MAX_ENTRY_BYTES) {
+      throw new ArchiveLimitError(
+        `Workbook entry "${name}" expands to ${String(data.byteLength)} bytes; the limit is ${String(MAX_ENTRY_BYTES)}`,
+      );
+    }
+    actualTotal += data.byteLength;
+    if (actualTotal > MAX_UNCOMPRESSED_BYTES) {
+      throw new ArchiveLimitError(
+        `Workbook archive expands to more than ${String(MAX_UNCOMPRESSED_BYTES)} bytes`,
+      );
+    }
+    safe[name] = data;
+  }
+  return safe;
 }

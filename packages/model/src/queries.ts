@@ -15,7 +15,17 @@
  * could not compute.
  */
 
-import { formatRangeA1, normalizeRange, parseCellKey, toCellKey, type CellRange } from './address.js';
+import {
+  COLUMN_COUNT,
+  ROW_COUNT,
+  formatRangeA1,
+  normalizeRange,
+  parseCellKey,
+  parseRange,
+  toCellKey,
+  type CellRange,
+} from './address.js';
+import { clonePlain } from './clone.js';
 import type {
   CellModel,
   QueryFilterOperator,
@@ -30,12 +40,11 @@ import type {
 import { toCellModel } from './values.js';
 import { addSheet, isValidSheetName, sheetByName } from './workbook.js';
 
-/** Rows and columns a worksheet holds. */
-const MAX_ROWS = 1_048_576;
-const MAX_COLUMNS = 16_384;
-
 /** A number every reader agrees on: no thousands separator, no locale. */
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+
+/** Ambiguous English-thousands vs decimal-comma form like `1,000` or `12,345`. */
+const AMBIGUOUS_COMMA_THOUSANDS = /^[+-]?[1-9]\d{0,2},\d{3}$/;
 
 /** Operators that compare with no value. */
 const UNARY_OPERATORS: ReadonlySet<QueryFilterOperator> = new Set(['isEmpty', 'notEmpty']);
@@ -106,7 +115,7 @@ export function uniqueQueryColumnNames(names: readonly string[]): string[] {
  * @returns An independent copy.
  */
 export function cloneQuery(query: QueryModel): QueryModel {
-  return structuredClone(query);
+  return clonePlain(query);
 }
 
 /**
@@ -118,16 +127,20 @@ export function cloneQuery(query: QueryModel): QueryModel {
  * @returns One message per problem; empty when the definition is usable.
  */
 export function validateQuery(query: QueryModel): string[] {
+  if (query === null || typeof query !== 'object') return ['The query is not an object.'];
   const problems: string[] = [];
   if (typeof query.name !== 'string' || query.name.trim() === '') problems.push('The query has no name.');
-  const source: Partial<QuerySourceModel> = query.source ?? {};
+  const source: Partial<QuerySourceModel> =
+    query.source !== null && typeof query.source === 'object' ? query.source : {};
   if (source.kind !== 'file' && source.kind !== 'web') problems.push('The source is neither a file nor a web page.');
   if (typeof source.location !== 'string' || source.location.trim() === '') problems.push('The source has no location.');
-  if (source.kind === 'web' && typeof source.location === 'string' && !/^https?:\/\//i.test(source.location)) {
+  if (source.kind === 'web' && typeof source.location === 'string' && !/^https?:\/\//i.test(source.location.trim())) {
     problems.push('A web source must be an http:// or https:// address.');
   }
   if (source.format !== 'csv' && source.format !== 'json') problems.push('The source format is neither CSV nor JSON.');
-  if (source.delimiter !== undefined && source.delimiter.length !== 1) problems.push('A delimiter is one character.');
+  if (source.delimiter !== undefined && (typeof source.delimiter !== 'string' || source.delimiter.length !== 1)) {
+    problems.push('A delimiter is one character.');
+  }
   if (!Array.isArray(query.steps)) {
     problems.push('The steps are not a list.');
   } else {
@@ -136,11 +149,16 @@ export function validateQuery(query: QueryModel): string[] {
       if (problem !== undefined) problems.push(`Step ${index + 1}: ${problem}`);
     });
   }
-  const load = query.load as Partial<QueryModel['load']> | undefined;
+  const load =
+    query.load !== null && typeof query.load === 'object'
+      ? (query.load as Partial<QueryModel['load']>)
+      : undefined;
   if (load === undefined || typeof load.sheet !== 'string' || !isValidSheetName(load.sheet)) {
     problems.push('The destination is not a valid worksheet name.');
   }
-  if (load?.anchor !== undefined && parseCellKey(load.anchor) === undefined) problems.push('The anchor is not a cell address.');
+  if (load?.anchor !== undefined && (typeof load.anchor !== 'string' || parseCellKey(load.anchor) === undefined)) {
+    problems.push('The anchor is not a cell address.');
+  }
   return problems;
 }
 
@@ -151,17 +169,25 @@ export function validateQuery(query: QueryModel): string[] {
  * @returns A message, or `undefined` when the step is well formed.
  */
 function stepProblem(step: QueryStepModel): string | undefined {
+  if (step === null || typeof step !== 'object') return 'the step is not an object.';
   const isNames = (value: unknown): boolean =>
     Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string');
   const isCount = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value >= 0;
-  switch (step?.kind) {
+  switch (step.kind) {
     case 'selectColumns':
     case 'removeColumns':
       return isNames(step.columns) ? undefined : 'it needs a list of column names.';
     case 'renameColumns':
       return Array.isArray(step.renames) &&
         step.renames.length > 0 &&
-        step.renames.every((entry) => typeof entry.from === 'string' && typeof entry.to === 'string' && entry.to.trim() !== '')
+        step.renames.every(
+          (entry) =>
+            entry !== null &&
+            typeof entry === 'object' &&
+            typeof entry.from === 'string' &&
+            typeof entry.to === 'string' &&
+            entry.to.trim() !== '',
+        )
         ? undefined
         : 'it needs a list of renames, each with a new name.';
     case 'filterRows':
@@ -180,7 +206,7 @@ function stepProblem(step: QueryStepModel): string | undefined {
     case 'removeDuplicates':
       return step.columns === undefined || isNames(step.columns) ? undefined : 'the columns must be a list of names.';
     default:
-      return `unknown step "${String((step as { kind?: unknown } | undefined)?.kind)}".`;
+      return `unknown step "${String((step as { kind?: unknown }).kind)}".`;
   }
 }
 
@@ -200,7 +226,7 @@ export function createQuery(definition: {
   const query: QueryModel = {
     name: definition.name.trim(),
     source: { ...definition.source },
-    steps: structuredClone(definition.steps ?? []),
+    steps: clonePlain(definition.steps ?? []),
     load: { ...(definition.load ?? { sheet: definition.name.trim().slice(0, 31) }) },
   };
   const problems = validateQuery(query);
@@ -270,7 +296,18 @@ export function replaceQuery(workbook: WorkbookModel, name: string, query: Query
   if (clash !== undefined && clash !== queries[index]) throw new QueryError(`A query named "${query.name}" already exists.`);
   const stored = cloneQuery(query);
   const previous = queries[index]!;
-  if (stored.loaded === undefined && previous.loaded !== undefined) stored.loaded = { ...previous.loaded };
+  const prevAnchor = parseCellKey(previous.load.anchor ?? 'A1');
+  const nextAnchor = parseCellKey(stored.load.anchor ?? 'A1');
+  const sameDestination =
+    previous.load.sheet.toLocaleLowerCase() === stored.load.sheet.toLocaleLowerCase() &&
+    prevAnchor !== undefined &&
+    nextAnchor !== undefined &&
+    toCellKey(prevAnchor) === toCellKey(nextAnchor);
+  if (!sameDestination) {
+    delete stored.loaded;
+  } else if (stored.loaded === undefined && previous.loaded !== undefined) {
+    stored.loaded = { ...previous.loaded };
+  }
   queries[index] = stored;
   return stored;
 }
@@ -319,7 +356,13 @@ function columnIndex(table: QueryTable, name: string, step: number): number {
  */
 function numberOf(value: QueryValue): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value === 'string' && PLAIN_NUMBER.test(value.trim())) return Number(value.trim());
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (PLAIN_NUMBER.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    }
+  }
   return undefined;
 }
 
@@ -380,7 +423,7 @@ function matches(cell: QueryValue, op: QueryFilterOperator, value: QueryValue | 
       const left = numberOf(cell);
       const right = numberOf(wanted);
       let order: number;
-      if (left !== undefined && right !== undefined) {
+      if (left !== undefined && right !== undefined && (typeof cell === 'number' || typeof wanted === 'number')) {
         order = left - right;
       } else if (typeof cell === 'string' && typeof wanted === 'string') {
         const a = fold(cell);
@@ -428,11 +471,28 @@ function compareValues(left: QueryValue, right: QueryValue): number {
  * @returns The converted value, or `undefined` when it does not convert.
  */
 function convert(value: QueryValue, to: 'number' | 'text' | 'boolean'): QueryValue | undefined {
-  if (value === null || value === '') return null;
+  if (value === null) return null;
   if (to === 'text') return textOf(value);
+  if (typeof value === 'string' && value.trim() === '') return null;
   if (to === 'number') {
     if (typeof value === 'boolean') return value ? 1 : 0;
-    return numberOf(typeof value === 'string' ? value.replace(',', '.') : value);
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.includes(',')) {
+        // Reject ambiguous grouping forms such as "1,000" (or multiple commas / mixed separators)
+        // instead of silently turning 1,000 into 1.
+        if (
+          trimmed.includes('.') ||
+          trimmed.indexOf(',') !== trimmed.lastIndexOf(',') ||
+          AMBIGUOUS_COMMA_THOUSANDS.test(trimmed)
+        ) {
+          return undefined;
+        }
+        return numberOf(trimmed.replace(',', '.'));
+      }
+      return numberOf(trimmed);
+    }
+    return numberOf(value);
   }
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value !== 0;
@@ -578,24 +638,31 @@ export function loadQueryTable(
   if (anchor === undefined) throw new QueryError(`"${query.load.anchor}" is not a cell address.`);
   const header = query.load.header !== false;
   const height = table.rows.length + (header ? 1 : 0);
-  if (anchor.row + height > MAX_ROWS || anchor.col + table.columns.length > MAX_COLUMNS) {
+  if (anchor.row + height > ROW_COUNT || anchor.col + table.columns.length > COLUMN_COUNT) {
     throw new QueryError('the result does not fit in the worksheet.');
   }
 
   const sheet: SheetModel = sheetByName(workbook, query.load.sheet) ?? addSheet(workbook, query.load.sheet);
 
-  const written: CellRange = normalizeRange({
-    start: anchor,
-    end: { row: anchor.row + Math.max(height, 1) - 1, col: anchor.col + table.columns.length - 1 },
-  });
+  const written: CellRange | undefined =
+    height === 0
+      ? undefined
+      : normalizeRange({
+          start: anchor,
+          end: { row: anchor.row + height - 1, col: anchor.col + table.columns.length - 1 },
+        });
 
   const inside = (row: number, col: number): boolean =>
-    row >= written.start.row && row <= written.end.row && col >= written.start.col && col <= written.end.col;
+    written !== undefined &&
+    row >= written.start.row &&
+    row <= written.end.row &&
+    col >= written.start.col &&
+    col <= written.end.col;
 
   // What the last load wrote and this one does not cover.
   const before = query.loaded;
   if (before !== undefined && before.sheet.toLocaleLowerCase() === sheet.name.toLocaleLowerCase()) {
-    const oldRange = parseRangeText(before.range);
+    const oldRange = parseRange(before.range);
     if (oldRange !== undefined) {
       for (const key of [...sheet.cells.keys()]) {
         const ref = parseCellKey(key);
@@ -632,24 +699,11 @@ export function loadQueryTable(
 
   const loaded: QueryLoadedModel = {
     sheet: sheet.name,
-    range: formatRangeA1(written),
+    range: written === undefined ? '' : formatRangeA1(written),
     ...(options.refreshedAt === undefined ? {} : { refreshedAt: options.refreshedAt }),
   };
   query.loaded = loaded;
   return loaded;
-}
-
-/**
- * Parses a range written by {@link loadQueryTable}.
- *
- * @param text Range such as `A1:C10`.
- * @returns The range, or `undefined` when the text is not one.
- */
-function parseRangeText(text: string): CellRange | undefined {
-  const [first, second] = text.split(':');
-  const start = first === undefined ? undefined : parseCellKey(first);
-  const end = second === undefined ? start : parseCellKey(second);
-  return start === undefined || end === undefined ? undefined : normalizeRange({ start, end });
 }
 
 /**
@@ -663,8 +717,10 @@ export function readLoadedTable(workbook: WorkbookModel, query: QueryModel): Que
   const loaded = query.loaded;
   if (loaded === undefined) return undefined;
   const sheet = sheetByName(workbook, loaded.sheet);
-  const range = parseRangeText(loaded.range);
-  if (sheet === undefined || range === undefined) return undefined;
+  if (sheet === undefined) return undefined;
+  if (loaded.range === '') return { columns: [], rows: [] };
+  const range = parseRange(loaded.range);
+  if (range === undefined) return undefined;
   const header = query.load.header !== false;
   const grid: QueryValue[][] = [];
   for (let row = range.start.row; row <= range.end.row; row += 1) {

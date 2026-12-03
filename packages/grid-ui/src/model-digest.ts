@@ -37,6 +37,20 @@ export interface DigestEntry {
 /** One entry per fact, keyed by where the fact lives. */
 export type Digest = Record<string, DigestEntry>;
 
+/** Computes a compact FNV-1a fingerprint for binary payloads. */
+function fingerprintBytes(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < bytes.length; index += 1) {
+    hash ^= bytes[index]!;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `bytes:${bytes.length}:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function replaceBinary(_key: string, value: unknown): unknown {
+  return value instanceof Uint8Array ? fingerprintBytes(value) : value;
+}
+
 /**
  * Renders a value in a form two of them can be compared in.
  *
@@ -49,10 +63,28 @@ export type Digest = Record<string, DigestEntry>;
 function render(value: unknown): string {
   if (value === undefined) return 'absent';
   if (value instanceof Map) {
-    return JSON.stringify([...value].sort(([left], [right]) => String(left).localeCompare(String(right))));
+    return JSON.stringify(
+      [...value].sort(([left], [right]) => String(left).localeCompare(String(right))),
+      replaceBinary,
+    );
   }
   if (value instanceof Set) return JSON.stringify([...value].sort((left, right) => String(left).localeCompare(String(right))));
-  return JSON.stringify(value);
+  return JSON.stringify(value, replaceBinary);
+}
+
+/** Renders a string map with sorted keys so insertion order never creates noise. */
+function renderRecord(record: Record<string, string> | undefined): string {
+  if (record === undefined) return 'absent';
+  return JSON.stringify(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+/** Renders a map of element lists in deterministic key and item order. */
+function renderElementMap(elements: Map<string, string[]>): string {
+  return render(
+    [...elements]
+      .map(([name, parts]) => [name, [...parts].sort()] as const)
+      .sort(([left], [right]) => left.localeCompare(right)),
+  );
 }
 
 /**
@@ -69,7 +101,19 @@ export function digestSheet(model: WorkbookModel, sheet: SheetModel): Digest {
     cells: {
       value: JSON.stringify(
         [...sheet.cells]
-          .map(([key, cell]) => [key, cell.t, cell.v ?? null, cell.f ?? null, styleKey(resolveStyle(model, cell.s))])
+          .map(([key, cell]) => [
+            key,
+            cell.t,
+            cell.v ?? null,
+            cell.f ?? null,
+            cell.F ?? null,
+            cell.D ?? null,
+            cell.z ?? null,
+            cell.l === undefined
+              ? null
+              : { target: cell.l.target, ...(cell.l.tooltip === undefined ? {} : { tooltip: cell.l.tooltip }) },
+            styleKey(resolveStyle(model, cell.s)),
+          ])
           .sort(),
       ),
     },
@@ -84,6 +128,12 @@ export function digestSheet(model: WorkbookModel, sheet: SheetModel): Digest {
     colLevels: { value: render(sheet.colLevels) },
     autoFilter: { value: render(sheet.autoFilter) },
     tabColor: { value: render(sheet.tabColor) },
+    pageSetup: { value: render(sheet.pageSetup) },
+    charts: { value: render(sheet.charts) },
+    pivots: { value: render(sheet.pivots) },
+    tables: { value: render(sheet.tables) },
+    comments: { value: render(sheet.comments) },
+    drawings: { value: render(sheet.drawings) },
     viewAttributes: { value: render(sheet.preservedViewAttributes) },
     selections: { value: render(sheet.selections) },
     view: {
@@ -103,7 +153,9 @@ export function digestSheet(model: WorkbookModel, sheet: SheetModel): Digest {
         sheet.thickBottom,
       ]),
     },
-    preserved: { value: render([...sheet.preservedElements].map(([name, parts]) => [name, [...parts].sort()])) },
+    preserved: { value: renderElementMap(sheet.preservedElements) },
+    preservedSheetNamespaces: { value: renderRecord(sheet.preservedSheetNamespaces) },
+    preservedRelationships: { value: render(sheet.preservedRelationships) },
   };
   // One entry per sized row and column rather than a single rendered map: a field
   // names the row, so a loss is reported as "Feuille.rowHeight.5" rather than as a
@@ -129,13 +181,17 @@ export function digestOf(model: WorkbookModel): Digest {
     'workbook.activeSheet': { value: String(model.activeSheet) },
     'workbook.definedNames': { value: render(model.definedNames) },
     'workbook.props': { value: render(model.props) },
-    'workbook.preservedParts': { value: render([...model.preservedParts.keys()].sort()) },
-    'workbook.elements': {
-      value: render([...model.preservedWorkbookElements].map(([name, parts]) => [name, [...parts].sort()])),
-    },
+    'workbook.themePalette': { value: render(model.themePalette) },
+    'workbook.styleElements': { value: renderElementMap(model.styles.preservedElements) },
+    'workbook.preservedParts': { value: render(model.preservedParts) },
+    'workbook.preservedContentTypes': { value: render(model.preservedContentTypes) },
+    'workbook.elements': { value: renderElementMap(model.preservedWorkbookElements) },
+    'workbook.preservedWorkbookNamespaces': { value: renderRecord(model.preservedWorkbookNamespaces) },
     'workbook.relationships': {
       value: render((model.preservedWorkbookRelationships ?? []).map((entry) => entry.partName ?? 'external').sort()),
     },
+    'workbook.externalLinks': { value: render(model.externalLinks) },
+    'workbook.queries': { value: render(model.queries) },
     'workbook.sheetNames': { value: render(model.sheets.map((sheet) => sheet.name)) },
   };
   model.sheets.forEach((sheet) => {

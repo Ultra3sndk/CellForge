@@ -23,9 +23,11 @@ const FUTURE_FUNCTIONS: ReadonlySet<string> = new Set([
   'BYROW',
   'CHOOSECOLS',
   'CHOOSEROWS',
+  'CONCAT',
   'DROP',
   'EXPAND',
   'HSTACK',
+  'IFNA',
   'ISOMITTED',
   'LAMBDA',
   'LET',
@@ -53,8 +55,8 @@ type Piece =
   | { readonly kind: 'word'; text: string; parameter?: boolean }
   | { readonly kind: 'char'; readonly text: string };
 
-const WORD_START = /[A-Za-z_]/;
-const WORD_PART = /[A-Za-z0-9_.]/;
+const WORD_START = /[\p{L}_]/u;
+const WORD_PART = /[\p{L}\p{N}_.]/u;
 const CELL_WORD = /^\$?[A-Za-z]{1,3}\$?\d+$/;
 const CELL_AT = /\$?[A-Za-z]{1,3}\$?\d+/y;
 
@@ -122,6 +124,21 @@ function isCall(pieces: readonly Piece[], index: number): boolean {
   return next >= 0 && pieces[next]!.text === '(';
 }
 
+/** Reports whether the word at `index` is used as a sheet name (`Data!A1` or `Data:Other!A1`). */
+function isSheetPrefix(pieces: readonly Piece[], index: number): boolean {
+  const next = nextSignificant(pieces, index + 1);
+  if (next < 0) return false;
+  if (pieces[next]!.text === '!') return true;
+  if (pieces[next]!.text === ':') {
+    const afterColon = nextSignificant(pieces, next + 1);
+    if (afterColon >= 0 && pieces[afterColon]!.kind === 'word') {
+      const afterSecond = nextSignificant(pieces, afterColon + 1);
+      if (afterSecond >= 0 && pieces[afterSecond]!.text === '!') return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Rewrites a formula as it reads in a file into the formula Excel shows.
  *
@@ -129,7 +146,7 @@ function isCall(pieces: readonly Piece[], index: number): boolean {
  * @returns The same formula without the prefixes this module adds when writing.
  */
 export function fromFileFormula(formula: string): string {
-  if (!formula.includes('_xl')) return formula;
+  if (!/_xl/i.test(formula)) return formula;
   const pieces = split(formula);
   let changed = false;
   pieces.forEach((piece, index) => {
@@ -158,26 +175,58 @@ interface Scope {
   readonly args: { word?: number; lambda: boolean; first?: number }[];
 }
 
+interface DelimiterFrame {
+  readonly kind: '(' | '{' | '[';
+  readonly scope?: Scope;
+}
+
 /** Marks the names `LET` and `LAMBDA` declare, wherever they are used inside the call. */
 function markParameters(pieces: Piece[]): void {
-  const open: (Scope | undefined)[] = [];
+  const open: DelimiterFrame[] = [];
   const scopes: { scope: Scope; close: number }[] = [];
+  const bracketDepth = new Array<number>(pieces.length).fill(0);
+  let squareDepth = 0;
 
   pieces.forEach((piece, index) => {
-    if (piece.kind === 'char' && piece.text === '(') {
-      let before = index - 1;
-      while (before >= 0 && pieces[before]!.kind === 'char' && /\s/.test(pieces[before]!.text)) before -= 1;
-      const word = before < 0 ? undefined : pieces[before];
-      const name = word?.kind === 'word' ? word.text.toUpperCase().replace(/^_XLFN\./, '') : undefined;
-      open.push(name === 'LET' || name === 'LAMBDA' ? { fn: name, open: index, args: [{ lambda: false }] } : undefined);
+    bracketDepth[index] = squareDepth;
+    if (piece.kind === 'char' && (piece.text === '(' || piece.text === '{' || piece.text === '[')) {
+      if (piece.text === '[') {
+        squareDepth += 1;
+        bracketDepth[index] = squareDepth;
+      }
+      if (piece.text === '(') {
+        let before = index - 1;
+        while (before >= 0 && pieces[before]!.kind === 'char' && /\s/.test(pieces[before]!.text)) before -= 1;
+        const word = before < 0 ? undefined : pieces[before];
+        const name = word?.kind === 'word' ? word.text.toUpperCase().replace(/^_XLFN\./, '') : undefined;
+        if (name === 'LET' || name === 'LAMBDA') {
+          open.push({ kind: '(', scope: { fn: name, open: index, args: [{ lambda: false }] } });
+          return;
+        }
+      }
+      // Record that the enclosing LET/LAMBDA argument is non-simple if it had content.
+      const enclosing = open[open.length - 1]?.scope;
+      if (enclosing !== undefined) {
+        const argument = enclosing.args[enclosing.args.length - 1]!;
+        if (argument.first === undefined) argument.first = index;
+        else delete argument.word;
+      }
+      open.push({ kind: piece.text });
       return;
     }
-    if (piece.kind === 'char' && piece.text === ')') {
-      const scope = open.pop();
-      if (scope !== undefined) scopes.push({ scope, close: index });
+    if (piece.kind === 'char' && (piece.text === ')' || piece.text === '}' || piece.text === ']')) {
+      const expected = piece.text === ')' ? '(' : piece.text === '}' ? '{' : '[';
+      if (piece.text === ']' && squareDepth > 0) squareDepth -= 1;
+      for (let top = open.length - 1; top >= 0; top -= 1) {
+        if (open[top]!.kind === expected) {
+          const frame = open.splice(top)[0]!;
+          if (frame.scope !== undefined) scopes.push({ scope: frame.scope, close: index });
+          break;
+        }
+      }
       return;
     }
-    const scope = open[open.length - 1];
+    const scope = open[open.length - 1]?.scope;
     if (scope === undefined) return;
     if (piece.kind === 'char' && piece.text === ',') {
       scope.args.push({ lambda: false });
@@ -197,6 +246,10 @@ function markParameters(pieces: Piece[]): void {
     }
   });
 
+  // Apply outer scopes before inner scopes so a parameter bound to a callable
+  // outer parameter or shadowing a name is resolved deterministically.
+  scopes.sort((left, right) => left.scope.open - right.scope.open);
+
   for (const { scope, close } of scopes) {
     const declared = new Map<string, boolean>();
     const count = scope.args.length;
@@ -206,19 +259,46 @@ function markParameters(pieces: Piece[]): void {
       if (argument.word === undefined) return;
       const word = pieces[argument.word] as Extract<Piece, { kind: 'word' }>;
       if (CELL_WORD.test(word.text)) return;
-      // In a `LET`, the value that follows the name says whether the name is called like a function.
+      // In `LAMBDA`, any parameter may hold a function value (higher-order `LAMBDA(fn,x,fn(x))`).
+      // In `LET`, the value that follows the name says whether it is bound to a lambda.
       const value = scope.fn === 'LET' ? scope.args[position + 1] : undefined;
-      declared.set(word.text.toUpperCase(), value?.lambda === true);
+      declared.set(word.text.toUpperCase(), scope.fn === 'LAMBDA' || value?.lambda === true);
     });
     for (let index = scope.open + 1; index < close; index += 1) {
       const piece = pieces[index]!;
       if (piece.kind !== 'word' || piece.text.includes('.')) continue;
-      const lambda = declared.get(piece.text.toUpperCase());
-      if (lambda === undefined) continue;
-      if (isCall(pieces, index) && !lambda) continue;
+      // Never prefix structured-reference column names inside `[...]` or sheet prefixes before `!`.
+      if (bracketDepth[index]! > 0 || isSheetPrefix(pieces, index)) continue;
+      const callable = declared.get(piece.text.toUpperCase());
+      if (callable === undefined) continue;
+      if (isCall(pieces, index) && !callable) continue;
       piece.parameter = true;
     }
   }
+}
+
+/** Finds the start index of any sheet/workbook prefix immediately before `cellIndex` (when preceded by `!`). */
+function sheetPrefixStart(pieces: readonly Piece[], cellIndex: number): number {
+  if (cellIndex < 2 || pieces[cellIndex - 1]?.text !== '!') return cellIndex;
+  const beforeBang = pieces[cellIndex - 2]!;
+  if (beforeBang.kind === 'quoted') return cellIndex - 2;
+  if (beforeBang.kind !== 'word') return cellIndex;
+  let start = cellIndex - 2;
+  // 3D sheet range: `Sheet1:Sheet3!A1#`
+  if (start >= 2 && pieces[start - 1]?.text === ':' && pieces[start - 2]?.kind === 'word') {
+    start -= 2;
+  }
+  // External workbook prefix: `[1]Sheet1!A1#` or `[book.xlsx]Sheet1:Sheet3!A1#`
+  if (start >= 2 && pieces[start - 1]?.text === ']') {
+    let cursor = start - 2;
+    while (cursor >= 0 && pieces[cursor]!.text !== '[' && pieces[cursor]!.text !== ']') {
+      cursor -= 1;
+    }
+    if (cursor >= 0 && pieces[cursor]!.text === '[') {
+      start = cursor;
+    }
+  }
+  return start;
 }
 
 /**
@@ -229,13 +309,17 @@ function markParameters(pieces: Piece[]): void {
  *   on the names `LET` and `LAMBDA` declare, and on the spill reference.
  */
 export function toFileFormula(formula: string): string {
-  // Cheap exit: nothing here applies to a formula without a call, a name or a spill reference.
-  if (!/[A-Za-z_]\w*\s*\(|#/.test(formula)) return formula;
+  // Cheap exit: nothing here applies to a formula without a call or a spill reference.
+  if (!/[\p{L}_][\p{L}\p{N}_.]*\s*\(|#/u.test(formula)) return formula;
   const pieces = split(formula);
   let changed = false;
 
+  // Mark `LET`/`LAMBDA` parameters first so a parameter shadowing a future
+  // function name (e.g. `LAMBDA(filter,filter(1))`) is prefixed `_xlpm.`, not `_xlfn.`.
+  markParameters(pieces);
+
   pieces.forEach((piece, index) => {
-    if (piece.kind !== 'word' || !isCall(pieces, index)) return;
+    if (piece.kind !== 'word' || piece.parameter === true || !isCall(pieces, index)) return;
     const name = piece.text.toUpperCase();
     if (WORKSHEET_FUNCTIONS.has(name)) {
       piece.text = `_xlfn._xlws.${name}`;
@@ -246,23 +330,22 @@ export function toFileFormula(formula: string): string {
     }
   });
 
-  // `A1#` is stored as a call, with its sheet inside the parentheses.
+  // `A1#` is stored as a call, with its sheet (and external/3D prefix) inside the parentheses.
   for (let index = pieces.length - 2; index >= 0; index -= 1) {
     const piece = pieces[index]!;
     const after = pieces[index + 1]!;
     if (piece.kind !== 'word' || !CELL_WORD.test(piece.text) || after.text !== '#') continue;
     const next = pieces[index + 2];
     if (next !== undefined && (next.kind === 'word' || next.text === '/')) continue;
-    const before = pieces[index - 1];
-    const bang = before?.text === '!' ? pieces[index - 2] : undefined;
-    const sheet = bang !== undefined && (bang.kind === 'word' || bang.kind === 'quoted') ? bang.text + '!' : '';
-    const start = sheet === '' ? index : index - 2;
+    const start = sheetPrefixStart(pieces, index);
+    const sheet = pieces
+      .slice(start, index)
+      .map((entry) => entry.text)
+      .join('');
     pieces.splice(start, index + 2 - start, { kind: 'char', text: `_xlfn.ANCHORARRAY(${sheet}${piece.text})` });
     changed = true;
   }
 
-  const prefixed = pieces.map((piece) => piece.text).join('');
-  markParameters(pieces);
   const result = join(pieces);
-  return changed || result !== prefixed ? result : formula;
+  return changed || result !== formula ? result : formula;
 }

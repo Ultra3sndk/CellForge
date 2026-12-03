@@ -58,7 +58,11 @@ describe('pivot model write/read', () => {
     expect(Object.keys(archive).some((name) => name.includes('pivotTable'))).toBe(true);
     expect(Object.keys(archive).some((name) => name.includes('pivotCacheDefinition'))).toBe(true);
     expect(strFromU8(archive['xl/workbook.xml']!)).toContain('<pivotCaches>');
-    expect(strFromU8(archive['xl/worksheets/sheet1.xml']!)).toContain('<pivotTables');
+    // Per ECMA-376 CT_Worksheet, pivot tables link via worksheet .rels and pivotTableN.xml.rels,
+    // never via an illegal <pivotTables> child inside sheet1.xml.
+    expect(strFromU8(archive['xl/worksheets/sheet1.xml']!)).not.toContain('<pivotTables');
+    expect(strFromU8(archive['xl/worksheets/_rels/sheet1.xml.rels']!)).toContain('pivotTable1.xml');
+    expect(strFromU8(archive['xl/pivotTables/_rels/pivotTable1.xml.rels']!)).toContain('pivotCacheDefinition1.xml');
 
     const { model, report } = await readWorkbook(bytes);
     const pivot = model.sheets[0]?.pivots?.[0];

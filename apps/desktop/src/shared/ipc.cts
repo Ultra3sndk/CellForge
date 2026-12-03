@@ -16,9 +16,14 @@ export const IPC = {
   openFile: 'cellforge:open-file',
   openPath: 'cellforge:open-path',
   saveFile: 'cellforge:save-file',
-  saveFileAs: 'cellforge:save-file-as',
   importCsv: 'cellforge:import-csv',
   exportCsv: 'cellforge:export-csv',
+  exportPdf: 'cellforge:export-pdf',
+  pickImage: 'cellforge:pick-image',
+  pickDataFile: 'cellforge:pick-data-file',
+  readDataFile: 'cellforge:read-data-file',
+  pickWorkbookBytes: 'cellforge:pick-workbook-bytes',
+  fetchQueryUrl: 'cellforge:fetch-query-url',
   recentFiles: 'cellforge:recent-files',
   autosave: 'cellforge:autosave',
   recoverDocument: 'cellforge:recover-document',
@@ -34,6 +39,12 @@ export const IPC = {
 export interface OpenedFile {
   path: string;
   /** Base name shown in the title bar and the recent-files list. */
+  name: string;
+  bytes: Uint8Array;
+}
+
+/** A picture read from disk for insertion onto a worksheet. */
+export interface PickedImage {
   name: string;
   bytes: Uint8Array;
 }
@@ -105,10 +116,19 @@ export type MenuCommand =
   | 'save-as'
   | 'import-csv'
   | 'export-csv'
+  | 'page-setup-pdf'
   | 'undo'
   | 'redo'
   | 'find'
   | 'insert-chart'
+  | 'insert-table'
+  | 'insert-pivot'
+  | 'insert-comment'
+  | 'insert-drawing'
+  | 'manage-queries'
+  | 'manage-external-links'
+  | 'goal-seek'
+  | 'solver'
   | 'close-requested'
   /**
    * Exercises the whole file path — build a document, save it, read it back —
@@ -169,6 +189,18 @@ export interface CellForgeBridge {
   importCsv(): Promise<ImportedText | null>;
   /** Writes text, asking for a path when none is given. */
   exportCsv(request: SaveTextRequest): Promise<SaveFileResult>;
+  /** Writes a PDF document, asking for a path when none is given. */
+  exportPdf(request: SaveFileRequest): Promise<SaveFileResult>;
+  /** Opens the system open dialog and reads an image file (PNG, JPEG, GIF, BMP). */
+  pickImage(): Promise<PickedImage | null>;
+  /** Opens the system open dialog and reads a CSV or JSON data file. */
+  pickDataFile(): Promise<ImportedText | null>;
+  /** Reads text from a previously authorized data file path (for query refresh). */
+  readDataFile(path: string): Promise<string>;
+  /** Opens the system open dialog and reads another workbook's bytes without replacing the current document. */
+  pickWorkbookBytes(): Promise<OpenedFile | null>;
+  /** Fetches UTF-8 text from a public http/https address via the SSRF-guarded main process. */
+  fetchQueryUrl(url: string): Promise<string>;
   /** Lists recently opened workbooks that still exist. */
   recentFiles(): Promise<RecentFile[]>;
   /**

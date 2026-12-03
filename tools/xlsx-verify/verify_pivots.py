@@ -27,39 +27,42 @@ def main(path: str) -> int:
     sheet = workbook.active
 
     pivots = list(getattr(sheet, "_pivots", None) or [])
-    if not pivots:
-        # openpyxl versions differ; fall back to package inspection.
-        with zipfile.ZipFile(path) as archive:
-            names = archive.namelist()
-            check("pivotTable part present", True, any("pivotTable" in name for name in names))
-            check(
-                "pivotCacheDefinition present",
-                True,
-                any("pivotCacheDefinition" in name for name in names),
-            )
-            workbook_xml = archive.read("xl/workbook.xml")
-            root = ET.fromstring(workbook_xml)
-            caches = root.findall("m:pivotCaches/m:pivotCache", NS)
-            check("workbook pivotCaches", True, len(caches) >= 1)
-            sheet_xml = archive.read("xl/worksheets/sheet1.xml")
-            sheet_root = ET.fromstring(sheet_xml)
-            tables = sheet_root.findall("m:pivotTables/m:pivotTablePart", NS)
-            check("sheet pivotTables", True, len(tables) >= 1)
-            table_xml = next(name for name in names if "pivotTables/pivotTable" in name)
-            table_root = ET.fromstring(archive.read(table_xml))
-            name = table_root.get("name")
-            check("pivot name", "SalesPivot", name)
-    else:
-        check("pivot count", 1, len(pivots))
-        name = getattr(pivots[0], "name", None) or getattr(pivots[0], "cacheId", None)
+    check("openpyxl loaded pivot count", 1, len(pivots))
+    if pivots:
         if getattr(pivots[0], "name", None) is not None:
             check("pivot name", "SalesPivot", pivots[0].name)
+
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        check("pivotTable part present", True, any("pivotTables/pivotTable" in name and name.endswith(".xml") for name in names))
+        check(
+            "pivotTable rels present",
+            True,
+            any("pivotTables/_rels/pivotTable" in name and name.endswith(".xml.rels") for name in names),
+        )
+        check(
+            "pivotCacheDefinition present",
+            True,
+            any("pivotCacheDefinition" in name for name in names),
+        )
+        workbook_xml = archive.read("xl/workbook.xml")
+        root = ET.fromstring(workbook_xml)
+        caches = root.findall("m:pivotCaches/m:pivotCache", NS)
+        check("workbook pivotCaches", True, len(caches) >= 1)
+        sheet_xml = archive.read("xl/worksheets/sheet1.xml")
+        sheet_root = ET.fromstring(sheet_xml)
+        illegal_tables = sheet_root.findall("m:pivotTables", NS)
+        check("sheet1 has no illegal <pivotTables>", 0, len(illegal_tables))
+        table_xml = next((name for name in names if "pivotTables/pivotTable" in name and name.endswith(".xml")), None)
+        if table_xml is not None:
+            table_root = ET.fromstring(archive.read(table_xml))
+            check("pivot xml name", "SalesPivot", table_root.get("name"))
 
     if FAILURES:
         for line in FAILURES:
             print(line)
         return 1
-    print("ok: pivot table verified by openpyxl / package inspection")
+    print("ok: pivot table verified by openpyxl and ECMA-376 package checks")
     return 0
 
 

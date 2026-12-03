@@ -2,10 +2,18 @@
  * Solver: the simplex, the nonlinear search, and the workbook front end.
  */
 
-import { createEmptyWorkbook, setCellValue, setFormula } from '@cellforge/model';
+import { createEmptyWorkbook, setCell, setCellValue, setFormula } from '@cellforge/model';
 import { describe, expect, it } from 'vitest';
 
-import { solveLinearProgram, solveNonlinear, solveWorkbook } from '@cellforge/engine';
+import {
+  applyCalculation,
+  calculateWorkbook,
+  expandReference,
+  solveLinearProgram,
+  solveNonlinear,
+  solveWorkbook,
+  type CellAddress,
+} from '@cellforge/engine';
 
 describe('solveLinearProgram', () => {
   it('maximizes a small production problem', () => {
@@ -137,7 +145,34 @@ describe('solveLinearProgram', () => {
 
   it('rejects non-finite or ragged input', () => {
     expect(() => solveLinearProgram({ sense: 'max', c: [Number.NaN], constraints: [] })).toThrow(RangeError);
+    expect(() => solveLinearProgram({ sense: 'max', c: [1], constant: Number.NaN, constraints: [] })).toThrow(RangeError);
+    expect(() => solveLinearProgram({ sense: 'max', c: [1], lower: [Number.NaN], constraints: [] })).toThrow(RangeError);
+    expect(() => solveLinearProgram({ sense: 'max', c: [1], upper: [Number.NaN], constraints: [] })).toThrow(RangeError);
     expect(() => solveLinearProgram({ sense: 'max', c: [1, 2], constraints: [{ a: [1], op: '<=', b: 1 }] })).toThrow(/one coefficient/);
+    expect(solveLinearProgram({ sense: 'max', c: [1], lower: [Number.POSITIVE_INFINITY], constraints: [] }).status).toBe('infeasible');
+    expect(solveLinearProgram({ sense: 'max', c: [1], upper: [Number.NEGATIVE_INFINITY], constraints: [] }).status).toBe('infeasible');
+  });
+
+  it('does not claim unbounded on an infeasible MIP with an unbounded LP relaxation', () => {
+    const result = solveLinearProgram({
+      sense: 'max',
+      c: [1, 1],
+      constraints: [{ a: [1, -1], op: '=', b: 0.5 }],
+      integer: [true, true],
+    });
+    expect(result.status).toBe('infeasible');
+  });
+
+  it('re-checks constraints after integer rounding within integerTolerance', () => {
+    const result = solveLinearProgram({
+      sense: 'max',
+      c: [1],
+      constraints: [{ a: [1], op: '<=', b: 0.9999995 }],
+      integer: [true],
+    });
+    expect(result.status).toBe('optimal');
+    expect(result.x).toEqual([0]);
+    expect(result.objective).toBe(0);
   });
 });
 
@@ -203,6 +238,28 @@ describe('solveNonlinear', () => {
     const limited = solveNonlinear(problem, { maxEvaluations: 20 });
     expect(limited.status).toBe('evaluation-limit');
     expect(limited.evaluations).toBeLessThanOrEqual(20);
+    expect(Number.isFinite(limited.objective)).toBe(true);
+  });
+
+  it('rejects contradictory bounds and non-finite objectives as infeasible', () => {
+    const badBounds = solveNonlinear({ sense: 'min', f: ([x]) => x!, x0: [0], lower: [5], upper: [2] });
+    expect(badBounds.status).toBe('infeasible');
+    expect(badBounds.evaluations).toBe(0);
+
+    const alwaysNan = solveNonlinear({ sense: 'min', f: () => Number.NaN, x0: [0], lower: [0], upper: [10] });
+    expect(alwaysNan.status).toBe('infeasible');
+    expect(Number.isNaN(alwaysNan.objective)).toBe(true);
+
+    const undefConstraint = solveNonlinear({
+      sense: 'min',
+      f: ([x]) => (x! - 2) ** 2,
+      x0: [-1],
+      lower: [-5],
+      upper: [5],
+      constraints: [{ g: ([x]) => (x! < 0 ? Number.NaN : x!), op: '>=', b: 1 }],
+    });
+    expect(undefConstraint.status).toBe('optimal');
+    expect(undefConstraint.x[0]).toBeCloseTo(2, 3);
   });
 });
 
@@ -357,5 +414,153 @@ describe('solveWorkbook', () => {
     expect(() => solveWorkbook(workbook, { ...base, constraints: [{ cell: 'E3:E4', op: '<=', rhs: 'F3:F5' }] })).toThrow(/different sizes/);
     expect(() => solveWorkbook(workbook, { ...base, constraints: [{ cell: 'E3', op: 'int' }] })).toThrow(/not a variable/);
     expect(() => solveWorkbook(workbook, { ...base, goal: 'value' })).toThrow(/value to reach/);
+  });
+
+  it('intersects multiple bounds on the same variable and rejects contradictions immediately', () => {
+    const { workbook, sheet } = plan();
+    const tightened = solveWorkbook(workbook, {
+      objective: 'E2',
+      goal: 'max',
+      variables: ['B1:C1'],
+      constraints: [
+        { cell: 'E3:E4', op: '<=', rhs: 'F3:F4' },
+        { cell: 'B1', op: '<=', rhs: 5 },
+        { cell: 'B1', op: '<=', rhs: 10 },
+      ],
+    });
+    expect(tightened.status).toBe('optimal');
+    expect(tightened.variables[0]!.value).toBeLessThanOrEqual(5 + 1e-6);
+
+    const contradictory = solveWorkbook(
+      workbook,
+      {
+        objective: 'E2',
+        goal: 'max',
+        variables: ['B1:C1'],
+        constraints: [
+          { cell: 'B1', op: '=', rhs: 3 },
+          { cell: 'B1', op: '=', rhs: 5 },
+        ],
+      },
+      { apply: true },
+    );
+    expect(contradictory.status).toBe('infeasible');
+    expect(contradictory.applied).toBe(false);
+    expect(contradictory.calculations).toBe(0);
+    expect(sheet.cells.get('B1')?.v).toBe(0);
+
+    const badBin = solveWorkbook(workbook, {
+      objective: 'E2',
+      goal: 'max',
+      variables: ['B1:C1'],
+      constraints: [
+        { cell: 'B1', op: '>=', rhs: 2 },
+        { cell: 'B1', op: 'bin' },
+      ],
+    });
+    expect(badBin.status).toBe('infeasible');
+  });
+
+  it('reports actual lhs and rhs values on cell-reference constraints', () => {
+    const { workbook } = plan();
+    const outcome = solveWorkbook(workbook, {
+      objective: 'E2',
+      goal: 'max',
+      variables: ['B1:C1'],
+      constraints: [{ cell: 'E3:E4', op: '<=', rhs: 'F3:F4' }],
+    });
+    expect(outcome.status).toBe('optimal');
+    expect(outcome.constraints[0]).toMatchObject({ lhs: 40, rhs: 40, satisfied: true, slack: 0 });
+    expect(outcome.constraints[1]).toMatchObject({ lhs: 30, rhs: 30, satisfied: true, slack: 0 });
+  });
+
+  it('detects piecewise threshold nonlinearity (IF > 10) and switches away from simplex', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'S' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 0);
+    setFormula(sheet, 'B1', 'A1');
+    setFormula(sheet, 'C1', 'IF(A1>10,1000,A1)');
+
+    const autoOutcome = solveWorkbook(workbook, {
+      objective: 'B1',
+      goal: 'max',
+      variables: ['A1'],
+      constraints: [
+        { cell: 'A1', op: '<=', rhs: 20 },
+        { cell: 'C1', op: '<=', rhs: 15 },
+      ],
+    });
+    expect(autoOutcome.method).toBe('nonlinear');
+    expect(autoOutcome.linear).toBe(false);
+    expect(autoOutcome.status).toBe('optimal');
+    expect(autoOutcome.variables[0]!.value).toBeLessThanOrEqual(10 + 1e-4);
+    expect(autoOutcome.constraints.every((c) => c.satisfied)).toBe(true);
+
+    const simplexOnly = solveWorkbook(workbook, {
+      objective: 'B1',
+      goal: 'max',
+      method: 'simplex',
+      variables: ['A1'],
+      constraints: [
+        { cell: 'A1', op: '<=', rhs: 20 },
+        { cell: 'C1', op: '<=', rhs: 15 },
+      ],
+    });
+    expect(simplexOnly.status).toBe('unsupported');
+  });
+
+  it('never reports a #DIV/0! objective as optimal, preserves date variable types, and reads released spill cells as 0', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'S' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 1);
+    setFormula(sheet, 'B1', '1/0');
+    const divZero = solveWorkbook(workbook, { objective: 'B1', goal: 'min', variables: ['A1'] }, { apply: true });
+    expect(divZero.status).toBe('infeasible');
+    expect(divZero.applied).toBe(false);
+
+    const dateBook = createEmptyWorkbook({ firstSheetName: 'S' });
+    const dateSheet = dateBook.sheets[0]!;
+    setCell(dateSheet, 'A1', { t: 'd', v: 45000, z: 'yyyy-mm-dd' });
+    setFormula(dateSheet, 'B1', 'A1+10');
+    const dateSolved = solveWorkbook(
+      dateBook,
+      { objective: 'B1', goal: 'value', value: 45025, variables: ['A1'] },
+      { apply: true },
+    );
+    expect(dateSolved.status).toBe('optimal');
+    expect(dateSheet.cells.get('A1')?.t).toBe('d');
+    expect(dateSheet.cells.get('A1')?.v).toBeCloseTo(45015, 6);
+
+    const spillBook = createEmptyWorkbook({ firstSheetName: 'S' });
+    const spillSheet = spillBook.sheets[0]!;
+    setCellValue(spillSheet, 'A1', 3);
+    setFormula(spillSheet, 'B1', 'SEQUENCE(A1)');
+    setFormula(spillSheet, 'C1', 'B3');
+    applyCalculation(spillBook, calculateWorkbook(spillBook));
+    expect(spillSheet.cells.get('B3')?.v).toBe(3);
+
+    // Changing A1 to 1 releases B3: probe must read B3 as 0 (not stale 3).
+    const spillSolved = solveWorkbook(spillBook, {
+      objective: 'C1',
+      goal: 'min',
+      method: 'nonlinear',
+      variables: ['A1'],
+      constraints: [
+        { cell: 'A1', op: '>=', rhs: 1 },
+        { cell: 'A1', op: '<=', rhs: 1 },
+      ],
+    });
+    expect(spillSolved.status).toBe('optimal');
+    expect(spillSolved.objective).toBe(0);
+  });
+
+  it('hardens expandReference and exports CellAddress', () => {
+    const { workbook } = plan();
+    const cells: CellAddress[] = expandReference(workbook, 'Plan!A1:Plan!B2');
+    expect(cells.map((c) => c.key)).toEqual(['A1', 'B1', 'A2', 'B2']);
+    expect(() => expandReference(workbook, 'Plan!A1:Other!B2')).toThrow(/Invalid reference/);
+    expect(() => expandReference(workbook, "''!A1")).toThrow(/Invalid reference/);
+    expect(() => expandReference(workbook, '')).toThrow(/Invalid reference/);
+    expect(() => expandReference(workbook, 'A$$1')).toThrow(/Invalid reference/);
   });
 });

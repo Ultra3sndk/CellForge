@@ -27,4 +27,12 @@ describe('IPC size limits', () => {
     expect(requireIpcText('a;b\n')).toBe('a;b\n');
     expect(() => requireIpcText(1)).toThrow(/string/i);
   });
+
+  it('rejects text exceeding the UTF-8 byte ceiling (including multi-byte characters)', () => {
+    // 3-byte UTF-8 character (`€`): 4 chars = 12 UTF-8 bytes.
+    expect(requireIpcText('€€€€', 12)).toBe('€€€€');
+    expect(() => requireIpcText('€€€€', 11)).toThrow(/exceeds/i);
+    // Default MAX_IPC_BYTES ceiling: 100 MiB + 1 byte of ASCII.
+    expect(() => requireIpcText('a'.repeat(MAX_IPC_BYTES + 1))).toThrow(/exceeds/i);
+  });
 });

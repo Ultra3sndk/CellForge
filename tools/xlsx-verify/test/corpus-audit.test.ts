@@ -26,7 +26,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readWorkbook, writeWorkbook } from '@cellforge/xlsx-io';
@@ -72,8 +72,10 @@ describe.skipIf(!available)('the corpus, audited from the outside', () => {
     for (const name of corpus) {
       const bytes = new Uint8Array(readFileSync(join(corpusDirectory, name)));
       const { model } = await readWorkbook(bytes, { id: `audit-${name}` });
-      // Flattened: the audit walks one directory, and the corpus can nest.
-      writeFileSync(join(writtenDirectory, basename(name)), await writeWorkbook(model));
+      // Preserve relative subdirectories so nested files with identical basenames never collide.
+      const target = join(writtenDirectory, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, await writeWorkbook(model));
     }
 
     const result = spawnSync(pythonPath, [auditPath, writtenDirectory, corpusDirectory, '--self-test'], {

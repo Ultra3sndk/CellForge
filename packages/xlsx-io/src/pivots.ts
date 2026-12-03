@@ -9,6 +9,7 @@
 import { strFromU8, strToU8, zipSync } from 'fflate';
 
 import {
+  columnIndexToName,
   nextPivotId,
   parsePivotSourceRange,
   pivotFieldNames,
@@ -21,24 +22,62 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { safeUnzip } from './archive.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
+import {
+  NS_MAIN,
+  NS_R,
+  NS_REL,
+  addRelationship,
+  ensureContentType,
+  escapeAttr,
+  freeRelationshipId,
+  readRelationships,
+  relationshipsPartOf,
+  relativeTarget,
+  resolveTarget,
+  sheetPartPaths,
+  stripContentType,
+} from './package-parts.js';
+import { reportDegradation, type CompatibilityReport } from './report.js';
 import {
   attributeOf,
   childElement,
   childElements,
-  escapeText,
+  decodeText,
+  directChildren,
   findElement,
+  withAttribute,
 } from './xml-text.js';
 
-const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const NS_REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const REL_PIVOT_TABLE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable';
 const REL_PIVOT_CACHE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition';
 const REL_PIVOT_RECORDS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords';
 const CT_PIVOT_TABLE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml';
 const CT_PIVOT_CACHE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml';
 const CT_PIVOT_RECORDS = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml';
+
+/** Child sequence of `CT_Workbook` for schema-valid `<pivotCaches>` insertion. */
+const WORKBOOK_ORDER = [
+  'fileVersion',
+  'fileSharing',
+  'workbookPr',
+  'workbookProtection',
+  'bookViews',
+  'sheets',
+  'functionGroups',
+  'externalReferences',
+  'definedNames',
+  'calcPr',
+  'oleSize',
+  'customWorkbookViews',
+  'pivotCaches',
+  'smartTagPr',
+  'smartTagTypes',
+  'webPublishing',
+  'fileRecoveryPr',
+  'webPublishObjects',
+  'extLst',
+];
 
 const AGG_TO_OOXML: Record<PivotAggregation, string> = {
   sum: 'sum',
@@ -69,10 +108,11 @@ const OOXML_TO_AGG: Record<string, PivotAggregation> = {
 };
 
 /**
- * Lifts pivot tables out of preserved archive parts into {@link SheetModel.pivots}.
+ * Lifts pivot tables written by CellForge out of preserved archive parts into
+ * {@link SheetModel.pivots}.
  *
- * Parts that are modelled are removed from `preservedParts` so the writer
- * regenerates them.
+ * Foreign Excel-authored pivots remain untouched in `preservedParts` and their
+ * workbook/sheet relationships remain intact.
  *
  * @param model Workbook built from a file.
  */
@@ -80,15 +120,14 @@ export function extractPivots(model: WorkbookModel): void {
   type CacheEntry = { definition: string; records?: string; defPart: string; recordsPart?: string; relId: string };
   const cacheById = new Map<number, CacheEntry>();
 
-  // Index cache definitions named from workbook.xml.
   const cacheElements = model.preservedWorkbookElements.get('pivotCaches') ?? [];
   for (const element of cacheElements) {
     for (const cache of childElements(element, 'pivotCache')) {
       const cacheId = Number(attributeOf(cache, 'cacheId') ?? '');
       const relId = attributeOf(cache, 'r:id') ?? attributeOf(cache, 'id');
       if (!Number.isFinite(cacheId) || relId === undefined) continue;
-      const rel = (model.preservedWorkbookRelationships ?? []).find((entry) =>
-        entry.element.includes(`Id="${relId}"`),
+      const rel = (model.preservedWorkbookRelationships ?? []).find(
+        (entry) => attributeOf(entry.element, 'Id') === relId,
       );
       if (rel?.partName === undefined) continue;
       const definitionBytes = model.preservedParts.get(rel.partName);
@@ -129,9 +168,8 @@ export function extractPivots(model: WorkbookModel): void {
         keptRels.push(entry);
         continue;
       }
-      // Excel-authored pivots stay on the hybrid preserved path so their package
-      // shape (and LibreOffice refresh) is unchanged. Only caches this application
-      // stamped with refreshedBy="CellForge" are lifted into the model.
+      // Only caches stamped with `refreshedBy="CellForge"` are lifted into the model;
+      // Excel-authored pivots stay untouched on the hybrid preserved path.
       const cacheId = Number(attributeOf(`<x ${root.attributes}>`, 'cacheId') ?? '0');
       const cache = cacheById.get(cacheId);
       if (cache?.definition.includes('refreshedBy="CellForge"') !== true) {
@@ -142,6 +180,7 @@ export function extractPivots(model: WorkbookModel): void {
       pivots.push(pivot);
       liftedAny = true;
       model.preservedParts.delete(entry.partName);
+      model.preservedParts.delete(relationshipsPartOf(entry.partName));
       stripContentType(model, entry.partName);
       if (cache !== undefined) {
         model.preservedParts.delete(cache.defPart);
@@ -161,8 +200,6 @@ export function extractPivots(model: WorkbookModel): void {
     sheet.preservedRelationships = keptRels.length === 0 ? undefined : keptRels;
   }
 
-  // Only strip workbook cache naming for caches we actually lifted. Orphan
-  // pivot parts without a sheet relationship stay on the hybrid preserved path.
   if (!liftedAny) return;
 
   if (consumedCacheIds.size > 0) {
@@ -176,12 +213,13 @@ export function extractPivots(model: WorkbookModel): void {
 
     if (model.preservedWorkbookRelationships !== undefined) {
       const consumedParts = new Set(
-        [...consumedCacheIds].map((id) => cacheById.get(id)?.defPart).filter((part): part is string => part !== undefined),
+        [...consumedCacheIds]
+          .map((id) => cacheById.get(id)?.defPart)
+          .filter((part): part is string => part !== undefined),
       );
-      model.preservedWorkbookRelationships = model.preservedWorkbookRelationships.filter((entry) => {
-        if (entry.partName !== undefined && consumedParts.has(entry.partName)) return false;
-        return true;
-      });
+      model.preservedWorkbookRelationships = model.preservedWorkbookRelationships.filter(
+        (entry) => entry.partName === undefined || !consumedParts.has(entry.partName),
+      );
       if (model.preservedWorkbookRelationships.length === 0) {
         model.preservedWorkbookRelationships = undefined;
       }
@@ -190,124 +228,155 @@ export function extractPivots(model: WorkbookModel): void {
 }
 
 /**
- * Writes modelled pivot tables into a package after the hybrid patches.
+ * Applies modelled pivot tables directly onto an already-decompressed archive map.
  *
- * @param bytes Package produced by the hybrid writer.
+ * Preserves any existing foreign Excel `<pivotCache>` entries and relationships
+ * without deleting or colliding with them, creates the required ECMA-376
+ * `xl/pivotTables/_rels/pivotTableN.xml.rels` relationship to each table's cache,
+ * and never injects an invalid `<pivotTables>` element into worksheet XML.
+ *
+ * @param archive Package entries, edited in place.
  * @param model Workbook owning the pivots.
- * @returns The package with pivot parts attached.
+ * @returns `true` when at least one pivot table was written.
  */
-export function applyPivots(bytes: Uint8Array, model: WorkbookModel): Uint8Array {
-  if (!workbookHasPivots(model)) return bytes;
-  const archive = safeUnzip(bytes);
+export function applyPivotsArchive(
+  archive: Record<string, Uint8Array>,
+  model: WorkbookModel,
+): boolean {
+  if (!workbookHasPivots(model)) return false;
+
   const partPaths = sheetPartPaths(archive);
   let tableIndex = nextPartIndex(archive, model, /^xl\/pivotTables\/pivotTable(\d+)\.xml$/);
-  let cacheIndex = nextPartIndex(archive, model, /^xl\/pivotCache\/pivotCacheDefinition(\d+)\.xml$/);
+  let cacheIndex = Math.max(
+    nextPartIndex(archive, model, /^xl\/pivotCache\/pivotCacheDefinition(\d+)\.xml$/),
+    nextPartIndex(archive, model, /^xl\/pivotCache\/pivotCacheRecords(\d+)\.xml$/),
+  );
 
-  const cacheParts = new Map<number, { defPart: string; recordsPart: string; relId: string }>();
   const allPivots: { sheetIndex: number; pivot: PivotTableModel }[] = [];
   model.sheets.forEach((sheet, sheetIndex) => {
     for (const pivot of sheet.pivots ?? []) allPivots.push({ sheetIndex, pivot });
   });
 
-  // Emit one cache part per cacheId.
+  // Collect cacheIds already declared by preserved Excel pivots in `xl/workbook.xml`.
+  const workbookPart = archive['xl/workbook.xml'];
+  const existingWorkbookXml = workbookPart === undefined ? '' : strFromU8(workbookPart);
+  const existingCacheIds = new Set<number>();
+  let maxCacheId = 0;
+  for (const el of childElements(findElement(existingWorkbookXml, 'pivotCaches')?.body ?? '', 'pivotCache')) {
+    const id = Number(attributeOf(el, 'cacheId'));
+    if (Number.isFinite(id)) {
+      existingCacheIds.add(id);
+      if (id > maxCacheId) maxCacheId = id;
+    }
+  }
+  const cacheIdMap = new Map<number, number>();
+  const resolvedCacheId = (original: number): number => {
+    const mapped = cacheIdMap.get(original);
+    if (mapped !== undefined) return mapped;
+    let next = Number.isInteger(original) && original >= 0 ? original : maxCacheId + 1;
+    if (existingCacheIds.has(next)) {
+      next = maxCacheId + 1;
+    }
+    existingCacheIds.add(next);
+    if (next > maxCacheId) maxCacheId = next;
+    cacheIdMap.set(original, next);
+    return next;
+  };
+
+  const workbookRels = readRelationships(archive, 'xl/workbook.xml');
+  const cacheParts = new Map<number, { writtenCacheId: number; defPart: string; recordsPart: string; relId: string }>();
+
+  // Emit one cache part per modelled cacheId.
   for (const { sheetIndex, pivot } of allPivots) {
     if (cacheParts.has(pivot.cacheId)) continue;
     const sheet = model.sheets[sheetIndex]!;
     const defPart = `xl/pivotCache/pivotCacheDefinition${cacheIndex}.xml`;
     const recordsPart = `xl/pivotCache/pivotCacheRecords${cacheIndex}.xml`;
-    const relId = `cfpv${cacheIndex}`;
+    const relId = freeRelationshipId(workbookRels, 'cfpv');
+    workbookRels.push({ id: relId, type: REL_PIVOT_CACHE, target: '', part: defPart, element: '' });
     cacheIndex += 1;
-    // Prefer the imported parts when present: regenerating a real Excel pivot
-    // from a partial field model loses layout options LibreOffice and Excel keep.
-    // Created pivots have no raw cache and are built from the source range.
-    if (pivot.rawCacheDefinitionXml !== undefined && pivot.rawCacheRecordsXml !== undefined) {
-      let defXml = pivot.rawCacheDefinitionXml;
-      // Parts are renumbered on write; the definition must name the relationship
-      // we emit below as rId1. That is the only attribute we touch on an import.
-      if (/\br:id="/.test(defXml)) defXml = defXml.replace(/\br:id="[^"]*"/, 'r:id="rId1"');
-      else defXml = defXml.replace(/<pivotCacheDefinition\b/, `<pivotCacheDefinition xmlns:r="${NS_R}" r:id="rId1"`);
+
+    const writtenCacheId = resolvedCacheId(pivot.cacheId);
+    // Editable pivots are always regenerated from the model so edits survive save/reload.
+    // Raw cache XML is used only for non-editable pivots (`editable === false`).
+    const useRawCache =
+      !pivot.editable &&
+      pivot.rawCacheDefinitionXml !== undefined &&
+      pivot.rawCacheRecordsXml !== undefined;
+    if (useRawCache) {
+      let defXml = pivot.rawCacheDefinitionXml!;
+      const openEnd = defXml.indexOf('>');
+      const openTag = openEnd < 0 ? defXml : defXml.slice(0, openEnd + 1);
+      if (!/\bxmlns:r\s*=/.test(openTag)) {
+        defXml = defXml.replace(/<((?:\w+:)?pivotCacheDefinition)\b/, `<$1 xmlns:r="${NS_R}"`);
+      }
+      defXml = withAttribute(defXml, 'r:id', 'rId1');
       archive[defPart] = strToU8(defXml);
-      archive[recordsPart] = strToU8(pivot.rawCacheRecordsXml);
+      archive[recordsPart] = strToU8(pivot.rawCacheRecordsXml!);
     } else {
       const built = buildCacheParts(model, sheet, pivot);
       archive[defPart] = strToU8(built.definition);
       archive[recordsPart] = strToU8(built.records);
     }
-    archive[relationshipsPartOf(defPart)] = strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<Relationships xmlns="${NS_REL}">` +
-        `<Relationship Id="rId1" Type="${REL_PIVOT_RECORDS}" Target="pivotCacheRecords${cacheIndex - 1}.xml"/>` +
-        `</Relationships>`,
-    );
-    // Fix records target to match the actual file name.
+
     const recordsFile = recordsPart.slice(recordsPart.lastIndexOf('/') + 1);
     archive[relationshipsPartOf(defPart)] = strToU8(
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Relationships xmlns="${NS_REL}">` +
-        `<Relationship Id="rId1" Type="${REL_PIVOT_RECORDS}" Target="${recordsFile}"/>` +
+        `<Relationship Id="rId1" Type="${REL_PIVOT_RECORDS}" Target="${escapeAttr(recordsFile)}"/>` +
         `</Relationships>`,
     );
-    // Point a generated definition at its records relationship. Imported
-    // definitions already name their own r:id; leave them untouched.
-    if (pivot.rawCacheDefinitionXml === undefined) {
-      let defXml = strFromU8(archive[defPart]!);
-      if (!/\br:id=/.test(defXml)) {
-        defXml = defXml.replace(/<pivotCacheDefinition\b/, `<pivotCacheDefinition xmlns:r="${NS_R}" r:id="rId1"`);
-      } else {
-        defXml = defXml.replace(/\br:id="[^"]*"/, 'r:id="rId1"');
-      }
-      archive[defPart] = strToU8(defXml);
-    }
     ensureContentType(archive, defPart, CT_PIVOT_CACHE);
     ensureContentType(archive, recordsPart, CT_PIVOT_RECORDS);
-    cacheParts.set(pivot.cacheId, { defPart, recordsPart, relId });
+    cacheParts.set(pivot.cacheId, { writtenCacheId, defPart, recordsPart, relId });
   }
 
-  // Workbook pivotCaches + relationships.
-  const workbookRelsName = 'xl/_rels/workbook.xml.rels';
-  let workbookRels = archive[workbookRelsName] === undefined ? '' : strFromU8(archive[workbookRelsName]!);
-  // Drop previous pivot cache relationships we may re-emit.
-  workbookRels = workbookRels.replace(
-    new RegExp(`<Relationship[^>]*Type="${escapeRegExp(REL_PIVOT_CACHE)}"[^>]*/>`, 'g'),
-    '',
-  );
-  const cacheElements: string[] = [];
-  for (const [cacheId, parts] of cacheParts) {
+  // Append new workbook pivotCache relationships (preserving any foreign Excel pivot caches).
+  const newCacheElements: string[] = [];
+  for (const parts of cacheParts.values()) {
     const target = parts.defPart.replace(/^xl\//, '');
-    const rel =
-      `<Relationship Id="${parts.relId}" Type="${REL_PIVOT_CACHE}" Target="${target}"/>`;
-    const end = workbookRels.lastIndexOf('</Relationships>');
-    workbookRels =
-      end < 0
-        ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-          `<Relationships xmlns="${NS_REL}">${rel}</Relationships>`
-        : `${workbookRels.slice(0, end)}${rel}${workbookRels.slice(end)}`;
-    cacheElements.push(`<pivotCache cacheId="${cacheId}" r:id="${parts.relId}"/>`);
+    addRelationship(archive, 'xl/workbook.xml', {
+      id: parts.relId,
+      type: REL_PIVOT_CACHE,
+      target,
+    });
+    newCacheElements.push(`<pivotCache cacheId="${parts.writtenCacheId}" r:id="${parts.relId}"/>`);
   }
-  archive[workbookRelsName] = strToU8(workbookRels);
 
-  let workbookXml = strFromU8(archive['xl/workbook.xml']!);
-  workbookXml = workbookXml
-    .replace(/<(?:\w+:)?pivotCaches\b[^>]*\/>/g, '')
-    .replace(/<(?:\w+:)?pivotCaches\b[^>]*>[\s\S]*?<\/(?:\w+:)?pivotCaches\s*>/g, '');
-  if (!/\bxmlns:r=/.test(workbookXml)) {
-    workbookXml = workbookXml.replace(/<(\w+:)?workbook\b/, `<$1workbook xmlns:r="${NS_R}"`);
+  if (workbookPart !== undefined && newCacheElements.length > 0) {
+    let workbookXml = strFromU8(workbookPart);
+    const rootMatch = /<((?:\w+:)?workbook)\b([^>]*)>/.exec(workbookXml);
+    if (rootMatch !== null && !/\bxmlns:r\s*=/.test(rootMatch[2] ?? '')) {
+      const at = rootMatch.index + `<${rootMatch[1]!}`.length;
+      workbookXml = `${workbookXml.slice(0, at)} xmlns:r="${NS_R}"${workbookXml.slice(at)}`;
+    }
+    const existingPivotCaches = directChildren(workbookXml).find((child) => child.name === 'pivotCaches');
+    if (existingPivotCaches !== undefined) {
+      const block = workbookXml.slice(existingPivotCaches.start, existingPivotCaches.end);
+      const closeAt = block.lastIndexOf('</');
+      const merged =
+        closeAt >= 0
+          ? `${block.slice(0, closeAt)}${newCacheElements.join('')}${block.slice(closeAt)}`
+          : `<pivotCaches>${newCacheElements.join('')}</pivotCaches>`;
+      workbookXml = `${workbookXml.slice(0, existingPivotCaches.start)}${merged}${workbookXml.slice(existingPivotCaches.end)}`;
+    } else {
+      const pivotCachesXml = `<pivotCaches>${newCacheElements.join('')}</pivotCaches>`;
+      const targetPos = WORKBOOK_ORDER.indexOf('pivotCaches');
+      const later = directChildren(workbookXml).find((child) => WORKBOOK_ORDER.indexOf(child.name) > targetPos);
+      if (later !== undefined) {
+        workbookXml = `${workbookXml.slice(0, later.start)}${pivotCachesXml}${workbookXml.slice(later.start)}`;
+      } else {
+        const closing = workbookXml.lastIndexOf('</');
+        workbookXml =
+          closing < 0
+            ? `${workbookXml}${pivotCachesXml}`
+            : `${workbookXml.slice(0, closing)}${pivotCachesXml}${workbookXml.slice(closing)}`;
+      }
+    }
+    archive['xl/workbook.xml'] = strToU8(workbookXml);
   }
-  const pivotCachesXml = `<pivotCaches>${cacheElements.join('')}</pivotCaches>`;
-  // CT_Workbook places pivotCaches after calcPr.
-  if (workbookXml.includes('</calcPr>') || workbookXml.includes('<calcPr')) {
-    workbookXml = workbookXml.replace(
-      /(<calcPr\b[^>]*\/>|<\/calcPr>)/,
-      (match) => `${match}${pivotCachesXml}`,
-    );
-  } else {
-    const closing = workbookXml.lastIndexOf('</');
-    workbookXml =
-      closing < 0 ? `${workbookXml}${pivotCachesXml}` : `${workbookXml.slice(0, closing)}${pivotCachesXml}${workbookXml.slice(closing)}`;
-  }
-  archive['xl/workbook.xml'] = strToU8(workbookXml);
 
-  // Per-sheet pivot tables.
+  // Per-sheet pivot tables: attach via sheet `.rels` and pivotTable `.rels` (never `<pivotTables>` in `sheetN.xml`).
   const pivotsBySheet = new Map<number, PivotTableModel[]>();
   for (const { sheetIndex, pivot } of allPivots) {
     const list = pivotsBySheet.get(sheetIndex) ?? [];
@@ -318,49 +387,69 @@ export function applyPivots(bytes: Uint8Array, model: WorkbookModel): Uint8Array
   for (const [sheetIndex, pivots] of pivotsBySheet) {
     const sheetPart = partPaths[sheetIndex];
     if (sheetPart === undefined) continue;
-    const sheetRelsName = relationshipsPartOf(sheetPart);
-    let sheetRels = archive[sheetRelsName] === undefined ? '' : strFromU8(archive[sheetRelsName]!);
-    sheetRels = sheetRels.replace(
-      new RegExp(`<Relationship[^>]*Type="${escapeRegExp(REL_PIVOT_TABLE)}"[^>]*/>`, 'g'),
-      '',
-    );
-    const tableRefs: string[] = [];
-    pivots.forEach((pivot, index) => {
+    const sheetRels = readRelationships(archive, sheetPart);
+
+    for (const pivot of pivots) {
+      const cacheInfo = cacheParts.get(pivot.cacheId);
+      if (cacheInfo === undefined) continue;
       const tablePart = `xl/pivotTables/pivotTable${tableIndex}.xml`;
       tableIndex += 1;
-      const relId = `cfpvt${sheetIndex + 1}_${index + 1}`;
-      const xml =
-        pivot.rawXml !== undefined
+
+      const relId = freeRelationshipId(sheetRels, 'cfpvt');
+      sheetRels.push({ id: relId, type: REL_PIVOT_TABLE, target: '', part: tablePart, element: '' });
+
+      let xml =
+        !pivot.editable && pivot.rawXml !== undefined
           ? pivot.rawXml
-          : serializePivotTable(model, model.sheets[sheetIndex]!, pivot);
+          : serializePivotTable(model, model.sheets[sheetIndex]!, pivot, cacheInfo.writtenCacheId);
+      if (!pivot.editable && cacheInfo.writtenCacheId !== pivot.cacheId) {
+        xml = withAttribute(xml, 'cacheId', String(cacheInfo.writtenCacheId));
+      }
       archive[tablePart] = strToU8(xml);
       ensureContentType(archive, tablePart, CT_PIVOT_TABLE);
-      const target = `../pivotTables/${tablePart.slice(tablePart.lastIndexOf('/') + 1)}`;
-      const rel = `<Relationship Id="${relId}" Type="${REL_PIVOT_TABLE}" Target="${target}"/>`;
-      const end = sheetRels.lastIndexOf('</Relationships>');
-      sheetRels =
-        end < 0
-          ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-            `<Relationships xmlns="${NS_REL}">${rel}</Relationships>`
-          : `${sheetRels.slice(0, end)}${rel}${sheetRels.slice(end)}`;
-      tableRefs.push(`<pivotTablePart r:id="${relId}"/>`);
-    });
-    archive[sheetRelsName] = strToU8(sheetRels);
 
-    let sheetXml = strFromU8(archive[sheetPart]!);
-    sheetXml = sheetXml
-      .replace(/<(?:\w+:)?pivotTables\b[^>]*\/>/g, '')
-      .replace(/<(?:\w+:)?pivotTables\b[^>]*>[\s\S]*?<\/(?:\w+:)?pivotTables\s*>/g, '');
-    if (!/\bxmlns:r=/.test(sheetXml)) {
-      sheetXml = sheetXml.replace(/<(\w+:)?worksheet\b/, `<$1worksheet xmlns:r="${NS_R}"`);
+      // ECMA-376 requires each pivotTableN.xml to have a `.rels` part pointing to its pivotCacheDefinition.
+      archive[relationshipsPartOf(tablePart)] = strToU8(
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+          `<Relationships xmlns="${NS_REL}">` +
+          `<Relationship Id="rId1" Type="${REL_PIVOT_CACHE}" Target="${escapeAttr(relativeTarget(tablePart, cacheInfo.defPart))}"/>` +
+          `</Relationships>`,
+      );
+
+      addRelationship(archive, sheetPart, {
+        id: relId,
+        type: REL_PIVOT_TABLE,
+        target: relativeTarget(sheetPart, tablePart),
+      });
     }
-    const pivotTablesXml = `<pivotTables count="${tableRefs.length}">${tableRefs.join('')}</pivotTables>`;
-    const closing = sheetXml.lastIndexOf('</');
-    archive[sheetPart] = strToU8(
-      closing < 0 ? `${sheetXml}${pivotTablesXml}` : `${sheetXml.slice(0, closing)}${pivotTablesXml}${sheetXml.slice(closing)}`,
-    );
   }
 
+  return true;
+}
+
+/**
+ * Writes modelled pivot tables into a package after the hybrid patches.
+ *
+ * @param bytes Package produced by the hybrid writer.
+ * @param model Workbook owning the pivots.
+ * @param report Optional compatibility report for surfacing failures.
+ * @returns The package with pivot parts attached.
+ */
+export function applyPivots(
+  bytes: Uint8Array,
+  model: WorkbookModel,
+  report?: CompatibilityReport,
+): Uint8Array {
+  if (!workbookHasPivots(model)) return bytes;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    if (report !== undefined) reportDegradation(report, 'pivotTables');
+    return bytes;
+  }
+  if (!applyPivotsArchive(archive, model)) return bytes;
   return zipSync(archive, { level: 6 });
 }
 
@@ -380,7 +469,8 @@ function parsePivotDefinition(
 ): PivotTableModel {
   const root = findElement(xml, 'pivotTableDefinition');
   const attrs = root === undefined ? '' : root.attributes;
-  const name = attributeOf(`<x ${attrs}>`, 'name') ?? 'PivotTable';
+  const rawName = attributeOf(`<x ${attrs}>`, 'name');
+  const name = rawName === undefined ? 'PivotTable' : decodeText(rawName);
   const cacheId = Number(attributeOf(`<x ${attrs}>`, 'cacheId') ?? '0');
   const locationEl = childElement(root?.body ?? '', 'location');
   const location = attributeOf(locationEl ?? '', 'ref')?.split(':')[0] ?? 'A1';
@@ -416,12 +506,11 @@ function parsePivotDefinition(
       dataFields.push({
         name: fieldNames[index]!,
         aggregation: OOXML_TO_AGG[subtotal] ?? 'sum',
-        ...(nameAttr === undefined ? {} : { caption: nameAttr }),
+        ...(nameAttr === undefined ? {} : { caption: decodeText(nameAttr) }),
       });
     }
   }
 
-  // When field metadata is incomplete, keep the part verbatim and mark non-editable.
   const source = readCacheSource(cache?.definition ?? '');
   const editable =
     fieldNames.length > 0 &&
@@ -440,22 +529,26 @@ function parsePivotDefinition(
     pageFields,
     dataFields: dataFields.length > 0 ? dataFields : [{ name: fieldNames[0] ?? 'Field1', aggregation: 'sum' }],
     editable,
-    rawXml: xml,
-    ...(cache?.definition === undefined ? {} : { rawCacheDefinitionXml: cache.definition }),
-    ...(cache?.records === undefined ? {} : { rawCacheRecordsXml: cache.records }),
+    ...(!editable ? { rawXml: xml } : {}),
+    ...(!editable && cache?.definition !== undefined ? { rawCacheDefinitionXml: cache.definition } : {}),
+    ...(!editable && cache?.records !== undefined ? { rawCacheRecordsXml: cache.records } : {}),
   };
 }
 
 function readCacheFieldNames(definition: string): string[] {
   const fields = childElements(childElement(definition, 'cacheFields') ?? definition, 'cacheField');
-  return fields.map((field, index) => attributeOf(field, 'name') ?? `Field${index + 1}`);
+  return fields.map((field, index) => {
+    const raw = attributeOf(field, 'name');
+    return raw === undefined ? `Field${index + 1}` : decodeText(raw);
+  });
 }
 
 function readCacheSource(definition: string): string | undefined {
   const source = childElement(definition, 'worksheetSource');
   if (source === undefined) return undefined;
   const ref = attributeOf(source, 'ref');
-  const sheet = attributeOf(source, 'sheet');
+  const rawSheet = attributeOf(source, 'sheet');
+  const sheet = rawSheet === undefined ? undefined : decodeText(rawSheet);
   if (ref === undefined) return undefined;
   return sheet === undefined ? ref : `'${sheet.replace(/'/g, "''")}'!${ref}`;
 }
@@ -467,7 +560,7 @@ function buildCacheParts(
 ): { definition: string; records: string } {
   const sourceSheet = resolvePivotSourceSheet(workbook, pivot, sheet) ?? sheet;
   const range = parsePivotSourceRange(pivot.sourceRef);
-  if (range === undefined) return { definition: emptyCacheDefinition(pivot), records: emptyCacheRecords() };
+  if (range === undefined) return { definition: emptyCacheDefinition(), records: emptyCacheRecords() };
   const headers = pivotFieldNames(sourceSheet, range);
   const shared: string[][] = headers.map(() => []);
   const sharedIndex: Map<string, number>[] = headers.map(() => new Map());
@@ -533,7 +626,12 @@ function buildCacheParts(
   return { definition, records };
 }
 
-function serializePivotTable(workbook: WorkbookModel, sheet: SheetModel, pivot: PivotTableModel): string {
+function serializePivotTable(
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  pivot: PivotTableModel,
+  cacheId: number,
+): string {
   const sourceSheet = resolvePivotSourceSheet(workbook, pivot, sheet) ?? sheet;
   const range = parsePivotSourceRange(pivot.sourceRef);
   const headers = range === undefined ? pivot.rowFields : pivotFieldNames(sourceSheet, range);
@@ -552,11 +650,7 @@ function serializePivotTable(workbook: WorkbookModel, sheet: SheetModel, pivot: 
             ? ' axis="axisPage"'
             : '';
       const dataField = pivot.dataFields.some((field) => field.name === name);
-      const attrs = [
-        axis,
-        dataField ? ' dataField="1"' : '',
-        ' showAll="0"',
-      ].join('');
+      const attrs = [axis, dataField ? ' dataField="1"' : '', ' showAll="0"'].join('');
       return `<pivotField${attrs}/>`;
     })
     .join('');
@@ -591,12 +685,11 @@ function serializePivotTable(workbook: WorkbookModel, sheet: SheetModel, pivot: 
     })
     .join('')}</dataFields>`;
 
-  // Estimate a location rectangle from the top-left; Excel refreshes on open.
   const locationRef = pivot.location.includes(':') ? pivot.location : `${pivot.location}:${pivot.location}`;
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<pivotTableDefinition xmlns="${NS_MAIN}" name="${escapeAttr(pivot.name)}" cacheId="${pivot.cacheId}" ` +
+    `<pivotTableDefinition xmlns="${NS_MAIN}" name="${escapeAttr(pivot.name)}" cacheId="${cacheId}" ` +
     `dataOnRows="0" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" ` +
     `applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" ` +
     `dataCaption="Values" updatedVersion="8" minRefreshableVersion="3" useAutoFormatting="1" ` +
@@ -609,11 +702,11 @@ function serializePivotTable(workbook: WorkbookModel, sheet: SheetModel, pivot: 
   );
 }
 
-function emptyCacheDefinition(pivot: PivotTableModel): string {
+function emptyCacheDefinition(): string {
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<pivotCacheDefinition xmlns="${NS_MAIN}" xmlns:r="${NS_R}" r:id="rId1" refreshOnLoad="1" ` +
-    `recordCount="0"><cacheSource type="worksheet"><worksheetSource ref="A1" sheet="Sheet1"/>` +
+    `refreshedBy="CellForge" recordCount="0"><cacheSource type="worksheet"><worksheetSource ref="A1" sheet="Sheet1"/>` +
     `</cacheSource><cacheFields count="0"/></pivotCacheDefinition>`
   );
 }
@@ -633,89 +726,16 @@ function resolveCacheRecordsPart(model: WorkbookModel, definitionPart: string): 
     if (!type.endsWith('/pivotCacheRecords')) continue;
     const target = attributeOf(rel, 'Target');
     if (target === undefined) continue;
-    return resolveRelationshipTarget(definitionPart, target);
+    return resolveTarget(definitionPart, decodeText(target));
   }
   return undefined;
 }
 
 function absoluteA1(range: { start: { row: number; col: number }; end: { row: number; col: number } }): string {
-  const cell = (row: number, col: number): string => `$${colName(col)}$${row + 1}`;
+  const cell = (row: number, col: number): string => `$${columnIndexToName(col)}$${row + 1}`;
   const start = cell(range.start.row, range.start.col);
   const end = cell(range.end.row, range.end.col);
   return start === end ? start : `${start}:${end}`;
-}
-
-function colName(col: number): string {
-  let name = '';
-  let index = col;
-  do {
-    name = String.fromCharCode((index % 26) + 65) + name;
-    index = Math.floor(index / 26) - 1;
-  } while (index >= 0);
-  return name;
-}
-
-function escapeAttr(value: string): string {
-  return escapeText(value).replace(/"/g, '&quot;');
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function ensureContentType(archive: Record<string, Uint8Array>, partName: string, contentType: string): void {
-  const typesName = '[Content_Types].xml';
-  const types = archive[typesName];
-  if (types === undefined) return;
-  let xml = strFromU8(types);
-  const partPath = `/${partName}`;
-  if (xml.includes(`PartName="${partPath}"`)) return;
-  const override = `<Override PartName="${partPath}" ContentType="${contentType}"/>`;
-  const closing = xml.lastIndexOf('</Types>');
-  if (closing < 0) return;
-  archive[typesName] = strToU8(`${xml.slice(0, closing)}${override}${xml.slice(closing)}`);
-}
-
-function stripContentType(model: WorkbookModel, partName: string): void {
-  const types = model.preservedContentTypes;
-  if (types === undefined) return;
-  const partPath = `/${partName.replace(/^\/+/, '')}`;
-  const next = types.replace(
-    new RegExp(`<Override\\b[^>]*PartName="${escapeRegExp(partPath)}"[^>]*/>`, 'g'),
-    '',
-  );
-  if (next !== types) model.preservedContentTypes = next;
-}
-
-function relationshipsPartOf(partName: string): string {
-  const slash = partName.lastIndexOf('/');
-  return `${partName.slice(0, slash)}/_rels/${partName.slice(slash + 1)}.rels`;
-}
-
-function resolveRelationshipTarget(fromPart: string, target: string): string | undefined {
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) return undefined;
-  if (target.startsWith('/')) return target.replace(/^\/+/, '');
-  const folder = fromPart.slice(0, fromPart.lastIndexOf('/'));
-  const resolved: string[] = [];
-  for (const segment of `${folder}/${target}`.split('/')) {
-    if (segment === '' || segment === '.') continue;
-    if (segment === '..') resolved.pop();
-    else resolved.push(segment);
-  }
-  return resolved.join('/');
-}
-
-function sheetPartPaths(archive: Record<string, Uint8Array>): (string | undefined)[] {
-  const workbookRels = archive['xl/_rels/workbook.xml.rels'];
-  if (workbookRels === undefined) return [];
-  const paths: (string | undefined)[] = [];
-  for (const rel of childElements(strFromU8(workbookRels), 'Relationship')) {
-    const type = attributeOf(rel, 'Type') ?? '';
-    if (!type.endsWith('/worksheet')) continue;
-    const target = attributeOf(rel, 'Target');
-    paths.push(target === undefined ? undefined : resolveRelationshipTarget('xl/workbook.xml', target));
-  }
-  return paths;
 }
 
 function nextPartIndex(archive: Record<string, Uint8Array>, model: WorkbookModel, pattern: RegExp): number {

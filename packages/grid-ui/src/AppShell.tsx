@@ -36,8 +36,12 @@ export interface AppShellProps {
   onImportCsv(): void;
   /** Called when the user asks to export the active sheet as CSV. */
   onExportCsv(): void;
+  /** Called when the user opens Page Setup & PDF Export. */
+  onPageSetupPdf?(): void;
   /** Called on the first edit after a load or a save. */
   onDirtyChange(dirty: boolean): void;
+  /** Called on every edit, including edits after the document is already dirty. */
+  onDocumentEdit?(): void;
   /** Features of the open document the application cannot keep on save. */
   warning?: string[];
   /** A one-line message about the last action, shown until dismissed. */
@@ -60,13 +64,15 @@ export interface AppShellProps {
  * @returns The complete application surface.
  */
 export function AppShell(props: AppShellProps): ReactElement {
+  const { onGridReady } = props;
   const copy = useMemo(() => copyFor(props.locale), [props.locale]);
   const handleRef = useRef<GridHandle | undefined>(undefined);
   const [summary, setSummary] = useState<SelectionSummary | undefined>(undefined);
   const [formulaText, setFormulaText] = useState('');
-  const [status, setStatus] = useState<string | undefined>(undefined);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [findMatchCase, setFindMatchCase] = useState(false);
+  const [findEntireCell, setFindEntireCell] = useState(false);
   const [findMessage, setFindMessage] = useState<string | undefined>(undefined);
   // Bumped on every request, and used as the field's key: remounting is what
   // puts the cursor back in a field that is already on screen.
@@ -83,6 +89,12 @@ export function AppShell(props: AppShellProps): ReactElement {
     setFindEpoch((epoch) => epoch + 1);
   }, [props.findRequest]);
 
+  // Switching documents invalidates any previous search anchor and result label.
+  useEffect(() => {
+    findAnchorRef.current = undefined;
+    setFindMessage(undefined);
+  }, [props.documentName]);
+
   const changeFindQuery = useCallback((text: string) => {
     setFindQuery(text);
     // A new query is a new search: keeping the old position would skip every
@@ -94,7 +106,11 @@ export function AppShell(props: AppShellProps): ReactElement {
   const findNextMatch = useCallback(() => {
     const handle = handleRef.current;
     if (handle === undefined || findQuery === '') return;
-    const found = handle.findNext(findQuery, {}, findAnchorRef.current);
+    const found = handle.findNext(
+      findQuery,
+      { matchCase: findMatchCase, entireCell: findEntireCell },
+      findAnchorRef.current,
+    );
     if (found === undefined) {
       findAnchorRef.current = undefined;
       setFindMessage(copy.searchNoResult);
@@ -104,14 +120,14 @@ export function AppShell(props: AppShellProps): ReactElement {
     const where = `${found.match.sheetName}!${found.match.a1}`;
     const rank = `${found.index}/${found.total}`;
     setFindMessage(`${where} (${rank})${found.wrapped ? ` · ${copy.searchWrapped}` : ''}`);
-  }, [copy.searchNoResult, copy.searchWrapped, findQuery]);
+  }, [copy.searchNoResult, copy.searchWrapped, findEntireCell, findMatchCase, findQuery]);
 
   const onReady = useCallback(
     (handle: GridHandle) => {
       handleRef.current = handle;
-      props.onGridReady(handle);
+      onGridReady(handle);
     },
-    [props],
+    [onGridReady],
   );
 
   const onSelectionChange = useCallback((next: SelectionSummary | undefined) => {
@@ -157,6 +173,16 @@ export function AppShell(props: AppShellProps): ReactElement {
           <button type="button" className="cf-button" onClick={props.onExportCsv} title={copy.csvExportTitle}>
             {copy.exportCsv}
           </button>
+          {props.onPageSetupPdf === undefined ? null : (
+            <button
+              type="button"
+              className="cf-button"
+              onClick={props.onPageSetupPdf}
+              title={copy.pageSetupTitle}
+            >
+              {copy.pageSetupPdfButton}
+            </button>
+          )}
           <button
             type="button"
             className="cf-button"
@@ -198,6 +224,30 @@ export function AppShell(props: AppShellProps): ReactElement {
           >
             {copy.searchNext}
           </button>
+          <label className="cf-search-option">
+            <input
+              type="checkbox"
+              checked={findMatchCase}
+              onChange={(event) => {
+                setFindMatchCase(event.target.checked);
+                findAnchorRef.current = undefined;
+                setFindMessage(undefined);
+              }}
+            />
+            <span>{copy.searchMatchCase}</span>
+          </label>
+          <label className="cf-search-option">
+            <input
+              type="checkbox"
+              checked={findEntireCell}
+              onChange={(event) => {
+                setFindEntireCell(event.target.checked);
+                findAnchorRef.current = undefined;
+                setFindMessage(undefined);
+              }}
+            />
+            <span>{copy.searchEntireCell}</span>
+          </label>
           <span className="cf-search-status" role="status">
             {findMessage ?? ''}
           </span>
@@ -269,11 +319,12 @@ export function AppShell(props: AppShellProps): ReactElement {
           onReady={onReady}
           onSelectionChange={onSelectionChange}
           onDirtyChange={props.onDirtyChange}
+          {...(props.onDocumentEdit === undefined ? {} : { onDocumentEdit: props.onDocumentEdit })}
         />
       </main>
 
       <footer className="cf-status">
-        <span className="cf-status-message">{status ?? copy.statusEmpty}</span>
+        <span className="cf-status-message">{copy.statusEmpty}</span>
         <span className="cf-status-metrics">
           {summary === undefined || summary.count === 0 ? null : (
             <>
@@ -283,10 +334,10 @@ export function AppShell(props: AppShellProps): ReactElement {
               {summary.numericCount > 0 ? (
                 <>
                   <span>
-                    {copy.statusSum} : <strong>{formatNumber(summary.sum)}</strong>
+                    {copy.statusSum} : <strong>{formatNumber(summary.sum, props.locale)}</strong>
                   </span>
                   <span>
-                    {copy.statusAverage} : <strong>{formatNumber(summary.average)}</strong>
+                    {copy.statusAverage} : <strong>{formatNumber(summary.average, props.locale)}</strong>
                   </span>
                 </>
               ) : null}
@@ -302,8 +353,11 @@ export function AppShell(props: AppShellProps): ReactElement {
  * Formats an aggregate for display, keeping it short.
  *
  * @param value Number to render.
+ * @param locale Interface locale.
  * @returns A localized number with at most two decimals.
  */
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+function formatNumber(value: number, locale: GridLocale): string {
+  return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'fr-FR', {
+    maximumFractionDigits: 2,
+  }).format(value);
 }

@@ -27,7 +27,7 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { safeUnzip } from './archive.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 import {
   NS_A,
   NS_R,
@@ -47,13 +47,22 @@ import {
   readRelationships,
   relationshipsPartOf,
   relativeTarget,
+  removeWorksheetChildren,
   resolveTarget,
   sheetPartPaths,
   stripContentType,
   worksheetChildren,
 } from './package-parts.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
-import { attributeOf, childElement, childElements, findElement } from './xml-text.js';
+import {
+  assertXmlBudget,
+  attributeOf,
+  childElement,
+  childElements,
+  decodeText,
+  directChildren,
+  findElement,
+} from './xml-text.js';
 
 const NS_CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const REL_DRAWING = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing';
@@ -92,33 +101,14 @@ interface ParsedAnchor {
   relId?: string;
 }
 
-function decodeAttribute(value: string): string {
-  return value.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (entity, name: string) => {
-    switch (name) {
-      case 'amp':
-        return '&';
-      case 'lt':
-        return '<';
-      case 'gt':
-        return '>';
-      case 'quot':
-        return '"';
-      case 'apos':
-        return "'";
-      default:
-        return String.fromCodePoint(Number(name.slice(1)));
-    }
-  });
-}
-
-function decodeBody(value: string): string {
-  return value.replace(/&(amp|lt|gt);/g, (_entity, name: string) => (name === 'amp' ? '&' : name === 'lt' ? '<' : '>'));
+function finiteNonNegative(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
 }
 
 function serializePoint(point: ChartAnchorPoint): string {
   return (
-    `<xdr:col>${point.col}</xdr:col><xdr:colOff>${point.colOff}</xdr:colOff>` +
-    `<xdr:row>${point.row}</xdr:row><xdr:rowOff>${point.rowOff}</xdr:rowOff>`
+    `<xdr:col>${finiteNonNegative(point.col)}</xdr:col><xdr:colOff>${finiteNonNegative(point.colOff)}</xdr:colOff>` +
+    `<xdr:row>${finiteNonNegative(point.row)}</xdr:row><xdr:rowOff>${finiteNonNegative(point.rowOff)}</xdr:rowOff>`
   );
 }
 
@@ -128,8 +118,8 @@ function serializeNonVisual(drawing: Omit<DrawingObjectModel, 'id'>, shapeId: nu
 }
 
 function serializeTransform(anchor: ChartAnchorModel): string {
-  const cx = anchor.kind === 'oneCell' ? (anchor.ext?.cx ?? 0) : 0;
-  const cy = anchor.kind === 'oneCell' ? (anchor.ext?.cy ?? 0) : 0;
+  const cx = anchor.kind === 'oneCell' ? finiteNonNegative(anchor.ext?.cx) : 0;
+  const cy = anchor.kind === 'oneCell' ? finiteNonNegative(anchor.ext?.cy) : 0;
   return `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`;
 }
 
@@ -146,7 +136,7 @@ function serializeShapeText(text: string): string {
 }
 
 /**
- * Serializes one anchor, the form {@link parseAnchor} reads back.
+ * Serializes one anchor, the form {@link parseDrawingAnchor} reads back.
  *
  * @param drawing Object to write.
  * @param shapeId The `cNvPr` id, unique inside the drawing part.
@@ -162,29 +152,38 @@ export function serializeDrawingAnchor(
   const from = `<xdr:from>${serializePoint(anchor.from)}</xdr:from>`;
   let content: string;
   if (drawing.kind === 'image') {
+    const blip = relId !== undefined && relId !== '' ? `<a:blip r:embed="${escapeAttr(relId)}"/>` : '<a:blip/>';
     content =
       `<xdr:pic><xdr:nvPicPr>${serializeNonVisual(drawing, shapeId)}` +
       `<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
-      `<xdr:blipFill><a:blip r:embed="${relId ?? ''}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+      `<xdr:blipFill>${blip}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
       `<xdr:spPr>${serializeTransform(anchor)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`;
   } else {
     const shape = drawing.shape;
-    const fill = shape?.fill === undefined ? '<a:noFill/>' : `<a:solidFill><a:srgbClr val="${shape.fill}"/></a:solidFill>`;
-    const width = shape?.lineWidth === undefined ? '' : ` w="${shape.lineWidth}"`;
+    const fill =
+      shape?.fill === undefined
+        ? '<a:noFill/>'
+        : `<a:solidFill><a:srgbClr val="${escapeAttr(shape.fill)}"/></a:solidFill>`;
+    const width =
+      shape?.lineWidth === undefined || !Number.isFinite(shape.lineWidth)
+        ? ''
+        : ` w="${Math.max(0, Math.trunc(shape.lineWidth))}"`;
     const line =
       shape?.line === undefined
         ? `<a:ln${width}><a:noFill/></a:ln>`
-        : `<a:ln${width}><a:solidFill><a:srgbClr val="${shape.line}"/></a:solidFill></a:ln>`;
+        : `<a:ln${width}><a:solidFill><a:srgbClr val="${escapeAttr(shape.line)}"/></a:solidFill></a:ln>`;
+    const preset = escapeAttr(shape?.preset ?? 'rect');
     content =
       `<xdr:sp macro="" textlink=""><xdr:nvSpPr>${serializeNonVisual(drawing, shapeId)}<xdr:cNvSpPr/></xdr:nvSpPr>` +
-      `<xdr:spPr>${serializeTransform(anchor)}<a:prstGeom prst="${shape?.preset ?? 'rect'}"><a:avLst/></a:prstGeom>${fill}${line}</xdr:spPr>` +
+      `<xdr:spPr>${serializeTransform(anchor)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${fill}${line}</xdr:spPr>` +
       `${shape?.text === undefined ? '' : serializeShapeText(shape.text)}</xdr:sp>`;
   }
   if (anchor.kind === 'twoCell' && anchor.to !== undefined) {
     return `<xdr:twoCellAnchor>${from}<xdr:to>${serializePoint(anchor.to)}</xdr:to>${content}<xdr:clientData/></xdr:twoCellAnchor>`;
   }
-  const ext = anchor.ext ?? { cx: 0, cy: 0 };
-  return `<xdr:oneCellAnchor>${from}<xdr:ext cx="${ext.cx}" cy="${ext.cy}"/>${content}<xdr:clientData/></xdr:oneCellAnchor>`;
+  const cx = finiteNonNegative(anchor.ext?.cx);
+  const cy = finiteNonNegative(anchor.ext?.cy);
+  return `<xdr:oneCellAnchor>${from}<xdr:ext cx="${cx}" cy="${cy}"/>${content}<xdr:clientData/></xdr:oneCellAnchor>`;
 }
 
 function readPoint(xml: string | undefined): ChartAnchorPoint | undefined {
@@ -229,12 +228,12 @@ export function parseDrawingAnchor(xml: string): ParsedAnchor | undefined {
   const properties = /<xdr:cNvPr id="(\d+)" name="([^"]*)"(?: descr="([^"]*)")?>/.exec(xml);
   if (properties?.[1] === undefined || properties[2] === undefined) return undefined;
   const shapeId = Number(properties[1]);
-  const name = decodeAttribute(properties[2]);
-  const description = properties[3] === undefined ? undefined : decodeAttribute(properties[3]);
+  const name = decodeText(properties[2]);
+  const description = properties[3] === undefined ? undefined : decodeText(properties[3]);
   const common = { name, ...(description === undefined ? {} : { description }), anchor };
 
   if (/<xdr:pic>/.test(xml)) {
-    const relId = /<a:blip r:embed="([^"]*)"\/>/.exec(xml)?.[1];
+    const relId = /<a:blip r:embed="([^"]+)"\/>/.exec(xml)?.[1];
     if (relId === undefined) return undefined;
     // The picture's bytes come from the media part; the caller fills them in.
     return { drawing: { kind: 'image', ...common }, shapeId, relId };
@@ -249,7 +248,7 @@ export function parseDrawingAnchor(xml: string): ParsedAnchor | undefined {
   if (outline === null) return undefined;
   const paragraphs = childElements(childElement(xml, 'txBody') ?? '', 'p').map((paragraph) => {
     const run = /<a:t>([\s\S]*?)<\/a:t>/.exec(paragraph)?.[1];
-    return run === undefined ? '' : decodeBody(run);
+    return run === undefined ? '' : decodeText(run);
   });
   const text = paragraphs.length === 0 ? undefined : paragraphs.join('\n');
   return {
@@ -268,14 +267,16 @@ export function parseDrawingAnchor(xml: string): ParsedAnchor | undefined {
   };
 }
 
-/** Anchors of a drawing in document order, with where each sits. */
+/**
+ * Direct child anchors/elements of `<wsDr>` in document order (handles `xdr:`,
+ * default-namespace unprefixed anchors, and `<mc:AlternateContent>` alike).
+ */
 function anchorsInOrder(xml: string): { text: string; start: number }[] {
-  const found: { text: string; start: number }[] = [];
-  for (const tag of ['oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor']) {
-    const pattern = new RegExp(`<xdr:${tag}\\b[^>]*>[\\s\\S]*?</xdr:${tag}\\s*>`, 'g');
-    for (const match of xml.matchAll(pattern)) found.push({ text: match[0], start: match.index });
-  }
-  return found.sort((left, right) => left.start - right.start);
+  assertXmlBudget(xml, 'drawing part');
+  return directChildren(xml).map((child) => ({
+    text: xml.slice(child.start, child.end),
+    start: child.start,
+  }));
 }
 
 /**
@@ -390,22 +391,25 @@ function ensureDrawingNamespaces(attributes: string): string {
 }
 
 /**
- * Writes modelled pictures and shapes into a package after the hybrid patches.
+ * Applies modelled pictures and shapes directly onto an already-decompressed archive map.
  *
- * @param bytes Package produced by the hybrid writer, charts included.
+ * @param archive Package entries, edited in place.
  * @param model Workbook owning the drawing objects.
- * @param report Report receiving a degradation when a carried drawing could not take our objects.
- * @returns The package with the objects appended to each sheet's drawing.
+ * @param report Report receiving degradations when an object or carried drawing cannot be written.
+ * @returns `true` when at least one drawing was written.
  */
-export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
-  if (!workbookHasDrawings(model)) return bytes;
-  const archive = safeUnzip(bytes);
+export function applyDrawingsArchive(
+  archive: Record<string, Uint8Array>,
+  model: WorkbookModel,
+  report?: CompatibilityReport,
+): boolean {
+  if (!workbookHasDrawings(model)) return false;
   const sheetParts = sheetPartPaths(archive);
   const taken = [...Object.keys(archive), ...model.preservedParts.keys()];
   let drawingIndex = nextIndex(taken, DRAWING_PART);
   let mediaIndex = nextIndex(taken, MEDIA_PART);
-  // One media part per distinct picture, however many objects show it.
   const mediaOf = new Map<Uint8Array, string>();
+  let changed = false;
 
   model.sheets.forEach((sheet, sheetIndex) => {
     const objects = sheet.drawings ?? [];
@@ -419,7 +423,6 @@ export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: 
     const carried = existing === undefined ? undefined : strFromU8(archive[existing.part!]!);
     const root = carried === undefined ? undefined : findElement(carried, 'wsDr');
     if (existing !== undefined && (carried === undefined || root === undefined)) {
-      // A drawing we cannot read cannot take new anchors; leave the sheet as it is.
       if (report !== undefined) reportDegradation(report, 'drawings');
       return;
     }
@@ -437,16 +440,21 @@ export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: 
 
     let body = root?.body ?? '';
     let nextShapeId = 1;
-    for (const match of (carried ?? '').matchAll(/<(?:\w+:)?cNvPr\b[^>]*?\bid="(\d+)"/g)) {
-      nextShapeId = Math.max(nextShapeId, Number(match[1]) + 1);
+    for (const match of (carried ?? '').matchAll(/<(?:\w+:)?cNvPr\b[^>]*>/g)) {
+      const id = Number(attributeOf(match[0], 'id'));
+      if (Number.isFinite(id)) nextShapeId = Math.max(nextShapeId, id + 1);
     }
 
-    // Relationships of the drawing grow as pictures are added; read them once and track ids.
     const drawingRelationships = existing === undefined ? [] : readRelationships(archive, drawingPart);
     const usedIds = new Set(drawingRelationships.map((entry) => entry.id));
+    let addedCount = 0;
     for (const object of objects) {
       let relId: string | undefined;
-      if (object.kind === 'image' && object.image !== undefined) {
+      if (object.kind === 'image') {
+        if (object.image === undefined) {
+          if (report !== undefined) reportDegradation(report, 'drawings');
+          continue;
+        }
         let media = mediaOf.get(object.image.data);
         if (media === undefined) {
           const format = IMAGE_FORMATS[object.image.format];
@@ -465,7 +473,9 @@ export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: 
       const { id: _id, ...content } = object;
       body += serializeDrawingAnchor(content, nextShapeId, relId);
       nextShapeId += 1;
+      addedCount += 1;
     }
+    if (addedCount === 0) return;
 
     const attributes = ensureDrawingNamespaces(root?.attributes ?? '');
     archive[drawingPart] =
@@ -481,15 +491,44 @@ export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: 
         target: relativeTarget(sheetPart, drawingPart),
       });
     }
-    // The sheet has to name the drawing; a carried relationship without its
-    // `<drawing>` element would leave the part unreachable.
+    // Replace any dangling `<drawing>` element when creating a fresh drawing,
+    // or ensure `<drawing r:id="..."/>` points at `relationshipId`.
     let sheetXml = strFromU8(archive[sheetPart]!);
-    if (!worksheetChildren(sheetXml).some((child) => child.name === 'drawing')) {
+    const existingDrawingTag = worksheetChildren(sheetXml).find((child) => child.name === 'drawing');
+    const existingDrawingId =
+      existingDrawingTag === undefined
+        ? undefined
+        : attributeOf(sheetXml.slice(existingDrawingTag.start, existingDrawingTag.end), 'r:id');
+    if (existingDrawingId !== relationshipId) {
+      sheetXml = removeWorksheetChildren(sheetXml, 'drawing');
       sheetXml = ensureRootNamespace(sheetXml, 'r', NS_R);
       sheetXml = insertWorksheetChild(sheetXml, 'drawing', `<drawing r:id="${relationshipId}"/>`);
       archive[sheetPart] = strToU8(sheetXml);
     }
+    changed = true;
   });
 
+  return changed;
+}
+
+/**
+ * Writes modelled pictures and shapes into a package after the hybrid patches.
+ *
+ * @param bytes Package produced by the hybrid writer, charts included.
+ * @param model Workbook owning the drawing objects.
+ * @param report Report receiving a degradation when a carried drawing could not take our objects.
+ * @returns The package with the objects appended to each sheet's drawing.
+ */
+export function applyDrawings(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
+  if (!workbookHasDrawings(model)) return bytes;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    if (report !== undefined) reportDegradation(report, 'drawings');
+    return bytes;
+  }
+  if (!applyDrawingsArchive(archive, model, report)) return bytes;
   return zipSync(archive, { level: 6 });
 }

@@ -18,6 +18,9 @@ const packageAliases = [
 ] as const;
 
 export default defineConfig({
+  define: {
+    __CELLFORGE_VERSION__: JSON.stringify('0.1.0-test'),
+  },
   resolve: {
     alias: packageAliases.map(([name, relativePath]) => ({
       find: name,
@@ -25,19 +28,30 @@ export default defineConfig({
     })),
   },
   test: {
-    include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'tools/**/test/**/*.test.ts'],
+    include: [
+      'packages/*/test/**/*.test.{ts,tsx}',
+      'apps/*/test/**/*.test.{ts,tsx}',
+      'tools/**/test/**/*.test.ts',
+    ],
     environment: 'node',
     testTimeout: 30_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
-      include: ['packages/model/src/**/*.ts', 'packages/xlsx-io/src/**/*.ts', 'packages/engine/src/**/*.ts'],
-      exclude: ['**/*.d.ts', '**/xlsx-types.ts'],
+      include: [
+        'packages/model/src/**/*.ts',
+        'packages/xlsx-io/src/**/*.ts',
+        'packages/engine/src/**/*.ts',
+        'packages/grid-ui/src/**/*.{ts,tsx}',
+        'apps/desktop/src/**/*.{ts,tsx}',
+      ],
+      exclude: ['**/*.d.ts', '**/xlsx-types.ts', '**/index.ts', '**/main.tsx'],
       thresholds: {
-        // Floors, not aspirations: raise them as the suites grow. Critical IO
-        // and model packages must not regress below these lines unnoticed.
-        'packages/model/src/**/*.ts': { lines: 70, functions: 70, statements: 70 },
-        'packages/xlsx-io/src/**/*.ts': { lines: 60, functions: 60, statements: 60 },
+        // Floors, not aspirations: raise them as the suites grow. Critical IO,
+        // model, and engine packages must not regress below these lines unnoticed.
+        'packages/model/src/**/*.ts': { lines: 80, functions: 80, statements: 80 },
+        'packages/xlsx-io/src/**/*.ts': { lines: 75, functions: 75, statements: 75 },
+        'packages/engine/src/**/*.ts': { lines: 80, functions: 80, statements: 80 },
       },
     },
   },

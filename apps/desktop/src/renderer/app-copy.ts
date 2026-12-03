@@ -37,6 +37,18 @@ export interface AppCopy {
    * file they came from is still there.
    */
   macroWorkbookKept: string;
+  /** Shown after a CSV file has been imported into a new workbook. */
+  csvImportedNotice(name: string, count: number): string;
+  /** Shown after a PDF export succeeds. */
+  pdfExportedNotice(name: string, pages: number): string;
+  /** Shown after page setup is saved to the active sheet. */
+  pageSetupSavedNotice: string;
+  /** Shown after Goal Seek or Solver applies a solution. */
+  analysisAppliedNotice: string;
+  /** Shown after one or more queries refresh. */
+  queriesRefreshedNotice(refreshed: number, failed: number): string;
+  /** Shown after an external link cache is refreshed. */
+  externalLinkRefreshedNotice(name: string, updatedCells: number): string;
 }
 
 const FRENCH: AppCopy = {
@@ -89,6 +101,18 @@ const FRENCH: AppCopy = {
   noFileAccess: "L’accès aux fichiers n’est disponible que dans l’application.",
   macroWorkbookKept:
     'Ce classeur contient des macros, que cette version ne sait pas écrire : l’enregistrement écrit une copie .xlsx et laisse le fichier d’origine intact.',
+  csvImportedNotice: (name, count) =>
+    `Importé depuis ${name} — ${String(count)} ${count <= 1 ? 'cellule' : 'cellules'}`,
+  pdfExportedNotice: (name, pages) =>
+    `PDF exporté vers ${name} (${String(pages)} ${pages <= 1 ? 'page' : 'pages'})`,
+  pageSetupSavedNotice: 'Mise en page enregistrée sur la feuille active.',
+  analysisAppliedNotice: 'Résultat appliqué au classeur.',
+  queriesRefreshedNotice: (refreshed, failed) =>
+    failed === 0
+      ? `${String(refreshed)} ${refreshed <= 1 ? 'requête actualisée' : 'requêtes actualisées'}`
+      : `${String(refreshed)} actualisée(s), ${String(failed)} en échec`,
+  externalLinkRefreshedNotice: (name, updatedCells) =>
+    `Liaison actualisée depuis ${name} (${String(updatedCells)} ${updatedCells <= 1 ? 'cellule mise à jour' : 'cellules mises à jour'})`,
 };
 
 const ENGLISH: AppCopy = {
@@ -138,6 +162,18 @@ const ENGLISH: AppCopy = {
   noFileAccess: 'File access is only available in the application.',
   macroWorkbookKept:
     'This workbook holds macros, which this version cannot write: saving writes a .xlsx copy and leaves the original file untouched.',
+  csvImportedNotice: (name, count) =>
+    `Imported from ${name} — ${String(count)} ${count === 1 ? 'cell' : 'cells'}`,
+  pdfExportedNotice: (name, pages) =>
+    `PDF exported to ${name} (${String(pages)} ${pages === 1 ? 'page' : 'pages'})`,
+  pageSetupSavedNotice: 'Page setup saved on the active sheet.',
+  analysisAppliedNotice: 'Result applied to the workbook.',
+  queriesRefreshedNotice: (refreshed, failed) =>
+    failed === 0
+      ? `${String(refreshed)} ${refreshed === 1 ? 'query refreshed' : 'queries refreshed'}`
+      : `${String(refreshed)} refreshed, ${String(failed)} failed`,
+  externalLinkRefreshedNotice: (name, updatedCells) =>
+    `Link refreshed from ${name} (${String(updatedCells)} ${updatedCells === 1 ? 'cell updated' : 'cells updated'})`,
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };

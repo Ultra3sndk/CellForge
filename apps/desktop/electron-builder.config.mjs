@@ -65,6 +65,10 @@ export default {
   },
   mac: {
     icon: 'build/icon.icns',
+    // CellForge ships zero native addons, so x64 and arm64 `app.asar` archives
+    // are byte-for-byte identical. Disabling `mergeASARs` avoids `@electron/universal`
+    // repacking the archive through `@electron/asar` (which can emit an empty asar).
+    mergeASARs: false,
     // `null` forces an unsigned app; a future Apple identity goes through CELLFORGE_CSC_NAME.
     identity: codeSignIdentity,
     hardenedRuntime: codeSignIdentity !== null,

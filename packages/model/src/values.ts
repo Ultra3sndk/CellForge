@@ -29,7 +29,7 @@ export function isErrorValue(value: unknown): value is ErrorValue {
  * @throws TypeError when the value is a `Date` or a non-finite number.
  */
 export function inferCellType(value: unknown): CellType | undefined {
-  if (value === null || value === undefined || value === '') return value === '' ? 's' : undefined;
+  if (value === null || value === undefined) return undefined;
   if (value instanceof Date) {
     throw new TypeError('Date values are not stored directly; convert with dateToSerial() first');
   }
@@ -55,8 +55,7 @@ export function toCellModel(
 ): CellModel | undefined {
   const type = inferCellType(value);
   if (type === undefined) return undefined;
-  const cell: CellModel = { t: type };
-  if (value !== null && value !== undefined) cell.v = value as number | string | boolean;
+  const cell: CellModel = { t: type, v: value as number | string | boolean };
   if (options.z !== undefined) cell.z = options.z;
   if (options.s !== undefined) cell.s = options.s;
   return cell;

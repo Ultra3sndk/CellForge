@@ -13,7 +13,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { holdsMacros, overwritesInPlace, suggestedWorkbookName } from '../src/renderer/save-path.js';
+import {
+  holdsMacros,
+  overwritesInPlace,
+  suggestedCsvName,
+  suggestedPdfName,
+  suggestedWorkbookName,
+} from '../src/renderer/save-path.js';
 
 describe('a workbook this writer cannot write back', () => {
   it('is recognised whatever the macro extension', () => {
@@ -45,5 +51,21 @@ describe('a workbook this writer cannot write back', () => {
     // letters: neither gets a second extension.
     expect(suggestedWorkbookName('Sans titre')).toBe('Sans titre.xlsx');
     expect(suggestedWorkbookName('classeur.xlsm.bak')).toBe('classeur.xlsm.bak.xlsx');
+  });
+
+  it('replaces any workbook extension cleanly when suggesting a CSV export name', () => {
+    expect(suggestedCsvName('budget.xlsx')).toBe('budget.csv');
+    expect(suggestedCsvName('budget.xlsm')).toBe('budget.csv');
+    expect(suggestedCsvName('budget.xlsb')).toBe('budget.csv');
+    expect(suggestedCsvName('modele.xltx')).toBe('modele.csv');
+    expect(suggestedCsvName('modele.xltm')).toBe('modele.csv');
+    expect(suggestedCsvName('addin.xlam')).toBe('addin.csv');
+    expect(suggestedCsvName('Sans titre')).toBe('Sans titre.csv');
+  });
+
+  it('replaces any workbook extension cleanly when suggesting a PDF export name', () => {
+    expect(suggestedPdfName('budget.xlsx')).toBe('budget.pdf');
+    expect(suggestedPdfName('budget.xlsm')).toBe('budget.pdf');
+    expect(suggestedPdfName('Sans titre')).toBe('Sans titre.pdf');
   });
 });

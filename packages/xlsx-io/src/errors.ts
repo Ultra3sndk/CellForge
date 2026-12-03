@@ -13,7 +13,7 @@
  * nothing rather than warning about a loss that does not happen.
  */
 
-import { EXCEL_ERROR_VALUES, isErrorValue, type ErrorValue } from '@cellforge/model';
+import type { ErrorValue } from '@cellforge/model';
 
 /** Codes defined by the file format, keyed by the error text. */
 const LEGACY_ERROR_CODES: Record<string, number> = {
@@ -51,16 +51,3 @@ export function errorCodeOf(value: string): number | undefined {
 export function errorTextOf(code: number): ErrorValue | undefined {
   return ERROR_BY_CODE.get(code);
 }
-
-/**
- * Reports whether text carries no numeric form and must be written literally.
- *
- * @param value Value to test.
- * @returns `true` for a modern error such as `#SPILL!`.
- */
-export function isCodeLessError(value: unknown): value is ErrorValue {
-  return isErrorValue(value) && LEGACY_ERROR_CODES[value] === undefined;
-}
-
-/** Every error the application can name, exposed for report copy. */
-export const KNOWN_ERROR_VALUES = EXCEL_ERROR_VALUES;

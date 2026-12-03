@@ -10,6 +10,9 @@
  */
 
 import {
+  MAX_COLUMN_INDEX,
+  MAX_ROW_INDEX,
+  columnNameToIndex,
   forEachCellInRange,
   normalizeRange,
   parseCellKey,
@@ -19,6 +22,7 @@ import {
   toCellKey,
   type CellRange,
 } from './address.js';
+import { DATE_SYSTEM_OFFSET_DAYS } from './date.js';
 import type {
   CellModel,
   ExternalCellModel,
@@ -26,6 +30,7 @@ import type {
   ExternalSheetCacheModel,
   WorkbookModel,
 } from './types.js';
+import { isErrorValue } from './values.js';
 
 let externalLinkIdCounter = 0;
 
@@ -167,23 +172,88 @@ export interface ExternalReference {
 }
 
 const EXTERNAL_REFERENCE =
-  /(?<![\w.$\]])(?:'\[(\d+)\]((?:[^']|'')+)'|\[(\d+)\]([A-Za-z_][\w.]*)?)!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?|[A-Za-z_\\][\w.]*)/g;
+  /(?<![\p{L}\p{N}_.$\]])(?:'\[(\d+)\]((?:[^']|'')+)'|\[(\d+)\]([\p{L}_][\p{L}\p{N}_.]*)?)!(\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?(?![\p{L}\p{N}_.\\])|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\p{L}\p{N}_.\\])|\$?[1-9]\d*:\$?[1-9]\d*(?![\p{L}\p{N}_.\\])|[\p{L}_\\][\p{L}\p{N}_.\\]*)/gu;
 
 /**
- * Hides string literals so that a `[1]` inside quotes is not mistaken for a link.
+ * Parses an A1 cell, cell range, whole-column range (`A:B`), or whole-row range (`1:5`).
+ */
+function parseExternalRange(text: string): CellRange | undefined {
+  const cellRange = parseRange(text);
+  if (cellRange !== undefined) return cellRange;
+  const colMatch = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(text);
+  if (colMatch !== null) {
+    const startCol = columnNameToIndex(colMatch[1]!);
+    const endCol = columnNameToIndex(colMatch[2]!);
+    if (startCol === undefined || endCol === undefined) return undefined;
+    return normalizeRange({ start: { row: 0, col: startCol }, end: { row: MAX_ROW_INDEX, col: endCol } });
+  }
+  const rowMatch = /^\$?([1-9]\d{0,6}):\$?([1-9]\d{0,6})$/.exec(text);
+  if (rowMatch !== null) {
+    const startRow = Number(rowMatch[1]) - 1;
+    const endRow = Number(rowMatch[2]) - 1;
+    if (startRow < 0 || endRow < 0 || startRow > MAX_ROW_INDEX || endRow > MAX_ROW_INDEX) return undefined;
+    return normalizeRange({ start: { row: startRow, col: 0 }, end: { row: endRow, col: MAX_COLUMN_INDEX } });
+  }
+  return undefined;
+}
+
+/**
+ * Hides string literals so that a `[1]` inside quotes is not mistaken for a link,
+ * while leaving single-quoted sheet names (`'...'`) intact even when they contain `"`.
  *
  * @param formula Formula text.
- * @returns The same text, same length, with literals blanked.
+ * @returns The same text, same length, with string literals blanked.
  */
 function maskLiterals(formula: string): string {
-  return formula.replace(/"(?:[^"]|"")*"/g, (literal) => `"${' '.repeat(literal.length - 2)}"`);
+  let output = '';
+  let index = 0;
+  while (index < formula.length) {
+    const ch = formula[index]!;
+    if (ch === "'") {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === "'") {
+          if (formula[end + 1] === "'") end += 2;
+          else break;
+        } else {
+          end += 1;
+        }
+      }
+      output += formula.slice(index, Math.min(end + 1, formula.length));
+      index = end + 1;
+      continue;
+    }
+    if (ch === '"') {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === '"') {
+          if (formula[end + 1] === '"') end += 2;
+          else break;
+        } else {
+          end += 1;
+        }
+      }
+      const close = Math.min(end, formula.length - 1);
+      if (end < formula.length) {
+        output += `"${' '.repeat(close - index - 1)}"`;
+      } else {
+        output += `"${' '.repeat(formula.length - index - 1)}`;
+      }
+      index = end + 1;
+      continue;
+    }
+    output += ch;
+    index += 1;
+  }
+  return output;
 }
 
 /**
  * Finds the references to other workbooks in a formula.
  *
  * @param formula Formula text, without its leading `=`.
- * @returns Every `[n]Sheet!A1`, `'[n]Sheet name'!A1:B2` and `[n]!Name`, in order.
+ * @returns Every `[n]Sheet!A1`, `'[n]Sheet name'!A1:B2`, `[n]Sheet!A:B`,
+ *   `[n]Sheet!1:5`, `[n]Sheet!Name`, and `[n]!Name`, in order.
  */
 export function findExternalReferences(formula: string): ExternalReference[] {
   const found: ExternalReference[] = [];
@@ -192,15 +262,14 @@ export function findExternalReferences(formula: string): ExternalReference[] {
     const link = Number(quoted ? match[1] : match[3]);
     const sheetRaw = quoted ? match[2]!.replace(/''/g, "'") : match[4];
     const text = match[5]!;
-    const isCell = /^\$?[A-Za-z]{1,3}\$?\d+(?::|$)/.test(text);
-    if (sheetRaw === undefined && isCell) continue;
-    if (sheetRaw !== undefined && !isCell) continue;
+    const isRange = parseExternalRange(text) !== undefined;
+    if (sheetRaw === undefined && isRange) continue;
     const start = match.index!;
     found.push({
       link,
       ...(sheetRaw === undefined ? {} : { sheet: sheetRaw }),
       text,
-      ...(isCell ? { ref: text.replace(/\$/g, '').toUpperCase() } : {}),
+      ...(isRange ? { ref: text.replace(/\$/g, '').toUpperCase() } : {}),
       start,
       end: start + match[0].length,
     });
@@ -257,23 +326,48 @@ export function removeExternalLink(
   const removed = getExternalLink(workbook, key);
   if (removed === undefined) throw new Error(`No external link ${String(key)}`);
   const number = links.indexOf(removed) + 1;
-  const rewrite = (reference: ExternalReference): string => {
-    if (reference.link === number) return '#REF!';
-    if (reference.link < number) return renumbered(reference, reference.link);
-    return renumbered(reference, reference.link - 1);
-  };
   let formulasRewritten = 0;
-  const update = (formula: string): string => {
-    const next = rewriteExternalReferences(formula, rewrite);
-    if (next !== formula) formulasRewritten += 1;
-    return next;
+  const update = (formula: string): { text: string; hitRemoved: boolean; changed: boolean } => {
+    let hitRemoved = false;
+    const next = rewriteExternalReferences(formula, (reference) => {
+      if (reference.link === number) {
+        hitRemoved = true;
+        return '#REF!';
+      }
+      if (reference.link < number) return formula.slice(reference.start, reference.end);
+      return renumbered(reference, reference.link - 1);
+    });
+    const changed = next !== formula;
+    if (changed) formulasRewritten += 1;
+    return { text: next, hitRemoved, changed };
   };
   for (const sheet of workbook.sheets) {
     for (const cell of sheet.cells.values()) {
-      if (cell.f !== undefined) cell.f = update(cell.f);
+      if (cell.f !== undefined) {
+        const result = update(cell.f);
+        if (result.changed) {
+          cell.f = result.text;
+          if (result.hitRemoved) {
+            delete cell.v;
+            delete cell.w;
+          }
+        }
+      }
+    }
+    for (const chart of sheet.charts ?? []) {
+      for (const series of chart.series) {
+        series.values = update(series.values).text;
+        if (series.categories !== undefined) series.categories = update(series.categories).text;
+        if (series.xValues !== undefined) series.xValues = update(series.xValues).text;
+        if (series.sizes !== undefined) series.sizes = update(series.sizes).text;
+        if (series.title !== undefined) series.title = update(series.title).text;
+      }
+    }
+    for (const pivot of sheet.pivots ?? []) {
+      pivot.sourceRef = update(pivot.sourceRef).text;
     }
   }
-  for (const name of workbook.definedNames) name.refersTo = update(name.refersTo);
+  for (const name of workbook.definedNames) name.refersTo = update(name.refersTo).text;
   const remaining = links.filter((link) => link !== removed);
   workbook.externalLinks = remaining.length === 0 ? undefined : remaining;
   return { removed, formulasRewritten };
@@ -325,12 +419,23 @@ export function setExternalCell(
     if (cache !== undefined) cache.cells = cache.cells.filter((cell) => cell.ref !== key);
     return;
   }
+  let cell: ExternalCellModel;
+  if (typeof value === 'object') {
+    if (!isErrorValue(value.error)) {
+      throw new TypeError(`Invalid Excel error value: ${String(value.error)}`);
+    }
+    cell = { ref: key, t: 'e', v: value.error };
+  } else {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new TypeError(`Cached numbers must be finite, received ${value}`);
+    }
+    cell = cachedCellOf(key, value);
+  }
   if (cache === undefined) {
     cache = { sheet, cells: [] };
     link.cache.push(cache);
   }
   if (!link.sheetNames.some((name) => sameSheetName(name, sheet))) link.sheetNames.push(sheet);
-  const cell = typeof value === 'object' ? ({ ref: key, t: 'e', v: value.error } as const) : cachedCellOf(key, value);
   const existing = cache.cells.findIndex((entry) => entry.ref === key);
   if (existing >= 0) cache.cells[existing] = cell;
   else cache.cells.push(cell);
@@ -405,12 +510,15 @@ export interface ExternalRefreshResult {
  * @param cell Cell of the other workbook.
  * @returns The cached form, or `undefined` for an empty cell.
  */
-function cachedValueOf(cell: CellModel | undefined, ref: string): ExternalCellModel | undefined {
+function cachedValueOf(cell: CellModel | undefined, ref: string, dateOffset: number): ExternalCellModel | undefined {
   if (cell === undefined || cell.v === undefined) return undefined;
   switch (cell.t) {
     case 'n':
+      return typeof cell.v === 'number' && Number.isFinite(cell.v) ? { ref, t: 'n', v: cell.v } : undefined;
     case 'd':
-      return typeof cell.v === 'number' ? { ref, t: 'n', v: cell.v } : undefined;
+      return typeof cell.v === 'number' && Number.isFinite(cell.v)
+        ? { ref, t: 'n', v: cell.v + dateOffset }
+        : undefined;
     case 's':
       return { ref, t: 's', v: String(cell.v) };
     case 'b':
@@ -441,7 +549,7 @@ function collectReads(
       if (reference.link !== number) continue;
       reads = true;
       if (reference.sheet === undefined || reference.ref === undefined) continue;
-      const range = parseRange(reference.ref);
+      const range = parseExternalRange(reference.ref);
       if (range === undefined) continue;
       const key = reference.sheet.toLowerCase();
       const entry = ranges.get(key) ?? { sheet: reference.sheet, ranges: [] };
@@ -465,9 +573,9 @@ function collectReads(
  * Excel caches only the cells the formulas read, so that is what is refreshed:
  * the cells named by the formulas of this workbook plus the ones already cached.
  * A formula that is nothing but one reference (`=[1]Sheet1!A1`) receives the new
- * value; anything more complex keeps its stored result and is counted as stale —
- * the file asks the reader to recalculate on open, and the cache it reads from is
- * now the fresh one.
+ * value; anything more complex (or pointing at a missing sheet) keeps its stored
+ * result and is counted as stale — the file asks the reader to recalculate on
+ * open, and the cache it reads from is now the fresh one.
  *
  * @param workbook Workbook owning the link.
  * @param key Link id, number or target.
@@ -484,6 +592,12 @@ export function refreshExternalLink(
   if (link === undefined) throw new Error(`No external link ${String(key)}`);
   const number = (workbook.externalLinks ?? []).indexOf(link) + 1;
   const { ranges, cells: readers } = collectReads(workbook, number);
+  const dateOffset =
+    workbook.dateSystem === source.dateSystem
+      ? 0
+      : workbook.dateSystem === '1900'
+        ? DATE_SYSTEM_OFFSET_DAYS
+        : -DATE_SYSTEM_OFFSET_DAYS;
 
   // Every cached sheet and every sheet a formula reads is refreshed.
   const wanted = new Map<string, { sheet: string; ranges: CellRange[] }>(ranges);
@@ -517,7 +631,7 @@ export function refreshExternalLink(
       const area = (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1);
       const visit = (ref: { row: number; col: number }): void => {
         const key = toCellKey(ref);
-        const value = cachedValueOf(target.cells.get(key), key);
+        const value = cachedValueOf(target.cells.get(key), key, dateOffset);
         if (value !== undefined) fresh.set(key, value);
       };
       if (area <= MAX_TRACKED_RANGE_CELLS && area <= target.cells.size * 4) {
@@ -554,10 +668,15 @@ export function refreshExternalLink(
       single.link === number &&
       single.sheet !== undefined &&
       single.ref !== undefined &&
-      !single.ref.includes(':') &&
+      parseCellKey(single.ref) !== undefined &&
       single.start === 0 &&
       single.end === formula.length
     ) {
+      const sheetCache = findSheetCache(link, single.sheet);
+      if (sheetCache?.refreshError === true) {
+        staleFormulas += 1;
+        continue;
+      }
       const cached = getExternalCell(link, single.sheet, single.ref);
       if (cached === undefined) {
         // Excel shows an empty cell as 0.

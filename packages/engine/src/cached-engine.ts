@@ -22,6 +22,18 @@ export interface CachedCellValue {
 /** Map of sheet id → cell key → value. */
 export type CachedCellTable = Map<string, Map<CellKey, CachedCellValue>>;
 
+function cloneTable(cells: CachedCellTable): CachedCellTable {
+  const copy: CachedCellTable = new Map();
+  for (const [sheetId, sheet] of cells) {
+    const clonedSheet = new Map<CellKey, CachedCellValue>();
+    for (const [key, value] of sheet) {
+      clonedSheet.set(key, { ...value });
+    }
+    copy.set(sheetId, clonedSheet);
+  }
+  return copy;
+}
+
 /**
  * An {@link IEnginePort} that returns pre-loaded cell values and never computes.
  */
@@ -33,7 +45,7 @@ export class CachedEngine implements IEnginePort {
    * @param cells Optional initial table; callers may also {@link load}.
    */
   constructor(cells: CachedCellTable = new Map()) {
-    this.#cells = cells;
+    this.#cells = cloneTable(cells);
   }
 
   /**
@@ -43,7 +55,7 @@ export class CachedEngine implements IEnginePort {
    */
   load(cells: CachedCellTable): void {
     this.#assertOpen();
-    this.#cells = cells;
+    this.#cells = cloneTable(cells);
   }
 
   /**
@@ -60,7 +72,7 @@ export class CachedEngine implements IEnginePort {
       sheet = new Map();
       this.#cells.set(sheetId, sheet);
     }
-    sheet.set(key, value);
+    sheet.set(key, { ...value });
   }
 
   /**
@@ -113,6 +125,11 @@ export class CachedEngine implements IEnginePort {
       display: value.display,
       ...(value.formula === undefined ? {} : { formula: value.formula }),
     };
+  }
+
+  /** Whether {@link dispose} has been called on this engine. */
+  get disposed(): boolean {
+    return this.#disposed;
   }
 
   /** Marks the engine closed; further calls throw. */

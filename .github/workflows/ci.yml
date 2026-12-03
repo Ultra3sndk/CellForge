@@ -48,6 +48,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Lint checks
+        run: pnpm lint
+
       - name: Typecheck every package
         run: pnpm typecheck
 

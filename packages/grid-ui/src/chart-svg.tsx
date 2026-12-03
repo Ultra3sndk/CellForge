@@ -48,9 +48,32 @@ export function ChartSvg(props: ChartSvgProps): ReactElement {
       </svg>
     );
   }
-  const pad = { t: chart.title ? 28 : 12, r: chart.showLegend ? 90 : 12, b: 28, l: 36 };
+  const legendPos = chart.legendPosition ?? 'r';
+  const pad = { t: chart.title ? 28 : 12, r: 12, b: 28, l: 36 };
+  if (chart.showLegend) {
+    if (legendPos === 'r' || legendPos === 'tr') pad.r = 90;
+    else if (legendPos === 'l') pad.l = 96;
+    else if (legendPos === 't') pad.t += 20;
+    else if (legendPos === 'b') pad.b += 20;
+  }
   const plotW = Math.max(10, width - pad.l - pad.r);
   const plotH = Math.max(10, height - pad.t - pad.b);
+
+  const legendCoords = (() => {
+    switch (legendPos) {
+      case 'l':
+        return { x: 8, y: pad.t, horizontal: false };
+      case 't':
+        return { x: pad.l, y: chart.title ? 26 : 8, horizontal: true };
+      case 'b':
+        return { x: pad.l, y: height - 18, horizontal: true };
+      case 'tr':
+        return { x: width - pad.r + 8, y: 8, horizontal: false };
+      case 'r':
+      default:
+        return { x: width - pad.r + 8, y: pad.t, horizontal: false };
+    }
+  })();
 
   return (
     <svg width={width} height={height} className="cf-chart-svg">
@@ -61,7 +84,9 @@ export function ChartSvg(props: ChartSvgProps): ReactElement {
         </text>
       ) : null}
       {paint(chart, chart.type, series, pad.l, pad.t, plotW, plotH)}
-      {chart.showLegend ? legend(series, width - pad.r + 8, pad.t) : null}
+      {chart.showLegend
+        ? legend(series, legendCoords.x, legendCoords.y, legendCoords.horizontal, plotW)
+        : null}
     </svg>
   );
 }
@@ -76,15 +101,22 @@ function paint(
   h: number,
 ): ReactElement {
   const view = chart.view3D;
+  const grouping = chart.grouping ?? 'clustered';
+  const showDataLabels = chart.showDataLabels === true;
+  const trendline = chart.trendline === true;
   switch (type) {
     case 'col':
-      return view === undefined ? columns(series, x, y, w, h, false) : columns3D(series, x, y, w, h, false, view);
+      return view === undefined
+        ? columns(series, x, y, w, h, false, grouping, showDataLabels, trendline)
+        : columns3D(series, x, y, w, h, false, view);
     case 'bar':
-      return view === undefined ? columns(series, x, y, w, h, true) : columns3D(series, x, y, w, h, true, view);
+      return view === undefined
+        ? columns(series, x, y, w, h, true, grouping, showDataLabels, trendline)
+        : columns3D(series, x, y, w, h, true, view);
     case 'line':
     case 'area':
       return view === undefined
-        ? lines(series, x, y, w, h, type === 'area')
+        ? lines(series, x, y, w, h, type === 'area', grouping, showDataLabels, trendline)
         : lines3D(series, x, y, w, h, type === 'area', view);
     case 'pie':
       return view === undefined ? pie(series, x, y, w, h, false) : pie3D(series, x, y, w, h, view);
@@ -101,6 +133,32 @@ function paint(
   }
 }
 
+function linearRegression(values: readonly number[]): { slope: number; intercept: number } | undefined {
+  const n = values.length;
+  if (n < 2) return undefined;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXY = 0;
+  let sumXX = 0;
+  for (let i = 0; i < n; i += 1) {
+    const v = values[i] ?? 0;
+    sumX += i;
+    sumY += v;
+    sumXY += i * v;
+    sumXX += i * i;
+  }
+  const denom = n * sumXX - sumX * sumX;
+  if (denom === 0) return undefined;
+  const slope = (n * sumXY - sumX * sumY) / denom;
+  const intercept = (sumY - slope * sumX) / n;
+  return { slope, intercept };
+}
+
+function formatLabel(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  return Number.isInteger(value) ? String(value) : Number(value.toFixed(2)).toString();
+}
+
 function columns(
   series: ResolvedSeries[],
   x: number,
@@ -108,43 +166,121 @@ function columns(
   w: number,
   h: number,
   horizontal: boolean,
+  grouping: 'clustered' | 'stacked' | 'percentStacked',
+  showDataLabels: boolean,
+  trendline: boolean,
 ): ReactElement {
-  const cats = series[0]?.categories.length ?? 0;
-  const max = Math.max(1, ...series.flatMap((entry) => entry.values));
+  const cats = Math.max(0, ...series.map((entry) => Math.max(entry.categories.length, entry.values.length)));
   const group = cats === 0 ? 1 : cats;
+  const isStacked = grouping === 'stacked' || grouping === 'percentStacked';
+  const catTotals = Array.from({ length: group }, (_, cat) =>
+    series.reduce((acc, entry) => acc + Math.max(0, entry.values[cat] ?? 0), 0),
+  );
+  const max =
+    grouping === 'percentStacked'
+      ? 1
+      : isStacked
+        ? Math.max(1, ...catTotals)
+        : Math.max(1, ...series.flatMap((entry) => entry.values));
   const elements: ReactElement[] = [];
   elements.push(
     <line key="axis" x1={x} y1={y + h} x2={x + w} y2={y + h} stroke="#c5cad3" />,
     <line key="axis-y" x1={x} y1={y} x2={x} y2={y + h} stroke="#c5cad3" />,
   );
   for (let cat = 0; cat < group; cat += 1) {
+    const total = catTotals[cat] || 1;
+    let stackOffset = 0;
     series.forEach((entry, seriesIndex) => {
-      const value = entry.values[cat] ?? 0;
+      const rawValue = entry.values[cat] ?? 0;
+      const value = grouping === 'percentStacked' ? Math.max(0, rawValue) / total : Math.max(0, rawValue);
       const color = PALETTE[seriesIndex % PALETTE.length]!;
       if (horizontal) {
         const slot = h / group;
-        const barH = slot / (series.length + 1);
-        const top = y + cat * slot + seriesIndex * barH + barH / 2;
-        const width = (Math.max(0, value) / max) * w;
+        const barH = isStacked ? slot * 0.65 : slot / (series.length + 1);
+        const top = isStacked ? y + cat * slot + (slot - barH) / 2 : y + cat * slot + seriesIndex * barH + barH / 2;
+        const startX = isStacked ? x + (stackOffset / max) * w : x;
+        const width = (value / max) * w;
+        if (isStacked) stackOffset += value;
         elements.push(
-          <rect key={`${seriesIndex}-${cat}`} x={x} y={top} width={width} height={Math.max(2, barH * 0.8)} fill={color} />,
+          <rect
+            key={`${seriesIndex}-${cat}`}
+            x={startX}
+            y={top}
+            width={width}
+            height={Math.max(2, isStacked ? barH : barH * 0.8)}
+            fill={color}
+          />,
         );
+        if (showDataLabels) {
+          elements.push(
+            <text
+              key={`lbl-${seriesIndex}-${cat}`}
+              x={startX + width + 3}
+              y={top + Math.max(2, isStacked ? barH : barH * 0.8) / 2 + 3}
+              fontSize="9"
+              fill="#1c1f23"
+            >
+              {grouping === 'percentStacked' ? `${Math.round(value * 100)}%` : formatLabel(rawValue)}
+            </text>,
+          );
+        }
       } else {
         const slot = w / group;
-        const barW = slot / (series.length + 1);
-        const left = x + cat * slot + seriesIndex * barW + barW / 2;
-        const height = (Math.max(0, value) / max) * h;
+        const barW = isStacked ? slot * 0.65 : slot / (series.length + 1);
+        const left = isStacked ? x + cat * slot + (slot - barW) / 2 : x + cat * slot + seriesIndex * barW + barW / 2;
+        const height = (value / max) * h;
+        const bottomOffset = isStacked ? (stackOffset / max) * h : 0;
+        if (isStacked) stackOffset += value;
+        const barTop = y + h - bottomOffset - height;
         elements.push(
           <rect
             key={`${seriesIndex}-${cat}`}
             x={left}
-            y={y + h - height}
-            width={Math.max(2, barW * 0.8)}
+            y={barTop}
+            width={Math.max(2, isStacked ? barW : barW * 0.8)}
             height={height}
             fill={color}
           />,
         );
+        if (showDataLabels) {
+          elements.push(
+            <text
+              key={`lbl-${seriesIndex}-${cat}`}
+              x={left + Math.max(2, isStacked ? barW : barW * 0.8) / 2}
+              y={Math.max(y + 9, barTop - 3)}
+              textAnchor="middle"
+              fontSize="9"
+              fill="#1c1f23"
+            >
+              {grouping === 'percentStacked' ? `${Math.round(value * 100)}%` : formatLabel(rawValue)}
+            </text>,
+          );
+        }
       }
+    });
+  }
+  if (trendline && !horizontal && !isStacked) {
+    const slot = w / group;
+    series.forEach((entry, seriesIndex) => {
+      const fit = linearRegression(entry.values);
+      if (fit === undefined) return;
+      const color = PALETTE[seriesIndex % PALETTE.length]!;
+      const x1 = x + slot / 2;
+      const x2 = x + (group - 1) * slot + slot / 2;
+      const y1 = y + h - (Math.max(0, fit.intercept) / max) * h;
+      const y2 = y + h - (Math.max(0, fit.intercept + fit.slope * (entry.values.length - 1)) / max) * h;
+      elements.push(
+        <line
+          key={`tl-${seriesIndex}`}
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={color}
+          strokeWidth={1.5}
+          strokeDasharray="4 3"
+        />,
+      );
     });
   }
   return <g>{elements}</g>;
@@ -157,21 +293,41 @@ function lines(
   w: number,
   h: number,
   filled: boolean,
+  grouping: 'clustered' | 'stacked' | 'percentStacked',
+  showDataLabels: boolean,
+  trendline: boolean,
 ): ReactElement {
-  const cats = Math.max(1, series[0]?.values.length ?? 1);
-  const max = Math.max(1, ...series.flatMap((entry) => entry.values));
-  const min = Math.min(0, ...series.flatMap((entry) => entry.values));
+  const cats = Math.max(1, ...series.map((entry) => entry.values.length));
+  const isStacked = grouping === 'stacked' || grouping === 'percentStacked';
+  const totals = Array.from({ length: cats }, (_, cat) =>
+    series.reduce((acc, entry) => acc + Math.max(0, entry.values[cat] ?? 0), 0),
+  );
+  const cumulative = new Array<number>(cats).fill(0);
+  const seriesYValues = series.map((entry) =>
+    Array.from({ length: cats }, (_, cat) => {
+      const raw = entry.values[cat] ?? 0;
+      if (!isStacked) return raw;
+      const share = grouping === 'percentStacked' ? Math.max(0, raw) / (totals[cat] || 1) : Math.max(0, raw);
+      cumulative[cat] = (cumulative[cat] ?? 0) + share;
+      return cumulative[cat]!;
+    }),
+  );
+  const allVals = seriesYValues.flat();
+  const max = grouping === 'percentStacked' ? 1 : Math.max(1, ...allVals);
+  const min = isStacked ? 0 : Math.min(0, ...allVals);
   const span = max - min || 1;
   const elements: ReactElement[] = [
     <line key="axis" x1={x} y1={y + h} x2={x + w} y2={y + h} stroke="#c5cad3" />,
   ];
   series.forEach((entry, seriesIndex) => {
     const color = PALETTE[seriesIndex % PALETTE.length]!;
-    const points = entry.values.map((value, index) => {
-      const px = x + (cats === 1 ? w / 2 : (index / (cats - 1)) * w);
-      const py = y + h - ((value - min) / span) * h;
-      return `${px},${py}`;
-    });
+    const plotted = seriesYValues[seriesIndex]!;
+    const coords = plotted.map((value, index) => ({
+      px: x + (cats === 1 ? w / 2 : (index / (cats - 1)) * w),
+      py: y + h - ((value - min) / span) * h,
+      raw: entry.values[index] ?? 0,
+    }));
+    const points = coords.map((pt) => `${pt.px},${pt.py}`);
     if (filled) {
       elements.push(
         <polygon
@@ -185,6 +341,41 @@ function lines(
     elements.push(
       <polyline key={`l${seriesIndex}`} points={points.join(' ')} fill="none" stroke={color} strokeWidth={2} />,
     );
+    if (showDataLabels) {
+      coords.forEach((pt, idx) => {
+        elements.push(
+          <text
+            key={`lbl-${seriesIndex}-${idx}`}
+            x={pt.px}
+            y={Math.max(y + 9, pt.py - 5)}
+            textAnchor="middle"
+            fontSize="9"
+            fill="#1c1f23"
+          >
+            {formatLabel(pt.raw)}
+          </text>,
+        );
+      });
+    }
+    if (trendline && !isStacked) {
+      const fit = linearRegression(entry.values);
+      if (fit !== undefined) {
+        const y1 = y + h - ((fit.intercept - min) / span) * h;
+        const y2 = y + h - ((fit.intercept + fit.slope * (entry.values.length - 1) - min) / span) * h;
+        elements.push(
+          <line
+            key={`tl-${seriesIndex}`}
+            x1={x}
+            y1={y1}
+            x2={x + w}
+            y2={y2}
+            stroke={color}
+            strokeWidth={1.5}
+            strokeDasharray="4 3"
+          />,
+        );
+      }
+    }
   });
   return <g>{elements}</g>;
 }
@@ -386,7 +577,7 @@ function columns3D(
   const frontW = Math.max(10, w - dx);
   const frontH = Math.max(10, h + dy);
   const top = y - dy;
-  const cats = series[0]?.categories.length ?? 0;
+  const cats = Math.max(0, ...series.map((entry) => Math.max(entry.categories.length, entry.values.length)));
   const group = cats === 0 ? 1 : cats;
   const max = Math.max(1, ...series.flatMap((entry) => entry.values));
   const elements: ReactElement[] = [
@@ -439,20 +630,21 @@ function lines3D(
   const frontW = Math.max(10, w - dx);
   const frontH = Math.max(10, h + dy);
   const top = y - dy;
-  const cats = Math.max(1, series[0]?.values.length ?? 1);
+  const cats = Math.max(1, ...series.map((entry) => entry.values.length));
   const max = Math.max(1, ...series.flatMap((entry) => entry.values));
   const min = Math.min(0, ...series.flatMap((entry) => entry.values));
   const span = max - min || 1;
   const elements: ReactElement[] = [
     <line key="axis" x1={x} y1={top + frontH} x2={x + frontW} y2={top + frontH} stroke="#c5cad3" />,
   ];
-  // Back-most series first, each one a step further along the depth axis.
+  // Back-most series first (`series.length - 1`), shifted back along the oblique
+  // depth vector (`dx > 0`, `dy < 0`), down to series 0 in front (`0, 0`).
   [...series.keys()].reverse().forEach((seriesIndex) => {
     const entry = series[seriesIndex]!;
     const color = PALETTE[seriesIndex % PALETTE.length]!;
     const step = series.length <= 1 ? 0 : seriesIndex / (series.length - 1);
-    const sx = dx * (1 - step) * 0.6;
-    const sy = dy * (1 - step) * 0.6;
+    const sx = dx * step * 0.6;
+    const sy = dy * step * 0.6;
     const front = entry.values.map((value, index) => ({
       x: x + (cats === 1 ? frontW / 2 : (index / (cats - 1)) * frontW),
       y: top + frontH - ((value - min) / span) * frontH,
@@ -461,7 +653,7 @@ function lines3D(
     const ribbonDy = Math.max(dy, -10) * 0.5;
     const back = front.map((point) => ({ x: point.x + ribbonDepth, y: point.y + ribbonDy }));
     elements.push(
-      <g key={seriesIndex} transform={`translate(${sx}, ${-sy})`}>
+      <g key={seriesIndex} transform={`translate(${sx}, ${sy})`}>
         {filled ? (
           <polygon
             points={toPoints([...front, ...[...front].reverse().map((point) => ({ x: point.x, y: top + frontH }))])}
@@ -523,11 +715,21 @@ function toPoints(points: readonly { x: number; y: number }[]): string {
   return points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
 }
 
-function legend(series: ResolvedSeries[], x: number, y: number): ReactElement {
+function legend(
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  horizontal: boolean,
+  availableWidth: number,
+): ReactElement {
+  const step = horizontal && series.length > 0 ? Math.max(48, Math.min(96, availableWidth / series.length)) : 16;
   return (
-    <g>
+    <g className="cf-chart-legend">
       {series.map((entry, index) => (
-        <g key={entry.title + String(index)} transform={`translate(${x}, ${y + index * 16})`}>
+        <g
+          key={entry.title + String(index)}
+          transform={horizontal ? `translate(${x + index * step}, ${y})` : `translate(${x}, ${y + index * 16})`}
+        >
           <rect width={10} height={10} fill={PALETTE[index % PALETTE.length]} />
           <text x={14} y={9} fontSize="11" fill="#1c1f23">
             {entry.title}
@@ -546,8 +748,27 @@ function arcPath(
   start: number,
   end: number,
 ): string {
-  if (end - start < 0.001) return '';
-  const large = end - start > Math.PI ? 1 : 0;
+  const sweep = end - start;
+  if (sweep < 0.001) return '';
+  if (sweep >= Math.PI * 2 - 0.001) {
+    const ox1 = cx + Math.cos(start) * outer;
+    const oy1 = cy + Math.sin(start) * outer;
+    const oxMid = cx - Math.cos(start) * outer;
+    const oyMid = cy - Math.sin(start) * outer;
+    const outerCircle =
+      `M ${ox1} ${oy1} A ${outer} ${outer} 0 1 1 ${oxMid} ${oyMid} ` +
+      `A ${outer} ${outer} 0 1 1 ${ox1} ${oy1} Z`;
+    if (inner <= 0) return outerCircle;
+    const ix1 = cx + Math.cos(start) * inner;
+    const iy1 = cy + Math.sin(start) * inner;
+    const ixMid = cx - Math.cos(start) * inner;
+    const iyMid = cy - Math.sin(start) * inner;
+    return (
+      `${outerCircle} M ${ix1} ${iy1} A ${inner} ${inner} 0 1 0 ${ixMid} ${iyMid} ` +
+      `A ${inner} ${inner} 0 1 0 ${ix1} ${iy1} Z`
+    );
+  }
+  const large = sweep > Math.PI ? 1 : 0;
   const x1 = cx + Math.cos(start) * outer;
   const y1 = cy + Math.sin(start) * outer;
   const x2 = cx + Math.cos(end) * outer;

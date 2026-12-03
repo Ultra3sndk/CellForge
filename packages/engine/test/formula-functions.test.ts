@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { compareItems, error } from '../src/formula/values.js';
 import { compute } from './formula-helpers.js';
 
 const value = (formula: string): unknown => compute(formula).rows[0]?.[0];
@@ -459,5 +460,165 @@ describe('SUMPRODUCT', () => {
     expect(value('SUMPRODUCT(D1:E1,D1:D2)')).toBe('#VALUE!');
     expect(value('SUMPRODUCT(D1:E1,D1:E1/0)')).toBe('#DIV/0!');
     expect(value('SUMPRODUCT()')).toBe('#VALUE!');
+  });
+});
+
+describe('audit regression guards — values, evaluation, and functions', () => {
+  it('never leaks Infinity or NaN into computed values', () => {
+    expect(value('1e400')).toBe('#NUM!');
+    expect(value('1e308*10')).toBe('#NUM!');
+    expect(value('1e308+1e308')).toBe('#NUM!');
+    expect(value('1e308/1e-10')).toBe('#NUM!');
+    expect(value('0^0')).toBe('#NUM!');
+    expect(value('0^-1')).toBe('#DIV/0!');
+    expect(value('POWER(0,0)')).toBe('#NUM!');
+    expect(value('POWER(0,-1)')).toBe('#DIV/0!');
+    expect(value('SUM(1e308,1e308)')).toBe('#NUM!');
+    expect(value('SUMPRODUCT(1e308,10)')).toBe('#NUM!');
+    expect(value('MOD(1e308,1e-10)')).toBe('#NUM!');
+    expect(grid('SEQUENCE(2,1,1e308,1e308)')).toEqual([[1e308], ['#NUM!']]);
+    expect(value('ROUND(1,309)')).toBe(1);
+    expect(value('ROUND(1,-309)')).toBe(0);
+    expect(Object.is(value('ROUND(-0.1,0)'), 0)).toBe(true);
+    expect(value('ROUND(1.7e308,-308)')).toBe('#NUM!');
+  });
+
+  it('rejects non-decimal and non-finite text in toNumber', () => {
+    for (const bad of ['"Infinity"', '"-Infinity"', '"1e400"', '"0x10"', '"0b10"', '"0o10"', '"%"', '"   %"']) {
+      expect(value(`${bad}+1`), bad).toBe('#VALUE!');
+    }
+    expect(value('"50%"+0.5')).toBe(1);
+  });
+
+  it('sorts accents deterministically near their base letters and distinguishes blanks from errors', () => {
+    expect(grid('SORT({"z";"é";"e";"f"})')).toEqual([['e'], ['é'], ['f'], ['z']]);
+    expect(value('"e"="é"')).toBe(false);
+    expect(value('"é"="É"')).toBe(true);
+    expect(compareItems(null, error('#N/A'))).not.toBe(0);
+    expect(compareItems(error('#N/A'), null)).not.toBe(0);
+    const outcome = compute('SORT(G1:G3)', (sheet) => {
+      sheet.cells.set('G1', { t: 'e', v: '#N/A' });
+      sheet.cells.set('G3', { t: 'n', v: 1 });
+    });
+    expect(outcome.rows).toEqual([[1], ['#N/A'], [0]]);
+  });
+
+  it('stops deep evaluation trees and exponential lambda recursion with #CALC!', () => {
+    const deepSum = Array.from({ length: 300 }, () => '1').join('+');
+    expect(value(deepSum)).toBe('#CALC!');
+    expect(value('LET(f,LAMBDA(s,n,IF(n<=1,1,s(s,n-1)+s(s,n-2))),f(f,30))')).toBe('#CALC!');
+  });
+
+  it('broadcasts 2D arrays in IF, IFERROR, IFNA, and MAP, and handles omitted args and lambdas', () => {
+    expect(grid('IF({TRUE;FALSE},{10,20},{30,40})')).toEqual([
+      [10, 20],
+      [30, 40],
+    ]);
+    expect(value('IF(FALSE,1,)')).toBe(0);
+    expect(value('IF(TRUE,,2)')).toBe(0);
+    expect(value('IF(FALSE,1)')).toBe(false);
+    expect(value('IFERROR(1/0,)')).toBe(0);
+    expect(grid('IFERROR(1/{1;0},{10,20})')).toEqual([
+      [1, 1],
+      [10, 20],
+    ]);
+    expect(grid('IFERROR({1;#DIV/0!},{10,20})')).toEqual([
+      [1, 1],
+      [10, 20],
+    ]);
+    expect(grid('IFNA({1;#N/A},{10,20})')).toEqual([
+      [1, 1],
+      [10, 20],
+    ]);
+    expect(value('IFERROR(LAMBDA(x,x),0)(5)')).toBe(5);
+    expect(value('IFERROR(LAMBDA(x,x),0)')).toBe('#CALC!');
+    expect(grid('MAP({1;2},{10,20},LAMBDA(a,b,a+b))')).toEqual([
+      [11, 21],
+      [12, 22],
+    ]);
+  });
+
+  it('rejects duplicate parameter names in LET and LAMBDA and supports Unicode identifiers', () => {
+    expect(value('LET(x,1,x,2,x)')).toBe('#VALUE!');
+    expect(value('LAMBDA(x,x,x)(1,2)')).toBe('#VALUE!');
+    expect(value('LET(coût,10,coût*2)')).toBe(20);
+  });
+
+  it('distinguishes single-cell references from direct literals in aggregates', () => {
+    const withBool = (formula: string): unknown =>
+      compute(formula, (sheet) => {
+        sheet.cells.set('C1', { t: 'b', v: true });
+      }).rows[0]?.[0];
+
+    expect(withBool('SUM(A1)')).toBe(0);
+    expect(withBool('SUM(C1)')).toBe(0);
+    expect(withBool('SUM("5")')).toBe(5);
+    expect(withBool('SUM(TRUE)')).toBe(1);
+    expect(withBool('SUM("apple")')).toBe('#VALUE!');
+    expect(withBool('AVERAGE(G1)')).toBe('#DIV/0!');
+    expect(withBool('AVERAGE(A1)')).toBe('#DIV/0!');
+    expect(withBool('MIN(3,G1)')).toBe(3);
+    expect(withBool('MAX(-5,G1)')).toBe(-5);
+    expect(withBool('COUNT(A1)')).toBe(0);
+    expect(withBool('COUNT(C1)')).toBe(0);
+    expect(withBool('COUNT(G1)')).toBe(0);
+    expect(withBool('COUNT("5")')).toBe(1);
+    expect(withBool('COUNT(TRUE)')).toBe(1);
+    expect(withBool('AND(TRUE,G1)')).toBe(true);
+    expect(withBool('AND(TRUE,A1)')).toBe(true);
+    expect(withBool('AND(G1)')).toBe('#VALUE!');
+    expect(withBool('OR(FALSE,G1)')).toBe(false);
+  });
+
+  it('handles 200k elements in MIN/MAX without stack overflow and guards VSTACK/HSTACK', () => {
+    expect(value('MIN(SEQUENCE(200000))')).toBe(1);
+    expect(value('MAX(SEQUENCE(200000))')).toBe(200000);
+    expect(value('VSTACK()')).toBe('#VALUE!');
+    expect(value('HSTACK()')).toBe('#VALUE!');
+    expect(value('VSTACK(SEQUENCE(1000,1000),SEQUENCE(1001,1000))')).toBe('#NUM!');
+  });
+
+  it('calls lambda from the first element in omitted-initial REDUCE/SCAN and allows IFERROR inside REDUCE', () => {
+    expect(value('REDUCE(B1:B3,LAMBDA(a,v,a+v*10))')).toBe(70);
+    expect(grid('SCAN(,{1;2;3},LAMBDA(a,v,a&v))')).toEqual([['1'], ['12'], ['123']]);
+    expect(value('REDUCE(0,{1;#DIV/0!;2},LAMBDA(a,v,a+IFERROR(v,0)))')).toBe(3);
+    expect(value('REDUCE(1/0,{1;2},LAMBDA(a,v,IFERROR(a,0)+v))')).toBe(3);
+  });
+
+  it('hardens XLOOKUP/XMATCH wildcard matching, approximate blank lookup, and 1x1 lookupArray', () => {
+    expect(value('XLOOKUP("a*b",{"a\nb"},{42},,2)')).toBe(42);
+    expect(
+      value('XLOOKUP("*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b",{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"},{1},"miss",2)'),
+    ).toBe('miss');
+    expect(value('XLOOKUP("a",A1:A6,B1:B6,,2,2)')).toBe('#VALUE!');
+    expect(value('XLOOKUP("a",A1:A6,B1:B6,,2,-2)')).toBe('#VALUE!');
+    expect(value('XLOOKUP(G1,{1;2;3},{"a";"b";"c"},"none",1)')).toBe('a');
+    expect(grid('XLOOKUP("apple",A1,D1:D2)')).toEqual([[1], [3]]);
+    expect(value('XMATCH("fig",A1:A6)')).toBe(4);
+    expect(value('XMATCH("pear",A1:A6,0,-1)')).toBe(5);
+    expect(grid('XMATCH({"fig";"plum"},A1:A6)')).toEqual([[4], ['#N/A']]);
+  });
+
+  it('handles ROWS/COLUMNS on lambda, INDEX negative & array indices, ASCII-only TRIM, UNIQUE collisions, TRUE/FALSE/ISOMITTED, and @', () => {
+    expect(value('ROWS(LAMBDA(x,x))')).toBe('#CALC!');
+    expect(value('COLUMNS(LAMBDA(x,x))')).toBe('#CALC!');
+    expect(value('INDEX(D1:E2,-1,1)')).toBe('#VALUE!');
+    expect(grid('INDEX(A1:A6,{4;6})')).toEqual([['fig'], ['kiwi']]);
+    expect(grid('INDEX(D1:E2,{1;2},{2,1})')).toEqual([
+      [2, 1],
+      [4, 3],
+    ]);
+    expect(value('TRIM("\t a  b \n")')).toBe('\t a b \n');
+    expect(value('TRIM("\u00A0a\u00A0")')).toBe('\u00A0a\u00A0');
+    expect(grid('UNIQUE({"a\u0000s:b","c";"a","b\u0000s:c"})')).toEqual([
+      ['a\u0000s:b', 'c'],
+      ['a', 'b\u0000s:c'],
+    ]);
+    expect(value('TRUE()')).toBe(true);
+    expect(value('FALSE()')).toBe(false);
+    expect(value('LAMBDA(x,y,IF(ISOMITTED(y),x*2,x+y))(5)')).toBe(10);
+    expect(value('LAMBDA(x,y,IF(ISOMITTED(y),x*2,x+y))(5,3)')).toBe(8);
+    expect(value('@SEQUENCE(3)')).toBe(1);
+    expect(value('@B1:B6')).toBe(3);
   });
 });

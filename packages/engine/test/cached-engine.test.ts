@@ -52,23 +52,54 @@ describe('CachedEngine', () => {
     engine.dispose();
     await expect(engine.recalc([])).rejects.toThrow(/disposed/);
   });
+
+  it('clones the caller table in constructor and load() so setCell does not mutate it', async () => {
+    const sheetMap = new Map([['A1', { type: 'n' as const, value: 1, display: '1' }]]);
+    const initial: CachedCellTable = new Map([['s1', sheetMap]]);
+    const engine = createCachedEngine(initial);
+    engine.setCell('s1', 'B1', { type: 'n', value: 2, display: '2' });
+    expect(sheetMap.has('B1')).toBe(false);
+
+    const replacementSheet = new Map([['C1', { type: 's' as const, value: 'ok', display: 'ok' }]]);
+    const replacement: CachedCellTable = new Map([['s2', replacementSheet]]);
+    engine.load(replacement);
+    engine.setCell('s2', 'D1', { type: 'n', value: 9, display: '9' });
+    expect(replacementSheet.has('D1')).toBe(false);
+
+    const oldLookup = await engine.recalc([{ sheetId: 's1', ref: { row: 0, col: 0 } }]);
+    expect(oldLookup.computed).toEqual([]);
+    expect(oldLookup.failures).toEqual([{ sheetId: 's1', key: 'A1', reason: 'not in cache' }]);
+
+    const newLookup = await engine.recalc([{ sheetId: 's2', ref: { row: 0, col: 2 } }]);
+    expect(newLookup.computed[0]?.value).toBe('ok');
+  });
 });
 
 describe('dispatchEngineRequest', () => {
-  it('routes load, recalc, evaluate, and dispose', async () => {
+  it('routes load, recalc (including failures), evaluate, and dispose', async () => {
     const engine = new CachedEngine();
     engine.setCell('s1', 'B1', { type: 'n', value: 7, display: '7' });
 
     expect(await dispatchEngineRequest(engine, { kind: 'load', workbook: { payload: new ArrayBuffer(0) } })).toEqual({
       kind: 'loaded',
     });
+    expect(
+      await dispatchEngineRequest(engine, { kind: 'load', requestId: 42, workbook: { payload: new ArrayBuffer(0) } }),
+    ).toEqual({ kind: 'loaded', requestId: 42 });
 
     const recalc = await dispatchEngineRequest(engine, {
       kind: 'recalc',
       requestId: 1,
-      changes: [{ sheetId: 's1', ref: { row: 0, col: 1 } }],
+      changes: [
+        { sheetId: 's1', ref: { row: 0, col: 1 } },
+        { sheetId: 's1', ref: { row: 0, col: 2 } },
+      ],
     });
-    expect(recalc).toMatchObject({ kind: 'recalculated', requestId: 1 });
+    expect(recalc).toMatchObject({
+      kind: 'recalculated',
+      requestId: 1,
+      failures: [{ sheetId: 's1', key: 'C1', reason: 'not in cache' }],
+    });
     expect(recalc && recalc.kind === 'recalculated' ? recalc.computed[0]?.display : undefined).toBe('7');
 
     const evaluated = await dispatchEngineRequest(engine, {
@@ -82,7 +113,7 @@ describe('dispatchEngineRequest', () => {
     await expect(engine.recalc([])).rejects.toThrow(/disposed/);
   });
 
-  it('turns a disposed engine into a failed response on recalc', async () => {
+  it('turns a disposed engine into a failed response on recalc, load, and tracked dispose', async () => {
     const engine = createCachedEngine();
     engine.dispose();
     const failed = await dispatchEngineRequest(engine, {
@@ -91,5 +122,15 @@ describe('dispatchEngineRequest', () => {
       changes: [],
     });
     expect(failed).toEqual({ kind: 'failed', requestId: 9, reason: 'CachedEngine is disposed' });
+
+    const failedLoad = await dispatchEngineRequest(engine, {
+      kind: 'load',
+      requestId: 10,
+      workbook: { payload: new ArrayBuffer(0) },
+    });
+    expect(failedLoad).toEqual({ kind: 'failed', requestId: 10, reason: 'Engine is disposed' });
+
+    const failedDispose = await dispatchEngineRequest(engine, { kind: 'dispose', requestId: 11 });
+    expect(failedDispose).toEqual({ kind: 'failed', requestId: 11, reason: 'Engine is disposed' });
   });
 });

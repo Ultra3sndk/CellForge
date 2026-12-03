@@ -24,7 +24,7 @@ export type Node =
   | { readonly t: 'name'; readonly name: string }
   | { readonly t: 'call'; readonly name: string; readonly args: readonly (Node | null)[] }
   | { readonly t: 'invoke'; readonly callee: Node; readonly args: readonly (Node | null)[] }
-  | { readonly t: 'unary'; readonly op: '-' | '+'; readonly arg: Node }
+  | { readonly t: 'unary'; readonly op: '-' | '+' | '@'; readonly arg: Node }
   | { readonly t: 'binary'; readonly op: BinaryOperator; readonly left: Node; readonly right: Node }
   | { readonly t: 'percent'; readonly arg: Node }
   | { readonly t: 'spill'; readonly arg: Node }
@@ -61,15 +61,23 @@ type Token =
 /** Prefixes Excel writes in front of names it added after 2007, and before a parameter. */
 const FILE_PREFIX = /^(?:_xl(?:fn|ws|pm)\.)+/i;
 
-const NUMBER_AT = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
-const IDENT_AT = /^[A-Za-z_][A-Za-z0-9_.]*/;
-const CELL_REF = /^\$?([A-Za-z]{1,3})\$?(\d+)$/;
+/** Deepest syntactic nesting accepted before refusing a formula. */
+const MAX_PARSE_DEPTH = 128;
+
+const SORTED_ERROR_VALUES = [...EXCEL_ERROR_VALUES].sort((a, b) => b.length - a.length);
+const MAX_ERROR_LENGTH = SORTED_ERROR_VALUES[0]?.length ?? 0;
+
+const NUMBER_AT = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+const IDENT_START = /[\p{L}_]/u;
+const IDENT_AT = /[\p{L}_][\p{L}\p{N}_.]*/yu;
+const REF_AT = /\$?[A-Za-z]{1,3}\$?\d+/y;
+const CELL_REF = /^\$?([A-Za-z]{1,3})\$?([1-9]\d*)$/;
 
 /**
  * Reads a cell reference from a word, when the word is one.
  *
  * @param word Word to read.
- * @returns The cell, or `undefined` for a name that merely looks like one (`ABCD1`).
+ * @returns The cell, or `undefined` for a name that merely looks like one (`ABCD1`, `M01`).
  */
 function cellOf(word: string): CellRef | undefined {
   const match = CELL_REF.exec(word);
@@ -89,22 +97,23 @@ function tokenize(text: string): Token[] {
       at += 1;
       continue;
     }
-    const rest = text.slice(at);
 
     if (char === '"') {
       let end = at + 1;
+      let start = end;
       let value = '';
       for (;;) {
         if (end >= text.length) throw new FormulaSyntaxError('Unterminated text', at);
         if (text[end] === '"') {
+          value += text.slice(start, end);
           if (text[end + 1] === '"') {
             value += '"';
             end += 2;
+            start = end;
             continue;
           }
           break;
         }
-        value += text[end];
         end += 1;
       }
       tokens.push({ type: 'str', value, pos: at });
@@ -114,18 +123,20 @@ function tokenize(text: string): Token[] {
 
     if (char === "'") {
       let end = at + 1;
+      let start = end;
       let name = '';
       for (;;) {
         if (end >= text.length) throw new FormulaSyntaxError('Unterminated sheet name', at);
         if (text[end] === "'") {
+          name += text.slice(start, end);
           if (text[end + 1] === "'") {
             name += "'";
             end += 2;
+            start = end;
             continue;
           }
           break;
         }
-        name += text[end];
         end += 1;
       }
       if (text[end + 1] !== '!') throw new FormulaSyntaxError('A quoted name must be a sheet', at);
@@ -135,8 +146,8 @@ function tokenize(text: string): Token[] {
     }
 
     if (char === '#') {
-      const upper = rest.toUpperCase();
-      const known = [...EXCEL_ERROR_VALUES].filter((code) => upper.startsWith(code)).sort((a, b) => b.length - a.length)[0];
+      const upper = text.slice(at, at + MAX_ERROR_LENGTH).toUpperCase();
+      const known = SORTED_ERROR_VALUES.find((code) => upper.startsWith(code));
       if (known !== undefined) {
         tokens.push({ type: 'err', value: known, pos: at });
         at += known.length;
@@ -147,44 +158,56 @@ function tokenize(text: string): Token[] {
       continue;
     }
 
-    const number = NUMBER_AT.exec(rest);
-    if (number !== null && (char !== '.' || /\d/.test(text[at + 1] ?? ''))) {
-      tokens.push({ type: 'num', value: Number(number[0]), pos: at });
-      at += number[0].length;
-      continue;
+    if ((char >= '0' && char <= '9') || (char === '.' && /\d/.test(text[at + 1] ?? ''))) {
+      NUMBER_AT.lastIndex = at;
+      const number = NUMBER_AT.exec(text);
+      if (number !== null) {
+        tokens.push({ type: 'num', value: Number(number[0]), pos: at });
+        at += number[0].length;
+        continue;
+      }
     }
 
-    if (char === '$' || /[A-Za-z_]/.test(char)) {
-      const reference = /^\$?[A-Za-z]{1,3}\$?\d+/.exec(rest);
-      const word = IDENT_AT.exec(rest);
+    if (char === '$' || IDENT_START.test(char)) {
+      REF_AT.lastIndex = at;
+      const reference = REF_AT.exec(text);
+      IDENT_AT.lastIndex = at;
+      const word = IDENT_AT.exec(text);
       // A reference is the whole word: `A1` is one, `A1B` and `LOG10(` are names.
       const spelled =
         reference !== null && (word === null || reference[0].length >= word[0].length) ? reference[0] : word?.[0];
       if (spelled === undefined) throw new FormulaSyntaxError(`Unexpected "${char}"`, at);
       const end = at + spelled.length;
+      const hasDollar = spelled.includes('$');
       if (text[end] === '!') {
+        if (hasDollar) throw new FormulaSyntaxError(`Invalid sheet name "${spelled}"`, at);
         tokens.push({ type: 'sheet', value: spelled, pos: at });
         at = end + 1;
         continue;
       }
-      const next = text.slice(end).trimStart()[0];
+      let look = end;
+      while (look < text.length && /\s/.test(text[look]!)) look += 1;
+      const next = text[look];
       const cell = next === '(' ? undefined : cellOf(spelled);
       if (cell !== undefined) {
         tokens.push({ type: 'ref', value: cell, pos: at });
+      } else if (hasDollar) {
+        throw new FormulaSyntaxError(`Invalid cell reference "${spelled}"`, at);
       } else {
-        tokens.push({ type: 'ident', value: spelled.replace(FILE_PREFIX, ''), pos: at, call: next === '(' });
+        const stripped = spelled.replace(FILE_PREFIX, '');
+        tokens.push({ type: 'ident', value: stripped === '' ? spelled : stripped, pos: at, call: next === '(' });
       }
       at = end;
       continue;
     }
 
-    const two = rest.slice(0, 2);
+    const two = text.slice(at, at + 2);
     if (two === '<>' || two === '<=' || two === '>=') {
       tokens.push({ type: 'op', value: two, pos: at });
       at += 2;
       continue;
     }
-    if ('+-*/^&=<>(),;:{}%'.includes(char)) {
+    if ('+-*/^&=<>(),;:{}%@'.includes(char)) {
       tokens.push({ type: 'op', value: char, pos: at });
       at += 1;
       continue;
@@ -198,6 +221,7 @@ function tokenize(text: string): Token[] {
 class Parser {
   readonly #tokens: Token[];
   #at = 0;
+  #depth = 0;
 
   constructor(tokens: Token[]) {
     this.#tokens = tokens;
@@ -211,6 +235,18 @@ class Parser {
     }
     if (token.type !== 'eof') throw new FormulaSyntaxError('Unexpected token after the formula', token.pos);
     return node;
+  }
+
+  #withDepth<T>(pos: number, parse: () => T): T {
+    if (this.#depth >= MAX_PARSE_DEPTH) {
+      throw new FormulaSyntaxError('Formula is nested too deeply', pos);
+    }
+    this.#depth += 1;
+    try {
+      return parse();
+    } finally {
+      this.#depth -= 1;
+    }
   }
 
   #peek(): Token {
@@ -287,9 +323,10 @@ class Parser {
 
   #unary(): Node {
     const token = this.#peek();
-    if (token.type === 'op' && (token.value === '-' || token.value === '+')) {
+    if (token.type === 'op' && (token.value === '-' || token.value === '+' || token.value === '@')) {
       this.#next();
-      return { t: 'unary', op: token.value, arg: this.#unary() };
+      const op = token.value;
+      return this.#withDepth(token.pos, () => ({ t: 'unary', op, arg: this.#unary() }));
     }
     return this.#postfix();
   }
@@ -304,8 +341,8 @@ class Parser {
         this.#next();
         node = { t: 'spill', arg: node };
       } else if (this.#isOp('(')) {
-        this.#next();
-        node = { t: 'invoke', callee: node, args: this.#arguments() };
+        const open = this.#next();
+        node = this.#withDepth(open.pos, () => ({ t: 'invoke', callee: node, args: this.#arguments() }));
       } else return node;
     }
   }
@@ -342,6 +379,9 @@ class Parser {
       this.#next();
       const end = this.#next();
       if (end.type === 'sheet') {
+        if (sheet === undefined || end.value.toLowerCase() !== sheet.toLowerCase()) {
+          throw new FormulaSyntaxError('3D sheet ranges are not supported', end.pos);
+        }
         const after = this.#next();
         if (after.type !== 'ref') throw new FormulaSyntaxError('Expected a cell reference', after.pos);
         to = after.value;
@@ -375,7 +415,7 @@ class Parser {
         this.#next();
         if (token.call) {
           this.#expect('(');
-          return { t: 'call', name: token.value.toUpperCase(), args: this.#arguments() };
+          return this.#withDepth(token.pos, () => ({ t: 'call', name: token.value.toUpperCase(), args: this.#arguments() }));
         }
         const upper = token.value.toUpperCase();
         if (upper === 'TRUE') return { t: 'bool', v: true };
@@ -385,11 +425,13 @@ class Parser {
       case 'op': {
         if (token.value === '(') {
           this.#next();
-          const inner = this.#comparison();
-          this.#expect(')');
-          return inner;
+          return this.#withDepth(token.pos, () => {
+            const inner = this.#comparison();
+            this.#expect(')');
+            return inner;
+          });
         }
-        if (token.value === '{') return this.#arrayConstant();
+        if (token.value === '{') return this.#withDepth(token.pos, () => this.#arrayConstant());
         throw new FormulaSyntaxError(`Unexpected "${token.value}"`, token.pos);
       }
       case 'eof':
@@ -397,11 +439,43 @@ class Parser {
     }
   }
 
+  #arrayElement(): Node {
+    const token = this.#peek();
+    if (token.type === 'op' && (token.value === '-' || token.value === '+')) {
+      this.#next();
+      const num = this.#next();
+      if (num.type !== 'num') {
+        throw new FormulaSyntaxError('Array constants may only contain literal values', num.pos);
+      }
+      return { t: 'unary', op: token.value, arg: { t: 'num', v: num.value } };
+    }
+    if (token.type === 'num') {
+      this.#next();
+      return { t: 'num', v: token.value };
+    }
+    if (token.type === 'str') {
+      this.#next();
+      return { t: 'str', v: token.value };
+    }
+    if (token.type === 'err') {
+      this.#next();
+      return { t: 'err', v: token.value };
+    }
+    if (token.type === 'ident' && !token.call) {
+      const upper = token.value.toUpperCase();
+      if (upper === 'TRUE' || upper === 'FALSE') {
+        this.#next();
+        return { t: 'bool', v: upper === 'TRUE' };
+      }
+    }
+    throw new FormulaSyntaxError('Array constants may only contain literal values', token.pos);
+  }
+
   #arrayConstant(): Node {
     this.#expect('{');
     const rows: Node[][] = [[]];
     for (;;) {
-      rows[rows.length - 1]!.push(this.#unary());
+      rows[rows.length - 1]!.push(this.#arrayElement());
       if (this.#isOp(',')) {
         this.#next();
       } else if (this.#isOp(';')) {

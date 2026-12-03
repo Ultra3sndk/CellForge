@@ -14,6 +14,34 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
+/** Hyphenation languages kept from `@univerjs/engine-render` (CellForge supports FR and EN). */
+const KEPT_HYPHENATION_LANGS = new Set(['fr', 'en-us', 'en-gb']);
+
+/**
+ * Strips unused TeX hyphenation pattern dynamic imports from `@univerjs/engine-render`.
+ *
+ * Univer ships 76 hyphenation pattern modules (`hu`, `cu`, `sa`, `grc`, … totalling ~6 MB
+ * of raw JS). Removing entries other than `fr`, `en-us`, and `en-gb` from `PATTERN_LOADERS`
+ * prevents Vite/Rolldown from emitting 73 dead chunks into `dist/renderer/assets/` and
+ * `app.asar`, while `load(lang)` returns cleanly (`if (!loader) return;`) if any other
+ * language is ever requested.
+ */
+function trimUniverHyphenation(): Plugin {
+  const loaderLine = /^\s*\["([a-z0-9-]+)"\]:\s*\(\)\s*=>\s*import\("\.\/[^"]+"\),?\r?\n/gm;
+  return {
+    name: 'cellforge-trim-univer-hyphenation',
+    transform(code, id) {
+      if (!id.includes('@univerjs') || !id.includes('engine-render')) return null;
+      if (!code.includes('PATTERN_LOADERS')) return null;
+      const trimmed = code.replace(loaderLine, (match, lang: string) =>
+        KEPT_HYPHENATION_LANGS.has(lang) ? match : '',
+      );
+      if (trimmed === code) return null;
+      return { code: trimmed, map: null };
+    },
+  };
+}
+
 /**
  * Injects the CSP `connect-src` extras for the current Vite mode.
  *
@@ -59,7 +87,7 @@ export default defineConfig(({ command }) => ({
   root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
   // Relative asset URLs, because the packaged application loads the page from disk.
   base: './',
-  plugins: [react(), contentSecurityPolicy(command)],
+  plugins: [react(), trimUniverHyphenation(), contentSecurityPolicy(command)],
   define: {
     __CELLFORGE_VERSION__: JSON.stringify(version),
   },
@@ -69,13 +97,28 @@ export default defineConfig(({ command }) => ({
       replacement: fileURLToPath(new URL(relativePath, import.meta.url)),
     })),
   },
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: fileURLToPath(new URL('./dist/renderer', import.meta.url)),
     emptyOutDir: true,
-    // A spreadsheet must start fast: the bundle is split so the shell paints
-    // before the grid library is parsed.
     sourcemap: true,
-    chunkSizeWarningLimit: 4096,
+    chunkSizeWarningLimit: 6144,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'univer-render', test: /node_modules[\\/].*@univerjs[\\/]engine-render/, priority: 30 },
+            { name: 'univer-formula', test: /node_modules[\\/].*@univerjs[\\/](?:engine-formula|sheets-formula)/, priority: 28 },
+            { name: 'univer-ui', test: /node_modules[\\/].*@univerjs[\\/](?:design|ui|sheets-ui|docs-ui|preset-sheets-core)/, priority: 25 },
+            { name: 'univer-core', test: /node_modules[\\/].*@univerjs[\\/]/, priority: 20 },
+            { name: 'react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, priority: 15 },
+            { name: 'xlsx-io', test: /(?:packages[\\/]xlsx-io|node_modules[\\/](?:xlsx-format|fflate))/, priority: 10 },
+          ],
+        },
+      },
+    },
   },
   server: {
     strictPort: true,

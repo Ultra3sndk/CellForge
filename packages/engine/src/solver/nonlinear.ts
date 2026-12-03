@@ -76,6 +76,25 @@ export function solveNonlinear(problem: NonlinearProblem, options: NlpOptions = 
   const n = problem.x0.length;
   const lower = Array.from({ length: n }, (_, index) => problem.lower?.[index] ?? Number.NEGATIVE_INFINITY);
   const upper = Array.from({ length: n }, (_, index) => problem.upper?.[index] ?? Number.POSITIVE_INFINITY);
+  for (let index = 0; index < n; index += 1) {
+    const lo = lower[index]!;
+    const hi = upper[index]!;
+    if (
+      Number.isNaN(lo) ||
+      Number.isNaN(hi) ||
+      lo === Number.POSITIVE_INFINITY ||
+      hi === Number.NEGATIVE_INFINITY ||
+      lo > hi
+    ) {
+      return {
+        status: 'infeasible',
+        x: [...problem.x0],
+        objective: Number.NaN,
+        violation: Number.POSITIVE_INFINITY,
+        evaluations: 0,
+      };
+    }
+  }
   const constraints = problem.constraints ?? [];
   const budget = options.maxEvaluations ?? 20_000;
   const feasibility = options.feasibilityTolerance ?? 1e-6;
@@ -84,47 +103,88 @@ export function solveNonlinear(problem: NonlinearProblem, options: NlpOptions = 
   const direction = problem.sense === 'max' ? -1 : 1;
 
   let evaluations = 0;
-  const project = (x: readonly number[]): number[] => x.map((value, index) => Math.min(upper[index]!, Math.max(lower[index]!, value)));
-  const objective = (x: readonly number[]): number => {
+  const project = (x: readonly number[]): number[] =>
+    x.map((value, index) => {
+      const lo = lower[index]!;
+      const hi = upper[index]!;
+      if (!Number.isFinite(value)) {
+        if (Number.isFinite(lo) && Number.isFinite(hi)) return lo + (hi - lo) / 2;
+        if (Number.isFinite(lo)) return lo;
+        if (Number.isFinite(hi)) return hi;
+        return 0;
+      }
+      return Math.min(hi, Math.max(lo, value));
+    });
+
+  const violationFrom = (res: readonly number[]): number => {
+    let worst = 0;
+    for (let index = 0; index < res.length; index += 1) {
+      const residual = res[index]!;
+      if (!Number.isFinite(residual) || residual >= UNDEFINED_POINT) return Number.POSITIVE_INFINITY;
+      const v = constraints[index]!.op === '=' ? Math.abs(residual) : Math.max(0, residual);
+      if (v > worst) worst = v;
+    }
+    return worst;
+  };
+
+  let best: { x: number[]; rawObjective: number; signedObjective: number; violation: number } | undefined;
+  const record = (x: readonly number[], rawObjective: number, violation: number): void => {
+    if (!Number.isFinite(rawObjective)) return;
+    const signedObjective = direction * rawObjective;
+    const incumbent = best;
+    const feasible = Number.isFinite(violation) && violation <= feasibility;
+    const incumbentFeasible = incumbent !== undefined && Number.isFinite(incumbent.violation) && incumbent.violation <= feasibility;
+    const wins =
+      incumbent === undefined ||
+      (feasible && !incumbentFeasible) ||
+      (feasible === incumbentFeasible && (feasible ? signedObjective < incumbent.signedObjective : violation < incumbent.violation));
+    if (wins) best = { x: [...x], rawObjective, signedObjective, violation };
+  };
+
+  const evaluateRawObjective = (x: readonly number[]): number => {
     if (evaluations >= budget) throw new BudgetSpent();
     evaluations += 1;
-    const value = problem.f(x);
-    return Number.isFinite(value) ? direction * value : UNDEFINED_POINT;
+    return problem.f(x);
   };
+
   const residuals = (x: readonly number[]): number[] => {
     if (evaluations >= budget) throw new BudgetSpent();
     // Each constraint is normalized to `c <= 0` (or `c = 0` for an equality).
     return constraints.map((constraint) => {
+      if (!Number.isFinite(constraint.b)) return UNDEFINED_POINT;
       const value = constraint.g(x);
       if (!Number.isFinite(value)) return UNDEFINED_POINT;
-      return constraint.op === '>=' ? constraint.b - value : value - constraint.b;
+      const diff = constraint.op === '>=' ? constraint.b - value : value - constraint.b;
+      return Number.isFinite(diff) ? diff : UNDEFINED_POINT;
     });
   };
-  const violationOf = (x: readonly number[]): number =>
-    residuals(x).reduce(
-      (worst, residual, index) => Math.max(worst, constraints[index]!.op === '=' ? Math.abs(residual) : Math.max(0, residual)),
-      0,
-    );
 
-  let best: { x: number[]; objective: number; violation: number } | undefined;
-  const consider = (x: number[]): void => {
-    const violation = violationOf(x);
-    const value = objective(x);
-    const incumbent = best;
-    const feasible = violation <= feasibility;
-    const incumbentFeasible = incumbent !== undefined && incumbent.violation <= feasibility;
-    const wins =
-      incumbent === undefined ||
-      (feasible && !incumbentFeasible) ||
-      (feasible === incumbentFeasible && (feasible ? value < incumbent.objective : violation < incumbent.violation));
-    if (wins) best = { x, objective: value, violation };
+  const objectiveUnconstrained = (x: readonly number[]): number => {
+    const raw = evaluateRawObjective(x);
+    if (!Number.isFinite(raw)) return UNDEFINED_POINT;
+    record(x, raw, 0);
+    return direction * raw;
   };
 
   let limited = false;
   try {
     const seeds = startingPoints(project(problem.x0), lower, upper, starts);
     for (const seed of seeds) {
-      consider(augmentedLagrangian(seed, objective, residuals, constraints, project, lower, upper, tolerance, feasibility));
+      augmentedLagrangian(
+        seed,
+        evaluateRawObjective,
+        objectiveUnconstrained,
+        residuals,
+        violationFrom,
+        record,
+        direction,
+        constraints,
+        project,
+        lower,
+        upper,
+        tolerance,
+        feasibility,
+      );
     }
   } catch (error) {
     if (!(error instanceof BudgetSpent)) throw error;
@@ -133,13 +193,20 @@ export function solveNonlinear(problem: NonlinearProblem, options: NlpOptions = 
 
   if (best === undefined) {
     const x = project(problem.x0);
-    return { status: 'evaluation-limit', x, objective: Number.NaN, violation: Number.NaN, evaluations };
+    return {
+      status: limited ? 'evaluation-limit' : 'infeasible',
+      x,
+      objective: Number.NaN,
+      violation: Number.POSITIVE_INFINITY,
+      evaluations,
+    };
   }
-  const found: { x: number[]; objective: number; violation: number } = best;
+  const found = best;
+  const isFeasible = Number.isFinite(found.violation) && found.violation <= feasibility;
   return {
-    status: found.violation > feasibility ? (limited ? 'evaluation-limit' : 'infeasible') : limited ? 'evaluation-limit' : 'optimal',
+    status: !isFeasible ? (limited ? 'evaluation-limit' : 'infeasible') : limited ? 'evaluation-limit' : 'optimal',
     x: found.x,
-    objective: direction * found.objective,
+    objective: found.rawObjective,
     violation: found.violation,
     evaluations,
   };
@@ -169,7 +236,9 @@ function startingPoints(first: number[], lower: number[], upper: number[], count
       first.map((value, index) => {
         const low = Number.isFinite(lower[index]!) ? lower[index]! : value - Math.max(1, Math.abs(value)) * 2;
         const high = Number.isFinite(upper[index]!) ? upper[index]! : value + Math.max(1, Math.abs(value)) * 2;
-        return low + (high - low) * next();
+        const span = high - low;
+        const u = next();
+        return Number.isFinite(span) ? low + span * u : low * (1 - u) + high * u;
       }),
     );
   }
@@ -178,22 +247,15 @@ function startingPoints(first: number[], lower: number[], upper: number[], count
 
 /**
  * Minimizes under constraints by repeated unconstrained searches.
- *
- * @param start Starting point.
- * @param objective Objective, already signed to be minimized.
- * @param residuals Constraint residuals, `<= 0` when satisfied (`= 0` for equalities).
- * @param constraints The constraints, for their relation.
- * @param project Projection into the bounds.
- * @param lower Lower bounds.
- * @param upper Upper bounds.
- * @param tolerance Convergence of the inner search.
- * @param feasibility Violation accepted as feasible.
- * @returns The point reached.
  */
 function augmentedLagrangian(
   start: number[],
-  objective: (x: readonly number[]) => number,
+  evaluateRawObjective: (x: readonly number[]) => number,
+  objectiveUnconstrained: (x: readonly number[]) => number,
   residuals: (x: readonly number[]) => number[],
+  violationFrom: (res: readonly number[]) => number,
+  record: (x: readonly number[], rawObjective: number, violation: number) => void,
+  direction: number,
   constraints: readonly NonlinearConstraint[],
   project: (x: readonly number[]) => number[],
   lower: number[],
@@ -202,46 +264,49 @@ function augmentedLagrangian(
   feasibility: number,
 ): number[] {
   let x = start;
-  if (constraints.length === 0) return nelderMead(objective, x, project, lower, upper, tolerance);
+  if (constraints.length === 0) return nelderMead(objectiveUnconstrained, x, project, lower, upper, tolerance);
 
   const multipliers = new Array<number>(constraints.length).fill(0);
   let penalty = 10;
   let previousViolation = Number.POSITIVE_INFINITY;
   for (let round = 0; round < 25; round += 1) {
     const lagrangian = (point: readonly number[]): number => {
-      const value = objective(point);
-      if (value >= UNDEFINED_POINT) return UNDEFINED_POINT;
-      let total = value;
-      residuals(point).forEach((residual, index) => {
-        if (residual >= UNDEFINED_POINT) {
-          total = UNDEFINED_POINT;
-          return;
-        }
+      const raw = evaluateRawObjective(point);
+      if (!Number.isFinite(raw)) return UNDEFINED_POINT;
+      const res = residuals(point);
+      record(point, raw, violationFrom(res));
+      let total = direction * raw;
+      for (let index = 0; index < res.length; index += 1) {
+        const residual = res[index]!;
+        if (!Number.isFinite(residual) || residual >= UNDEFINED_POINT) return UNDEFINED_POINT;
         if (constraints[index]!.op === '=') {
           total += multipliers[index]! * residual + (penalty / 2) * residual * residual;
         } else {
           const shifted = Math.max(0, multipliers[index]! + penalty * residual);
           total += (shifted * shifted - multipliers[index]! * multipliers[index]!) / (2 * penalty);
         }
-      });
+        if (!Number.isFinite(total)) return UNDEFINED_POINT;
+      }
       return total;
     };
     x = nelderMead(lagrangian, x, project, lower, upper, tolerance);
 
     const found = residuals(x);
+    if (found.some((residual) => !Number.isFinite(residual) || residual >= UNDEFINED_POINT)) {
+      penalty = Math.min(penalty * 10, 1e10);
+      continue;
+    }
     let violation = 0;
     let drift = 0;
-    found.forEach((residual, index) => {
+    for (let index = 0; index < found.length; index += 1) {
+      const residual = found[index]!;
       const before = multipliers[index]!;
-      if (constraints[index]!.op === '=') {
-        multipliers[index] = before + penalty * residual;
-        violation = Math.max(violation, Math.abs(residual));
-      } else {
-        multipliers[index] = Math.max(0, before + penalty * residual);
-        violation = Math.max(violation, Math.max(0, residual));
-      }
+      const updated =
+        constraints[index]!.op === '=' ? before + penalty * residual : Math.max(0, before + penalty * residual);
+      multipliers[index] = Math.max(-1e12, Math.min(1e12, updated));
+      violation = Math.max(violation, constraints[index]!.op === '=' ? Math.abs(residual) : Math.max(0, residual));
       drift = Math.max(drift, Math.abs(multipliers[index]! - before) / (1 + Math.abs(before)));
-    });
+    }
     // Feasible is not enough: the multipliers must have settled too, or the point is only
     // the optimum of a penalty that has not yet been told how binding each constraint is.
     if (violation <= feasibility * 0.1 && drift <= 1e-5) break;
@@ -272,7 +337,10 @@ function nelderMead(
   tolerance: number,
 ): number[] {
   const n = start.length;
-  if (n === 0) return start;
+  if (n === 0) {
+    f(start);
+    return start;
+  }
   let centre = project(start);
   let value = f(centre);
   for (let restart = 0; restart < 8; restart += 1) {

@@ -156,6 +156,24 @@ describe('judging a difference', () => {
 
   it('does not let an unrelated warning excuse a style difference', () => {
     expect(silentLosses(outcomeWith('style [null] became [null,null]', ['macros']))).toHaveLength(1);
+    // A fill warning must not excuse a lost font or border on a full 5-slot style tuple.
+    expect(
+      silentLosses(
+        outcomeWith(
+          'style [[null,null,true,null,null,null,null,null,null,null],null,null,null,null] became [null,null,null,null,null]',
+          ['gradientFills'],
+        ),
+      ),
+    ).toHaveLength(1);
+    // A fill warning does excuse a fill slot difference.
+    expect(
+      silentLosses(
+        outcomeWith(
+          'style [null,["solid","FFFF0000",null,null,null,null],null,null,null] became [null,null,null,null,null]',
+          ['gradientFills'],
+        ),
+      ),
+    ).toEqual([]);
   });
 
   it('never lets a warning excuse a value, a formula, or a merge', () => {

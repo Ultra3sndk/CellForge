@@ -6,6 +6,7 @@
  */
 
 import {
+  MAX_COLUMN_INDEX,
   columnIndexToName,
   formatRangeA1,
   normalizeRange,
@@ -16,6 +17,7 @@ import {
 } from './address.js';
 import type {
   ChartAnchorModel,
+  ChartGrouping,
   ChartLegendPosition,
   ChartModel,
   ChartSeriesModel,
@@ -78,6 +80,15 @@ export function defaultView3D(type: ChartType): ChartView3DModel {
   return { rotX: 15, rotY: 20, rightAngleAxes: true };
 }
 
+function cloneAnchor(anchor: ChartAnchorModel): ChartAnchorModel {
+  return {
+    ...anchor,
+    from: { ...anchor.from },
+    ...(anchor.to === undefined ? {} : { to: { ...anchor.to } }),
+    ...(anchor.ext === undefined ? {} : { ext: { ...anchor.ext } }),
+  };
+}
+
 /**
  * Copies a chart so later edits cannot reach the original.
  *
@@ -89,12 +100,7 @@ export function cloneChart(chart: ChartModel): ChartModel {
     ...chart,
     series: chart.series.map((series) => ({ ...series })),
     ...(chart.view3D === undefined ? {} : { view3D: { ...chart.view3D } }),
-    anchor: {
-      ...chart.anchor,
-      from: { ...chart.anchor.from },
-      ...(chart.anchor.to === undefined ? {} : { to: { ...chart.anchor.to } }),
-      ...(chart.anchor.ext === undefined ? {} : { ext: { ...chart.anchor.ext } }),
-    },
+    anchor: cloneAnchor(chart.anchor),
   };
 }
 
@@ -116,11 +122,10 @@ export function seriesFromRange(sheet: SheetModel, range: CellRange, type: Chart
   const sheetPrefix = `${quoteSheetName(sheet.name)}!`;
   const start = normalized.start;
   const end = normalized.end;
-  const rowCount = end.row - start.row + 1;
   const colCount = end.col - start.col + 1;
 
   if (type === 'scatter') {
-    if (colCount < 2 || rowCount < 1) {
+    if (colCount < 2) {
       return [{ values: `${sheetPrefix}${formatRangeA1(normalized)}` }];
     }
     const header = sheet.cells.get(toCellKey({ row: start.row, col: start.col + 1 }));
@@ -177,14 +182,15 @@ export function seriesFromRange(sheet: SheetModel, range: CellRange, type: Chart
   }
 
   const first = sheet.cells.get(toCellKey({ row: start.row, col: start.col + 1 }));
-  const hasHeaderRow = first !== undefined && (first.t === 's' || first.t === 'z');
-  const firstColCell = sheet.cells.get(
-    toCellKey({ row: start.row + (hasHeaderRow ? 1 : 0), col: start.col }),
-  );
-  const hasCategories = firstColCell !== undefined;
+  const hasHeaderRow = first !== undefined && first.t === 's';
   const dataStartRow = hasHeaderRow ? start.row + 1 : start.row;
+  if (dataStartRow > end.row) {
+    return [{ values: `${sheetPrefix}${formatRangeA1(normalized)}` }];
+  }
+  const firstColCell = sheet.cells.get(toCellKey({ row: dataStartRow, col: start.col }));
+  const hasCategories = firstColCell !== undefined && firstColCell.t !== 'z';
   const valueStartCol = hasCategories ? start.col + 1 : start.col;
-  if (dataStartRow > end.row || valueStartCol > end.col) {
+  if (valueStartCol > end.col) {
     return [{ values: `${sheetPrefix}${formatRangeA1(normalized)}` }];
   }
 
@@ -215,6 +221,9 @@ export function createChart(
   sheet: SheetModel,
   options: {
     type: ChartType;
+    grouping?: ChartGrouping;
+    showDataLabels?: boolean;
+    trendline?: boolean;
     title?: string;
     showLegend?: boolean;
     legendPosition?: ChartLegendPosition;
@@ -229,11 +238,19 @@ export function createChart(
   const range =
     typeof options.dataRange === 'string' ? parseRange(options.dataRange) : normalizeRange(options.dataRange);
   if (range === undefined) throw new Error('A chart needs a data range');
-  const series = seriesFromRange(sheet, range, options.type);
-  const fromCol = normalizeRange(range).end.col + 2;
+  const normalized = normalizeRange(range);
+  const series = seriesFromRange(sheet, normalized, options.type);
+  const fromCol = Math.min(MAX_COLUMN_INDEX, Math.max(0, normalized.end.col + 2));
+  const supportsGrouping =
+    options.type === 'col' || options.type === 'bar' || options.type === 'line' || options.type === 'area';
   return {
     id: nextChartId(),
     type: options.type,
+    ...(supportsGrouping && options.grouping !== undefined && options.grouping !== 'clustered'
+      ? { grouping: options.grouping }
+      : {}),
+    ...(options.showDataLabels === true ? { showDataLabels: true } : {}),
+    ...(options.trendline === true ? { trendline: true } : {}),
     ...(options.title === undefined || options.title === '' ? {} : { title: options.title }),
     showLegend: options.showLegend ?? true,
     legendPosition: options.legendPosition ?? 'r',
@@ -244,12 +261,13 @@ export function createChart(
     ...(options.type === 'radar' && options.radarFilled === true ? { radarFilled: true } : {}),
     editable: true,
     anchor:
-      options.anchor ??
-      ({
-        kind: 'oneCell',
-        from: { col: Math.max(0, fromCol), row: normalizeRange(range).start.row, colOff: 0, rowOff: 0 },
-        ext: { ...DEFAULT_CHART_EXTENT },
-      } satisfies ChartAnchorModel),
+      options.anchor !== undefined
+        ? cloneAnchor(options.anchor)
+        : ({
+            kind: 'oneCell',
+            from: { col: fromCol, row: normalized.start.row, colOff: 0, rowOff: 0 },
+            ext: { ...DEFAULT_CHART_EXTENT },
+          } satisfies ChartAnchorModel),
   };
 }
 

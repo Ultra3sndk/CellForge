@@ -56,6 +56,17 @@ describe('writing', () => {
     expect(toFileFormula('ANCHORARRAY(A1)')).toBe('_xlfn.ANCHORARRAY(A1)');
   });
 
+  it('prefixes CONCAT and IFNA, handles Unicode LET/LAMBDA names, and does not mis-prefix sheet names', () => {
+    expect(toFileFormula('CONCAT("FILTER(",A1,")")')).toBe('_xlfn.CONCAT("FILTER(",A1,")")');
+    expect(toFileFormula('IFNA(A1,0)')).toBe('_xlfn.IFNA(A1,0)');
+    expect(fromFileFormula('_xlfn.CONCAT("a","b")')).toBe('CONCAT("a","b")');
+    expect(fromFileFormula('_xlfn.IFNA(A1,0)')).toBe('IFNA(A1,0)');
+    expect(toFileFormula('LET(arr,{1,2},SUM(arr))')).toBe('_xlfn.LET(_xlpm.arr,{1,2},SUM(_xlpm.arr))');
+    expect(toFileFormula('LAMBDA(fn,x,fn(x))')).toBe('_xlfn.LAMBDA(_xlpm.fn,_xlpm.x,_xlpm.fn(_xlpm.x))');
+    expect(toFileFormula('LET(coût,10,coût*2)')).toBe('_xlfn.LET(_xlpm.coût,10,_xlpm.coût*2)');
+    expect(toFileFormula('LET(Data,1,Data+Data!A1)')).toBe('_xlfn.LET(_xlpm.Data,1,_xlpm.Data+Data!A1)');
+  });
+
   it('leaves everything else alone', () => {
     for (const formula of [
       'SUM(A1:A3)',
@@ -64,7 +75,7 @@ describe('writing', () => {
       "'SORT'!A1",
       'IF(A1=#N/A,1,2)',
       'ISERROR(#DIV/0!)',
-      'CONCAT("FILTER(",A1,")")',
+      'CONCATENATE("FILTER(",A1,")")',
       '_xlfn.IFS(A1,1,TRUE,2)',
       'A1',
       '',
@@ -98,7 +109,7 @@ describe('reading', () => {
 
   it('leaves a prefixed name this module does not write', () => {
     expect(fromFileFormula('_xlfn.IFS(A1,1,TRUE,2)')).toBe('_xlfn.IFS(A1,1,TRUE,2)');
-    expect(fromFileFormula('_xlfn.CONCAT("a","b")')).toBe('_xlfn.CONCAT("a","b")');
+    expect(fromFileFormula('_xlfn.TEXTJOIN(",",TRUE,A1:A3)')).toBe('_xlfn.TEXTJOIN(",",TRUE,A1:A3)');
     expect(fromFileFormula('_xlfn._xlws.XLOOKUP(1,A1:A3,B1:B3)')).toBe('_xlfn._xlws.XLOOKUP(1,A1:A3,B1:B3)');
   });
 

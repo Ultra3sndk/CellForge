@@ -9,7 +9,21 @@
  * reported, and everything that is not a size is still compared exactly.
  */
 
-import { createEmptyWorkbook, setCellValue, type WorkbookModel } from '@cellforge/model';
+import {
+  addExternalLink,
+  addQuery,
+  createChart,
+  createComment,
+  createEmptyWorkbook,
+  createExternalLink,
+  createPivotTable,
+  createQuery,
+  createShape,
+  insertTable,
+  setCell,
+  setCellValue,
+  type WorkbookModel,
+} from '@cellforge/model';
 import { describe, expect, it } from 'vitest';
 
 import { differences, digestOf } from '../src/model-digest.js';
@@ -147,5 +161,95 @@ describe('comparing two documents', () => {
     const after = digestOf(sized(24, 14.5));
     after['Feuille.rowHeight.2'] = { value: 'NaN', unit: 'points' };
     expect(differences(before, after)).toEqual(['Feuille.rowHeight.2: 24 → NaN']);
+  });
+
+  it('detects changes in workbook and sheet metadata as well as cell F, D, z and l', () => {
+    const build = (): WorkbookModel => {
+      const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+      const sheet = workbook.sheets[0]!;
+      setCellValue(sheet, 'A1', 'Cat');
+      setCellValue(sheet, 'B1', 'Val');
+      setCellValue(sheet, 'A2', 'Jan');
+      setCellValue(sheet, 'B2', 10);
+      setCell(sheet, 'C1', {
+        t: 'n',
+        v: 1,
+        f: 'SEQUENCE(2)',
+        F: 'C1:C2',
+        D: true,
+        z: '0.00',
+        l: { target: 'https://example.com' },
+      });
+      workbook.styles.preservedElements.set('dxfs', ['<dxfs count="1"/>']);
+      workbook.themePalette = ['FFFFFFFF'];
+      workbook.preservedContentTypes = '<Types/>';
+      workbook.preservedWorkbookNamespaces = { xr2: 'urn:xr2' };
+      addExternalLink(workbook, createExternalLink({ target: 'other.xlsx', sheetNames: ['S1'] }));
+      addQuery(
+        workbook,
+        createQuery({
+          name: 'Q',
+          source: { kind: 'file', location: 'data.csv', format: 'csv' },
+          steps: [],
+        }),
+      );
+      sheet.pageSetup = { orientation: 'landscape' };
+      sheet.charts = [createChart(sheet, { type: 'col', dataRange: 'A1:B2' })];
+      sheet.pivots = [
+        createPivotTable(workbook, sheet, {
+          sourceRange: 'A1:B2',
+          rowFields: ['Cat'],
+          dataFields: ['Val'],
+          location: 'E1',
+        }),
+      ];
+      sheet.tables = [insertTable(workbook, sheet, { range: 'A1:B2', name: 'TableOne' })];
+      sheet.comments = [createComment({ ref: 'A1', text: 'Note' })];
+      sheet.drawings = [createShape(sheet, { preset: 'rect', at: 'G1', text: 'Box' })];
+      sheet.preservedSheetNamespaces = { xdr: 'urn:xdr' };
+      sheet.preservedRelationships = [{ element: '<drawing r:id="rId1"/>', partName: 'xl/drawings/d1.xml', external: false }];
+      return workbook;
+    };
+
+    const base = build();
+    const mutated = build();
+    mutated.styles.preservedElements.clear();
+    mutated.themePalette = ['FF000000'];
+    mutated.preservedContentTypes = undefined;
+    mutated.preservedWorkbookNamespaces = undefined;
+    mutated.externalLinks = undefined;
+    mutated.queries = undefined;
+    const sheet = mutated.sheets[0]!;
+    sheet.pageSetup = undefined;
+    sheet.charts = undefined;
+    sheet.pivots = undefined;
+    sheet.tables = undefined;
+    sheet.comments = undefined;
+    sheet.drawings = undefined;
+    sheet.preservedSheetNamespaces = undefined;
+    sheet.preservedRelationships = undefined;
+    delete sheet.cells.get('C1')!.l;
+
+    const diffs = differences(digestOf(base), digestOf(mutated));
+    const keys = diffs.map((line) => line.split(':')[0]);
+    for (const expectedKey of [
+      'workbook.styleElements',
+      'workbook.themePalette',
+      'workbook.preservedContentTypes',
+      'workbook.preservedWorkbookNamespaces',
+      'workbook.externalLinks',
+      'workbook.queries',
+      'Feuille.pageSetup',
+      'Feuille.charts',
+      'Feuille.pivots',
+      'Feuille.tables',
+      'Feuille.comments',
+      'Feuille.drawings',
+      'Feuille.preservedSheetNamespaces',
+      'Feuille.preservedRelationships',
+      'Feuille.cells',
+    ]) {
+      expect(keys, expectedKey).toContain(expectedKey);
+    }
   });
 });

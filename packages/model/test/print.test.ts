@@ -77,6 +77,20 @@ describe('sizes', () => {
     sheet.hiddenRows.add(0);
     sheet.rowHeights.set(1, 33);
     expect([columnWidthPoints(sheet, 0), rowHeightPoints(sheet, 0), rowHeightPoints(sheet, 1)]).toEqual([0, 0, 33]);
+
+    // Non-positive or non-finite dimensions clamp to zero.
+    sheet.colWidths.set(2, 0);
+    sheet.colWidths.set(3, -10);
+    sheet.colWidths.set(4, Number.NaN);
+    sheet.rowHeights.set(2, -5);
+    sheet.rowHeights.set(3, Number.POSITIVE_INFINITY);
+    expect([
+      columnWidthPoints(sheet, 2),
+      columnWidthPoints(sheet, 3),
+      columnWidthPoints(sheet, 4),
+      rowHeightPoints(sheet, 2),
+      rowHeightPoints(sheet, 3),
+    ]).toEqual([0, 0, 0, 0, 0]);
   });
 });
 
@@ -147,6 +161,14 @@ describe('setPageSetup', () => {
     copy.sheets[0]!.pageSetup!.rowBreaks!.push(9);
     copy.sheets[0]!.pageSetup!.margins!.left = 2;
     expect(sheet.pageSetup).toMatchObject({ rowBreaks: [3], margins: { left: 1 } });
+
+    // getPageSetup returns a defensive clone so direct mutations cannot bypass validation.
+    const view = getPageSetup(sheet);
+    view.scale = -50;
+    view.rowBreaks!.push(999);
+    view.margins!.left = -10;
+    expect(sheet.pageSetup).toMatchObject({ rowBreaks: [3], margins: { left: 1 } });
+    expect(sheet.pageSetup?.scale).toBeUndefined();
   });
 });
 
@@ -158,11 +180,24 @@ describe('print area and titles', () => {
     expect(parseAreaReference('$B:$C')).toEqual({ start: { row: 0, col: 1 }, end: { row: MAX_ROW_INDEX, col: 2 } });
     expect(parseAreaReference('nonsense')).toBeUndefined();
     expect(parseAreaReference('A0')).toBeUndefined();
+    expect(parseAreaReference('01:05')).toBeUndefined();
+    expect(parseAreaReference('A01:B02')).toBeUndefined();
+    expect(parseAreaReference('$$A1$')).toBeUndefined();
+    expect(parseAreaReference('$1$:$5')).toBeUndefined();
+    expect(parseAreaReference('Other!$A$1:$B$2', 'Data')).toBeUndefined();
+    expect(parseAreaReference('data!$A$1:$B$2', 'Data')).toEqual(parseRange('A1:B2'));
+    expect(parseAreaReference('[1]Data!$A$1:$B$2')).toBeUndefined();
 
     expect(formatAreaReference('Feuil1', parseRange('A1:C5')!)).toBe('Feuil1!$A$1:$C$5');
     expect(formatAreaReference("L'an", parseRange('B2')!)).toBe("'L''an'!$B$2");
     expect(formatAreaReference('Feuil1', { start: { row: 0, col: 0 }, end: { row: 2, col: MAX_COLUMN_INDEX } })).toBe('Feuil1!$1:$3');
     expect(formatAreaReference('Feuil1', { start: { row: 0, col: 1 }, end: { row: MAX_ROW_INDEX, col: 2 } })).toBe('Feuil1!$B:$C');
+    expect(() =>
+      formatAreaReference('Feuil1', { start: { row: -1, col: 0 }, end: { row: 2, col: MAX_COLUMN_INDEX } }),
+    ).toThrow(RangeError);
+    expect(() =>
+      formatAreaReference('Feuil1', { start: { row: 0, col: 0 }, end: { row: MAX_ROW_INDEX + 1, col: 0 } }),
+    ).toThrow(RangeError);
   });
 
   it('keeps the print area as a sheet-scoped defined name', () => {
@@ -196,6 +231,12 @@ describe('print area and titles', () => {
     setPrintTitles(workbook, sheet, {});
     expect(getPrintTitles(workbook, sheet)).toBeUndefined();
     expect(workbook.definedNames).toEqual([]);
+    expect(() => setPrintTitles(workbook, sheet, { rows: { start: -1, end: 2 } })).toThrow(RangeError);
+    expect(() => setPrintTitles(workbook, sheet, { columns: { start: 0, end: MAX_COLUMN_INDEX + 1 } })).toThrow(RangeError);
+
+    // A print area naming another sheet is ignored rather than silently adopted.
+    workbook.definedNames.push({ name: '_xlnm.Print_Area', refersTo: 'Other!$A$1:$B$2', sheetId: sheet.id });
+    expect(getPrintArea(workbook, sheet)).toBeUndefined();
   });
 
   it('follows a sheet that is renamed', () => {
@@ -221,6 +262,14 @@ describe('headers and footers', () => {
     expect(renderHeaderFooter('&C&"Arial,Bold"&14Titre&K00FF00 &B&Ugras&U', context).center).toBe('Titre gras');
     expect(renderHeaderFooter('&C&D &T', context).center).toBe('2026-02-03 04:05:06');
     expect(renderHeaderFooter('&CR&&D &P/&+1/&-2', context).center).toBe('R&D 3/4/1');
+    expect(renderHeaderFooter('&C&P+5 / &P-2', context).center).toBe('8 / 1');
+    expect(renderHeaderFooter('&C&Z&F', context).center).toBe('budget.xlsx');
+    expect(renderHeaderFooter('&C&Z&F', { ...context, filePath: '/docs/' }).center).toBe('/docs/budget.xlsx');
+    expect(renderHeaderFooter('&lpage &p+1/&n&c&a&r&f &d &t', context)).toEqual({
+      left: 'page 4/12',
+      center: 'Ventes',
+      right: 'budget.xlsx 2026-02-03 04:05:06',
+    });
     expect(renderHeaderFooter(undefined, context)).toEqual({ left: '', center: '', right: '' });
   });
 
@@ -373,11 +422,23 @@ describe('computePrintLayout', () => {
     expect(layout.warnings.map((warning) => warning.code)).toEqual(['oversizedColumn']);
   });
 
-  it('has no page for an empty sheet and says so', () => {
+  it('has no page for an empty sheet and says so, even with whole-column or whole-row print areas', () => {
     const workbook = createEmptyWorkbook();
-    const layout = computePrintLayout(workbook, workbook.sheets[0]!);
+    const sheet = workbook.sheets[0]!;
+    const layout = computePrintLayout(workbook, sheet);
     expect(layout.pageCount).toBe(0);
     expect(layout.warnings.map((warning) => warning.code)).toEqual(['emptySheet']);
+
+    setPrintArea(workbook, sheet, [parseAreaReference('$A:$C')!]);
+    setPageSetup(sheet, { fitToPage: true, fitToWidth: 1, fitToHeight: 1 });
+    const wholeCols = computePrintLayout(workbook, sheet);
+    expect(wholeCols.pageCount).toBe(0);
+    expect(wholeCols.warnings.map((warning) => warning.code)).toEqual(['emptySheet']);
+
+    setPrintArea(workbook, sheet, [parseAreaReference('$1:$5')!]);
+    const wholeRows = computePrintLayout(workbook, sheet);
+    expect(wholeRows.pageCount).toBe(0);
+    expect(wholeRows.warnings.map((warning) => warning.code)).toEqual(['emptySheet']);
   });
 
   it('warns about a paper it does not know', () => {

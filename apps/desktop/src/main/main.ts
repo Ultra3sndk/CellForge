@@ -19,42 +19,61 @@ import path from 'node:path';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain, screen, shell } from 'electron';
 
 import {
   IPC,
-  type AutosaveRequest,
+  type CommandMessage,
   type DiscardChoice,
   type DocumentState,
   type ImportedText,
-  type CommandMessage,
   type OpenedFile,
+  type PickedImage,
   type RecoveredDocument,
-  type SaveFileRequest,
   type SaveFileResult,
-  type SaveTextRequest,
 } from '../shared/ipc.cjs';
-import { allowPath, allowPaths, requireAllowedPath } from './allowed-paths.js';
+import {
+  allowPath,
+  allowReadPath,
+  allowReadPaths,
+  allowWritePath,
+  isMacroWorkbookPath,
+  isPathAllowed,
+  normalizeAllowedPath,
+  requireReadablePath,
+  requireWritablePath,
+} from './allowed-paths.js';
 import { installAutoUpdate } from './auto-update.js';
+import { DISCARD_CHOICES, dialogCopyFor, discardButtons, discardChoiceFrom } from './dialog-copy.js';
 import { allowedExternalUrl } from './external-url.js';
 import { readFileBytes, readTextFile, writeFileAtomic, writeTextFile } from './files.js';
-import { requireIpcBytes, requireIpcText } from './ipc-limits.js';
+import { MAX_IPC_BYTES, requireIpcBytes, requireIpcText } from './ipc-limits.js';
 import { installApplicationMenu } from './menu.js';
-import { dialogCopyFor, discardButtons, discardChoiceFrom, DISCARD_CHOICES } from './dialog-copy.js';
 import { menuLocaleFromTag, type MenuLocale } from './menu-template.js';
 import {
+  boundsIntersectAnyDisplay,
   listRecentFiles,
   rememberRecentFile,
   rememberWindowBounds,
   storedWindowBounds,
 } from './preferences.js';
 import { clearRecovery, readRecovery, writeRecovery } from './recovery.js';
+import { safeFetchText } from './safe-fetch.js';
+
+/** Largest image file read through the insert-image dialog (25 MiB, matching model limit). */
+const MAX_IMAGE_IPC_BYTES = 25 * 1024 * 1024;
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
 const rendererEntry = path.join(currentDirectory, '..', 'renderer', 'index.html');
 const developmentServerUrl = process.env.CELLFORGE_RENDERER_URL;
 const smokeTest = process.argv.includes('--smoke-test');
+
+/** Maximum length accepted for a document name coming over IPC. */
+const MAX_DOCUMENT_NAME_LENGTH = 512;
+
+/** Maximum length accepted for a suggested save file name. */
+const MAX_SUGGESTED_NAME_LENGTH = 255;
 
 /**
  * Interval the autosave check asks the interface to use.
@@ -85,7 +104,7 @@ const smokeCheck: CommandMessage | undefined = (() => {
   const openFile = process.argv.find((argument) => argument.startsWith('--smoke-open='));
   if (openFile !== undefined) {
     const filePath = path.resolve(openFile.slice('--smoke-open='.length));
-    allowPath(filePath);
+    allowReadPath(filePath);
     return { command: 'check-open', path: filePath };
   }
   return process.argv.includes('--smoke-model') ? { command: 'check-model' } : undefined;
@@ -121,12 +140,18 @@ function recoveryDirectory(): string {
  */
 const smokeLogPath = process.env.CELLFORGE_SMOKE_LOG;
 
+/** Whether diagnostic smoke logging is active for this process. */
+const smokeLogging = smokeLogPath !== undefined || smokeTest || smokeCheck !== undefined;
+
 /**
  * Records a startup stage for the smoke test.
+ *
+ * Stays quiet in normal production launches so stdout is not spammed.
  *
  * @param message Stage description.
  */
 function smokeLog(message: string): void {
+  if (!smokeLogging) return;
   console.log(message);
   if (smokeLogPath === undefined) return;
   try {
@@ -139,9 +164,12 @@ function smokeLog(message: string): void {
 smokeLog('CELLFORGE_SMOKE_STAGE: main module loaded');
 
 let mainWindow: BrowserWindow | undefined;
+let windowCreation: Promise<void> | undefined;
 let documentState: DocumentState = { dirty: false };
 let allowClose = false;
 let quitRequested = false;
+let rendererReady = false;
+let pendingOpenPath: string | undefined;
 
 /** Whether a smoke check has already been asked for. */
 let smokeCheckRequested = false;
@@ -153,6 +181,44 @@ if (process.env.CELLFORGE_USER_DATA !== undefined) {
 }
 
 /**
+ * Sanitizes a renderer-supplied suggested file name for a save dialog.
+ *
+ * Strips directory segments and rejects control NULs or oversized strings so
+ * `defaultPath` can never steer the native save dialog to an unexpected folder.
+ *
+ * @param raw Candidate suggested name.
+ * @param fallback Safe default name when `raw` is invalid.
+ * @returns A plain basename.
+ */
+function sanitizeSuggestedName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\0') || trimmed.length > MAX_SUGGESTED_NAME_LENGTH) return fallback;
+  const base = path.basename(trimmed.replace(/\\/g, '/'));
+  if (base === '' || base === '.' || base === '..') return fallback;
+  return base;
+}
+
+/**
+ * Validates a document state payload reported by the renderer.
+ *
+ * Only paths already present on the allowlist are accepted so a compromised
+ * renderer cannot spoof a represented file on macOS.
+ *
+ * @param raw Arbitrary IPC payload.
+ * @returns Validated `DocumentState`, or `undefined` when malformed.
+ */
+function parseDocumentState(raw: unknown): DocumentState | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.dirty !== 'boolean') return undefined;
+  if (candidate.path !== undefined && typeof candidate.path !== 'string') return undefined;
+  if (candidate.path === undefined) return { dirty: candidate.dirty };
+  const allowed = isPathAllowed(candidate.path) ? normalizeAllowedPath(candidate.path) : undefined;
+  return allowed === undefined ? { dirty: candidate.dirty } : { dirty: candidate.dirty, path: allowed };
+}
+
+/**
  * Applies the document state reported by the renderer to the window.
  *
  * @param state Path and modification flag of the document being edited.
@@ -160,11 +226,11 @@ if (process.env.CELLFORGE_USER_DATA !== undefined) {
 function applyDocumentState(state: DocumentState): void {
   documentState = state;
   if (mainWindow === undefined) return;
-  const name = state.path === undefined ? 'Sans titre' : path.basename(state.path);
+  const name = state.path === undefined ? dialogCopyFor(appLocale).untitled : path.basename(state.path);
   mainWindow.setTitle(`${state.dirty ? '• ' : ''}${name} — CellForge`);
   if (process.platform === 'darwin') {
     mainWindow.setDocumentEdited(state.dirty);
-    if (state.path === undefined) mainWindow.setRepresentedFilename('');
+    if (state.path === undefined || !isPathAllowed(state.path)) mainWindow.setRepresentedFilename('');
     else mainWindow.setRepresentedFilename(state.path);
   }
 }
@@ -172,11 +238,20 @@ function applyDocumentState(state: DocumentState): void {
 /**
  * Sends a menu command to the renderer.
  *
- * @param command Command to deliver.
+ * @param message Command to deliver.
  */
 function sendCommand(message: CommandMessage): void {
   mainWindow?.webContents.send(IPC.command, message);
 }
+
+/**
+ * Locale the application's own chrome is rendered in.
+ *
+ * Read once after `app.whenReady()`, from the system: the menu and the native
+ * dialogs are objects the system draws, and the locale they should follow is
+ * the one the system states.
+ */
+let appLocale: MenuLocale = 'fr';
 
 /**
  * Rebuilds the application menu so the recent-files list is current.
@@ -184,49 +259,63 @@ function sendCommand(message: CommandMessage): void {
  * A menu is a snapshot: entries added after `Menu.setApplicationMenu` never
  * appear, so the whole menu is reinstalled whenever the list changes.
  */
-/**
- * Locale the application's own chrome is rendered in.
- *
- * Read once, from the system: the menu and the native dialogs are objects the
- * system draws, and the locale they should follow is the one the system states.
- * It is the same rule the interface uses in the window, which reads the languages
- * the browser reports — `app.getLocale()` here, `navigator.languages` there, and
- * the same default of French for anything else.
- */
-let appLocale: MenuLocale = 'fr';
-
 async function refreshMenu(): Promise<void> {
   const recent = await listRecentFiles();
-  // Recent entries are paths this process already recorded; the menu opens them
-  // through `openPath`, which refuses anything outside the allowlist.
-  allowPaths(recent.map((file) => file.path));
+  // Recent entries are paths this process already recorded; granting read-only
+  // access lets `openPath` open them without authorizing blind overwrites.
+  allowReadPaths(recent.map((file) => file.path));
   installApplicationMenu(sendCommand, recent, appLocale);
 }
 
 /**
  * Reads a workbook and remembers it in the recent-files list.
  *
+ * Plain `.xlsx` workbooks receive read+write permission; macro-enabled
+ * workbooks (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`) and text files receive
+ * read-only permission so `saveFile` can never overwrite them in place.
+ *
  * @param filePath Path to read.
  * @returns The workbook bytes and identity.
- * @throws Error when the file cannot be read.
+ * @throws Error when the file cannot be read or exceeds {@link MAX_IPC_BYTES}.
  */
 async function openWorkbook(filePath: string): Promise<OpenedFile> {
   const allowed = allowPath(filePath);
   if (allowed === undefined) throw new Error('Path rejected: expected an absolute filesystem path');
-  const bytes = requireIpcBytes(await readFileBytes(allowed));
+  const bytes = requireIpcBytes(await readFileBytes(allowed, MAX_IPC_BYTES));
   await rememberRecentFile(allowed);
   await refreshMenu();
   return { path: allowed, name: path.basename(allowed), bytes };
 }
 
 /**
+ * Delivers any queued OS/CLI open request once the renderer has mounted.
+ */
+function flushPendingOpen(): void {
+  if (!rendererReady || mainWindow === undefined || pendingOpenPath === undefined) return;
+  const target = pendingOpenPath;
+  pendingOpenPath = undefined;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  mainWindow.webContents.send(IPC.openRequest, target);
+}
+
+/**
  * Asks the renderer to open a workbook the system handed to the application.
+ *
+ * Queues the path when the window is not created yet or React has not reported
+ * its first document state, preventing the launch race where `IPC.openRequest`
+ * would be dropped before the listener mounts.
  *
  * @param filePath Path to open.
  */
 function requestOpen(filePath: string): void {
-  const allowed = allowPath(filePath);
-  if (allowed === undefined || mainWindow === undefined) return;
+  const allowed = allowReadPath(filePath);
+  if (allowed === undefined) return;
+  if (!rendererReady || mainWindow === undefined) {
+    pendingOpenPath = allowed;
+    if (app.isReady() && mainWindow === undefined) void ensureWindow();
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
   mainWindow.webContents.send(IPC.openRequest, allowed);
@@ -253,60 +342,105 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.openPath, async (_event, filePath: unknown): Promise<OpenedFile> =>
-    openWorkbook(requireAllowedPath(filePath)),
+    openWorkbook(requireReadablePath(filePath)),
   );
 
-  ipcMain.handle(IPC.saveFile, async (_event, request: SaveFileRequest): Promise<SaveFileResult> => {
-    const bytes = requireIpcBytes(request?.bytes);
-    let target = request.path;
-    if (target === undefined) {
-      if (mainWindow === undefined) return { canceled: true };
-      const copy = dialogCopyFor(appLocale);
-      const result = await dialog.showSaveDialog(mainWindow, {
-        title: copy.saveWorkbookTitle,
-        defaultPath: request.suggestedName,
-        filters: [{ name: copy.saveWorkbookAsFilter, extensions: ['xlsx'] }],
-      });
-      if (result.canceled || result.filePath === undefined) return { canceled: true };
-      target = allowPath(result.filePath);
-      if (target === undefined) return { canceled: true };
-    } else {
-      target = requireAllowedPath(target);
+  ipcMain.handle(IPC.saveFile, async (_event, request: unknown): Promise<SaveFileResult> => {
+    try {
+      if (typeof request !== 'object' || request === null) {
+        throw new Error('Payload rejected: expected a save request');
+      }
+      const candidate = request as Record<string, unknown>;
+      const bytes = requireIpcBytes(candidate.bytes);
+      let target: string;
+      if (candidate.path === undefined) {
+        if (mainWindow === undefined) {
+          quitRequested = false;
+          return { canceled: true };
+        }
+        const copy = dialogCopyFor(appLocale);
+        const result = await dialog.showSaveDialog(mainWindow, {
+          title: copy.saveWorkbookTitle,
+          defaultPath: sanitizeSuggestedName(candidate.suggestedName, `${copy.untitled}.xlsx`),
+          filters: [{ name: copy.saveWorkbookAsFilter, extensions: ['xlsx'] }],
+        });
+        if (result.canceled || result.filePath === undefined) {
+          quitRequested = false;
+          return { canceled: true };
+        }
+        const allowed = allowWritePath(result.filePath, 'workbook');
+        if (allowed === undefined) {
+          throw new Error('Path rejected: macro-enabled or text files cannot be overwritten as workbooks');
+        }
+        target = allowed;
+      } else {
+        target = requireWritablePath(candidate.path, 'workbook');
+      }
+      await writeFileAtomic(target, bytes);
+      await rememberRecentFile(target);
+      await refreshMenu();
+      return { canceled: false, path: target };
+    } catch (error) {
+      quitRequested = false;
+      throw error;
     }
-    await writeFileAtomic(target, bytes);
-    await rememberRecentFile(target);
-    await refreshMenu();
-    return { canceled: false, path: target };
   });
 
   ipcMain.handle(IPC.recentFiles, async () => {
     const recent = await listRecentFiles();
-    allowPaths(recent.map((file) => file.path));
+    allowReadPaths(recent.map((file) => file.path));
     return recent;
   });
 
-  ipcMain.handle(IPC.autosave, async (_event, request: AutosaveRequest): Promise<void> => {
+  ipcMain.handle(IPC.autosave, async (_event, request: unknown): Promise<void> => {
     // A recovery copy is a safety net, not a requirement: a profile directory
     // that cannot be written must not interrupt the editing it protects.
     try {
-      const bytes = requireIpcBytes(request?.bytes);
-      await writeRecovery(recoveryDirectory(), { ...request, bytes });
+      if (typeof request !== 'object' || request === null) {
+        throw new Error('Payload rejected: expected an autosave request');
+      }
+      const candidate = request as Record<string, unknown>;
+      const bytes = requireIpcBytes(candidate.bytes);
+      if (
+        typeof candidate.name !== 'string' ||
+        candidate.name.trim() === '' ||
+        candidate.name.length > MAX_DOCUMENT_NAME_LENGTH ||
+        candidate.name.includes('\0')
+      ) {
+        throw new Error('Payload rejected: invalid document name');
+      }
+      const documentPath =
+        candidate.documentPath === undefined ? undefined : requireReadablePath(candidate.documentPath);
+      await writeRecovery(recoveryDirectory(), {
+        name: candidate.name,
+        bytes,
+        ...(documentPath === undefined ? {} : { documentPath }),
+      });
     } catch (error) {
       console.warn(`Autosave failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   });
 
   ipcMain.handle(IPC.recoverDocument, async (): Promise<RecoveredDocument | null> => {
-    const recovered = await readRecovery(recoveryDirectory());
+    const recovered = await readRecovery(recoveryDirectory(), MAX_IPC_BYTES);
     if (recovered === undefined) return null;
-    // Recorded even outside a smoke run: when a user reports that a crash lost
-    // work, the first question is whether a journal was there to find.
+    const rawDocumentPath = recovered.entry.documentPath;
+    let allowedDocumentPath: string | undefined;
+    if (rawDocumentPath !== undefined) {
+      if (/\.xlsx$/i.test(rawDocumentPath) && !isMacroWorkbookPath(rawDocumentPath)) {
+        // Restore workbook write access so Cmd+S works after recovery even when
+        // the file is no longer in the recent-files list.
+        allowedDocumentPath = allowPath(rawDocumentPath);
+      } else if (/\.(xlsm|xlsb|xltx|xltm|xlam)$/i.test(rawDocumentPath)) {
+        allowedDocumentPath = allowReadPath(rawDocumentPath);
+      }
+    }
     smokeLog(`CELLFORGE_RECOVERY_FOUND: ${recovered.entry.name}`);
     return {
       name: recovered.entry.name,
       savedAt: recovered.entry.savedAt,
       bytes: recovered.bytes,
-      ...(recovered.entry.documentPath === undefined ? {} : { documentPath: recovered.entry.documentPath }),
+      ...(allowedDocumentPath === undefined ? {} : { documentPath: allowedDocumentPath }),
     };
   });
 
@@ -327,35 +461,145 @@ function registerIpc(): void {
     });
     const chosen = result.filePaths[0];
     if (result.canceled || chosen === undefined) return null;
-    const allowed = allowPath(chosen);
+    // Read-only permission: an imported CSV must never become writable via `saveFile`.
+    const allowed = allowReadPath(chosen);
     if (allowed === undefined) return null;
-    return { path: allowed, name: path.basename(allowed), text: await readTextFile(allowed) };
+    const text = requireIpcText(await readTextFile(allowed, MAX_IPC_BYTES));
+    return { path: allowed, name: path.basename(allowed), text };
   });
 
-  ipcMain.handle(IPC.exportCsv, async (_event, request: SaveTextRequest): Promise<SaveFileResult> => {
-    const text = requireIpcText(request?.text);
-    let target = request.path;
-    if (target === undefined) {
+  ipcMain.handle(IPC.exportCsv, async (_event, request: unknown): Promise<SaveFileResult> => {
+    if (typeof request !== 'object' || request === null) {
+      throw new Error('Payload rejected: expected an export request');
+    }
+    const candidate = request as Record<string, unknown>;
+    const text = requireIpcText(candidate.text);
+    let target: string;
+    if (candidate.path === undefined) {
       if (mainWindow === undefined) return { canceled: true };
       const copy = dialogCopyFor(appLocale);
       const result = await dialog.showSaveDialog(mainWindow, {
         title: copy.exportCsvTitle,
-        defaultPath: request.suggestedName,
+        defaultPath: sanitizeSuggestedName(candidate.suggestedName, `${copy.untitled}.csv`),
         filters: [{ name: copy.csvFilter, extensions: ['csv'] }],
       });
       if (result.canceled || result.filePath === undefined) return { canceled: true };
-      target = allowPath(result.filePath);
-      if (target === undefined) return { canceled: true };
+      const allowed = allowWritePath(result.filePath, 'csv');
+      if (allowed === undefined) {
+        throw new Error('Path rejected: workbook files cannot be overwritten by a CSV export');
+      }
+      target = allowed;
     } else {
-      target = requireAllowedPath(target);
+      target = requireWritablePath(candidate.path, 'csv');
     }
     await writeTextFile(target, text);
     return { canceled: false, path: target };
   });
 
-  ipcMain.handle(IPC.confirmDiscard, async (_event, name: string): Promise<DiscardChoice> => {
+  ipcMain.handle(IPC.exportPdf, async (_event, request: unknown): Promise<SaveFileResult> => {
+    if (typeof request !== 'object' || request === null) {
+      throw new Error('Payload rejected: expected a PDF export request');
+    }
+    const candidate = request as Record<string, unknown>;
+    const bytes = requireIpcBytes(candidate.bytes);
+    let target: string;
+    if (candidate.path === undefined) {
+      if (mainWindow === undefined) return { canceled: true };
+      const copy = dialogCopyFor(appLocale);
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: copy.exportPdfTitle,
+        defaultPath: sanitizeSuggestedName(candidate.suggestedName, `${copy.untitled}.pdf`),
+        filters: [{ name: copy.pdfFilter, extensions: ['pdf'] }],
+      });
+      if (result.canceled || result.filePath === undefined) return { canceled: true };
+      const allowed = allowWritePath(result.filePath, 'pdf');
+      if (allowed === undefined) {
+        throw new Error('Path rejected: workbook or text files cannot be overwritten by a PDF export');
+      }
+      target = allowed;
+    } else {
+      target = requireWritablePath(candidate.path, 'pdf');
+    }
+    await writeFileAtomic(target, bytes);
+    return { canceled: false, path: target };
+  });
+
+  ipcMain.handle(IPC.pickImage, async (): Promise<PickedImage | null> => {
+    if (mainWindow === undefined) return null;
+    const copy = dialogCopyFor(appLocale);
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: copy.pickImageTitle,
+      properties: ['openFile'],
+      filters: [
+        { name: copy.imageFilesFilter, extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp'] },
+        { name: copy.allFilesFilter, extensions: ['*'] },
+      ],
+    });
+    const chosen = result.filePaths[0];
+    if (result.canceled || chosen === undefined) return null;
+    const allowed = allowReadPath(chosen);
+    if (allowed === undefined) return null;
+    const bytes = requireIpcBytes(await readFileBytes(allowed, MAX_IMAGE_IPC_BYTES));
+    return { name: path.basename(allowed), bytes };
+  });
+
+  ipcMain.handle(IPC.pickDataFile, async (): Promise<ImportedText | null> => {
+    if (mainWindow === undefined) return null;
+    const copy = dialogCopyFor(appLocale);
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: copy.pickDataFileTitle,
+      properties: ['openFile'],
+      filters: [
+        { name: copy.dataFilesFilter, extensions: ['csv', 'json', 'txt', 'tsv'] },
+        { name: copy.allFilesFilter, extensions: ['*'] },
+      ],
+    });
+    const chosen = result.filePaths[0];
+    if (result.canceled || chosen === undefined) return null;
+    const allowed = allowReadPath(chosen);
+    if (allowed === undefined) return null;
+    const text = requireIpcText(await readTextFile(allowed, MAX_IPC_BYTES));
+    return { path: allowed, name: path.basename(allowed), text };
+  });
+
+  ipcMain.handle(IPC.readDataFile, async (_event, filePath: unknown): Promise<string> => {
+    const allowed = requireReadablePath(filePath);
+    return requireIpcText(await readTextFile(allowed, MAX_IPC_BYTES));
+  });
+
+  ipcMain.handle(IPC.pickWorkbookBytes, async (): Promise<OpenedFile | null> => {
+    if (mainWindow === undefined) return null;
+    const copy = dialogCopyFor(appLocale);
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: copy.pickSourceWorkbookTitle,
+      properties: ['openFile'],
+      filters: [
+        { name: copy.workbookFilter, extensions: ['xlsx', 'xlsm'] },
+        { name: copy.allFilesFilter, extensions: ['*'] },
+      ],
+    });
+    const chosen = result.filePaths[0];
+    if (result.canceled || chosen === undefined) return null;
+    const allowed = allowReadPath(chosen);
+    if (allowed === undefined) return null;
+    const bytes = requireIpcBytes(await readFileBytes(allowed, MAX_IPC_BYTES));
+    return { path: allowed, name: path.basename(allowed), bytes };
+  });
+
+  ipcMain.handle(IPC.fetchQueryUrl, async (_event, rawUrl: unknown): Promise<string> => {
+    if (typeof rawUrl !== 'string') {
+      throw new Error('Payload rejected: expected a URL string');
+    }
+    return safeFetchText(rawUrl);
+  });
+
+  ipcMain.handle(IPC.confirmDiscard, async (_event, rawName: unknown): Promise<DiscardChoice> => {
     if (mainWindow === undefined) return 'discard';
     const copy = dialogCopyFor(appLocale);
+    const name =
+      typeof rawName === 'string' && rawName.trim() !== ''
+        ? rawName.replace(/\0/g, '').slice(0, MAX_DOCUMENT_NAME_LENGTH)
+        : copy.untitled;
     const result = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
       buttons: discardButtons(appLocale),
@@ -367,13 +611,19 @@ function registerIpc(): void {
       message: copy.discardMessage(name),
       detail: copy.discardDetail,
     });
-    return discardChoiceFrom(result.response);
+    const choice = discardChoiceFrom(result.response);
+    if (choice === 'cancel') quitRequested = false;
+    return choice;
   });
 
-  ipcMain.on(IPC.setDocumentState, (event, state: DocumentState) => {
+  ipcMain.on(IPC.setDocumentState, (event, rawState: unknown) => {
     // Only the window that owns the document may update it.
-    if (mainWindow !== undefined && event.sender !== mainWindow.webContents) return;
+    if (mainWindow === undefined || event.sender !== mainWindow.webContents) return;
+    const state = parseDocumentState(rawState);
+    if (state === undefined) return;
     applyDocumentState(state);
+    rendererReady = true;
+    flushPendingOpen();
     // The first report means the interface is mounted and its command listener is
     // installed. Sending a check before that would push it into the void — which
     // is exactly what happened when it was sent on document load.
@@ -389,22 +639,51 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on(IPC.closeWindow, () => {
+  ipcMain.on(IPC.closeWindow, (event) => {
+    if (mainWindow === undefined || event.sender !== mainWindow.webContents) return;
     allowClose = true;
-    if (quitRequested) app.quit();
-    else mainWindow?.close();
+    const shouldQuit = quitRequested;
+    quitRequested = false;
+    if (shouldQuit) app.quit();
+    else mainWindow.close();
   });
+}
+
+/**
+ * Ensures a single application window exists without racing concurrent activations.
+ */
+function ensureWindow(): Promise<void> {
+  if (mainWindow !== undefined) return Promise.resolve();
+  if (windowCreation !== undefined) return windowCreation;
+  windowCreation = createWindow().finally(() => {
+    windowCreation = undefined;
+  });
+  return windowCreation;
 }
 
 /**
  * Creates the application window.
  */
 async function createWindow(): Promise<void> {
+  allowClose = false;
+  quitRequested = false;
+  documentState = { dirty: false };
+  rendererReady = false;
+
   const bounds = await storedWindowBounds();
+  const hasVisiblePosition =
+    bounds !== undefined &&
+    bounds.x !== undefined &&
+    bounds.y !== undefined &&
+    boundsIntersectAnyDisplay(
+      bounds,
+      screen.getAllDisplays().map((display) => display.workArea),
+    );
+
   const window = new BrowserWindow({
     width: bounds?.width ?? 1280,
     height: bounds?.height ?? 820,
-    ...(bounds?.x !== undefined && bounds.y !== undefined ? { x: bounds.x, y: bounds.y } : {}),
+    ...(hasVisiblePosition ? { x: bounds.x, y: bounds.y } : {}),
     minWidth: 900,
     minHeight: 600,
     backgroundColor: WINDOW_BACKGROUND,
@@ -444,13 +723,21 @@ async function createWindow(): Promise<void> {
 
   window.on('close', (event) => {
     if (boundsTimer !== undefined) clearTimeout(boundsTimer);
-    if (allowClose || !documentState.dirty) return;
+    if (allowClose) return;
+    // A window close event reached while `allowClose` is false did not come from
+    // `before-quit`, so clear any stale quit flag before prompting.
+    quitRequested = false;
+    if (!documentState.dirty) return;
     event.preventDefault();
     sendCommand({ command: 'close-requested' });
   });
 
   window.on('closed', () => {
     mainWindow = undefined;
+    allowClose = false;
+    quitRequested = false;
+    documentState = { dirty: false };
+    rendererReady = false;
   });
 
   // A spreadsheet must never navigate away from its own user interface, and any
@@ -473,18 +760,13 @@ async function createWindow(): Promise<void> {
     );
   }
 
-  // Forwarded whenever a log is being written, not only under `--smoke-test`: the
-  // round-trip check runs without that flag — it exits before a round trip could
-  // finish — and the console is the only channel the sandboxed interface has to
-  // report what it found.
-  window.webContents.on('console-message', (...args: unknown[]) => {
-    const details = args[1];
-    const message =
-      typeof details === 'object' && details !== null && 'message' in details
-        ? String((details as { message: unknown }).message)
-        : String(args[2] ?? '');
-    smokeLog(`CELLFORGE_SMOKE_STAGE: renderer console: ${message}`);
-  });
+  // Forward renderer console lines only during smoke / diagnostic runs so
+  // production launches do not spam stdout.
+  if (smokeLogging) {
+    window.webContents.on('console-message', (event) => {
+      smokeLog(`CELLFORGE_SMOKE_STAGE: renderer console: ${event.message}`);
+    });
+  }
 
   if (smokeTest) {
     // When the smoke test fails, these lines are the only evidence of how far the
@@ -508,15 +790,22 @@ async function createWindow(): Promise<void> {
 }
 
 /**
- * Returns the workbook path passed on the command line, if any.
+ * Returns the workbook path passed on a command line, if any.
  *
- * @returns Absolute path, or `undefined` when the application was launched bare.
+ * Ignores `argv[0]` (the executable path) and any option flags starting with `-`,
+ * resolving relative paths against `workingDirectory` when supplied (e.g. by
+ * `second-instance`).
+ *
+ * @param argv Command-line argument vector.
+ * @param workingDirectory Optional working directory to resolve relative paths against.
+ * @returns Absolute path, or `undefined` when no workbook argument is present.
  */
-function pathFromArguments(): string | undefined {
-  const candidate = process.argv
+function pathFromArguments(argv: readonly string[], workingDirectory?: string): string | undefined {
+  const candidate = argv
     .slice(1)
     .find((argument) => !argument.startsWith('-') && /\.(xlsx|xlsm)$/i.test(argument));
-  return candidate === undefined ? undefined : path.resolve(candidate);
+  if (candidate === undefined) return undefined;
+  return workingDirectory === undefined ? path.resolve(candidate) : path.resolve(workingDirectory, candidate);
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -524,20 +813,33 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   smokeLog('CELLFORGE_SMOKE_STAGE: single instance lock acquired');
-  app.on('second-instance', (_event, argv) => {
-    const requested = argv.find((argument) => /\.(xlsx|xlsm)$/i.test(argument));
+
+  // macOS Finder double-clicks and dock drops arrive via `open-file`, which can
+  // fire before `app.whenReady()`; register it up front and queue until mounted.
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault();
+    if (typeof filePath === 'string' && filePath.trim() !== '') {
+      requestOpen(path.resolve(filePath));
+    }
+  });
+
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    const requested = pathFromArguments(argv, workingDirectory);
     if (requested === undefined) {
-      if (mainWindow === undefined) return;
+      if (mainWindow === undefined) {
+        if (app.isReady()) void ensureWindow();
+        return;
+      }
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
       return;
     }
-    requestOpen(path.resolve(requested));
+    requestOpen(requested);
   });
 
   app.on('before-quit', (event) => {
-    quitRequested = true;
     if (allowClose || mainWindow === undefined || !documentState.dirty) return;
+    quitRequested = true;
     event.preventDefault();
     sendCommand({ command: 'close-requested' });
   });
@@ -547,16 +849,16 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('activate', () => {
-    if (mainWindow === undefined) void createWindow();
+    if (mainWindow === undefined) void ensureWindow();
   });
 
-  await refreshMenu();
   registerIpc();
   void start();
 }
 
 /**
- * Waits for the application to be ready, then opens the window.
+ * Waits for the application to be ready, then installs the localized menu and
+ * opens the window.
  *
  * This deliberately is not a top-level `await`: Electron signals readiness only
  * after the main module finishes evaluating, so awaiting `app.whenReady()` at
@@ -567,12 +869,18 @@ async function start(): Promise<void> {
   smokeLog('CELLFORGE_SMOKE_STAGE: waiting for the application to be ready');
   await app.whenReady();
   appLocale = menuLocaleFromTag(app.getLocale());
+  await refreshMenu();
   // No-op unless CELLFORGE_AUTO_UPDATE=1; unsigned private builds have no feed.
   installAutoUpdate();
-  smokeLog('CELLFORGE_SMOKE_STAGE: creating the window');
-  await createWindow();
-  smokeLog('CELLFORGE_SMOKE_STAGE: window created');
 
-  const requested = pathFromArguments();
-  if (requested !== undefined) requestOpen(requested);
+  const requested = pathFromArguments(process.argv);
+  if (requested !== undefined) {
+    const allowed = allowReadPath(requested);
+    if (allowed !== undefined && pendingOpenPath === undefined) pendingOpenPath = allowed;
+  }
+
+  smokeLog('CELLFORGE_SMOKE_STAGE: creating the window');
+  await ensureWindow();
+  smokeLog('CELLFORGE_SMOKE_STAGE: window created');
+  flushPendingOpen();
 }

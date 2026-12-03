@@ -116,5 +116,7 @@ describe('3D helpers', () => {
   it('builds a flattened slice path and skips a degenerate one', () => {
     expect(ellipseSlicePath(0, 0, 10, 0.5, 0, Math.PI / 2)).toContain('A 10 5');
     expect(ellipseSlicePath(0, 0, 10, 0.5, 1, 1)).toBe('');
+    const full = ellipseSlicePath(0, 0, 10, 0.5, -Math.PI / 2, (3 * Math.PI) / 2);
+    expect((full.match(/A 10 5/g) ?? []).length).toBe(2);
   });
 });

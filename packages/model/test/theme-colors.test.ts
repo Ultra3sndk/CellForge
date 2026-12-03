@@ -192,4 +192,50 @@ describe('style helpers', () => {
     expect(style.fill.gradient?.stops[0]?.theme).toEqual({ theme: 5 });
     expect(style.border.left.colorTheme).toEqual({ theme: 4 });
   });
+
+  it('canonicalizes gradient style keys, cleans pattern fields on gradient patch, drops non-finite stops, and clones invalid font theme', () => {
+    const workbook = createEmptyWorkbook();
+    const g1 = {
+      fill: {
+        gradient: {
+          degree: 90,
+          stops: [{ position: 0, color: 'FF000000', theme: { theme: 4 } }],
+        },
+      },
+    };
+    const g2 = {
+      fill: {
+        gradient: {
+          stops: [{ theme: { theme: 4, tint: 0 }, color: 'FF000000', position: 0 }],
+          type: 'linear' as const,
+          degree: 90,
+        },
+      },
+    };
+    expect(styleKey(g1)).toBe(styleKey(g2));
+
+    const gradient = gradientFill(workbook, {
+      stops: [
+        { position: Number.NaN, color: 'FFFF0000' },
+        { position: Number.POSITIVE_INFINITY, color: 'FF00FF00' },
+        { position: 0.5, color: 'FF0000FF' },
+      ],
+    });
+    expect(gradient.gradient?.stops).toEqual([{ position: 0.5, color: 'FF0000FF' }]);
+
+    const patched = patchStyle(
+      { fill: { pattern: 'solid', fgColor: 'FF111111', fgTheme: { theme: 4 }, bgColor: 'FF222222', bgTheme: { theme: 5 } } },
+      { fill: gradient },
+    );
+    expect(patched.fill).toEqual(gradient);
+    expect(patched.fill?.pattern).toBeUndefined();
+    expect(patched.fill?.bgColor).toBeUndefined();
+    expect(patched.fill?.bgTheme).toBeUndefined();
+    expect(patched.fill?.fgTheme).toBeUndefined();
+
+    const themedFont = { bold: true, colorTheme: { theme: 4 } };
+    const unchanged = withFontThemeColor(workbook, themedFont, { theme: 99 });
+    unchanged.colorTheme!.theme = 1;
+    expect(themedFont.colorTheme.theme).toBe(4);
+  });
 });

@@ -162,6 +162,15 @@ function auditArchives() {
           + ` for example ${found[0].path}`,
       );
     }
+    for (const requiredPath of ['package.json', 'dist/main/main.js', 'dist/preload/preload.cjs', 'dist/renderer/index.html']) {
+      if (!entries.some((entry) => entry.path === requiredPath)) {
+        problems.push(`${path.relative(appDirectory, archive)} is missing ${requiredPath}`);
+      }
+    }
+    const notices = entries.find((entry) => entry.path === 'dist/THIRD-PARTY-NOTICES.txt');
+    if (notices === undefined || notices.size < 1024) {
+      problems.push(`${path.relative(appDirectory, archive)} is missing dist/THIRD-PARTY-NOTICES.txt`);
+    }
   }
 
   for (const problem of problems) console.error(`cellforge: ${problem}`);

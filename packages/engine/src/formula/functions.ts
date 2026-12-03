@@ -14,12 +14,15 @@
 import {
   MAX_ARRAY_CELLS,
   arrayOf,
+  broadcastShape,
   compareItems,
   equalItems,
   error,
   isArray,
   isError,
   isLambda,
+  isMultiCellArray,
+  itemAt,
   mapValue,
   toBoolean,
   toNumber,
@@ -37,6 +40,8 @@ import {
 export interface FunctionContext {
   /** Calls a lambda with arguments. */
   apply(lambda: LambdaValue, args: readonly (Value | undefined)[]): Value;
+  /** Whether the formula has exhausted its evaluation step budget. */
+  exhausted(): boolean;
 }
 
 /** A function of the evaluator. */
@@ -44,11 +49,25 @@ export type SheetFunction = (args: readonly (Value | undefined)[], context: Func
 
 type Args = readonly (Value | undefined)[];
 
-/** Every function by upper-case name. */
-export const FUNCTIONS = new Map<string, SheetFunction>();
+/** Internal registry of every function by upper-case name. */
+const registry = new Map<string, SheetFunction>();
 
-function register(names: string | readonly string[], implementation: SheetFunction): void {
-  for (const name of typeof names === 'string' ? [names] : names) FUNCTIONS.set(name, implementation);
+/**
+ * Looks up a built-in function by its upper-case name.
+ *
+ * @param name Upper-case function name.
+ * @returns The implementation, or `undefined` when unknown.
+ */
+export function getFunction(name: string): SheetFunction | undefined {
+  return registry.get(name);
+}
+
+function register(name: string, implementation: SheetFunction): void {
+  registry.set(name, implementation);
+}
+
+function finite(value: number): number | FormulaError {
+  return Number.isFinite(value) ? (value === 0 ? 0 : value) : error('#NUM!');
 }
 
 // ---------------------------------------------------------------------------
@@ -82,7 +101,12 @@ function flag(value: Value | undefined, fallback: boolean): boolean | FormulaErr
 
 /** Every item of a value, row by row. */
 function items(value: Value): Item[] {
-  return toRows(value).flat();
+  const rows = toRows(value);
+  const flat: Item[] = [];
+  for (const row of rows) {
+    for (const item of row) flat.push(item);
+  }
+  return flat;
 }
 
 function transpose(rows: readonly (readonly Item[])[]): Item[][] {
@@ -97,7 +121,10 @@ function lambdaOf(value: Value | undefined): LambdaValue | FormulaError {
 /** What a lambda used as a cell function must give back: a single value. */
 function singleOf(value: Value): Item {
   if (isLambda(value)) return error('#CALC!');
-  if (isArray(value)) return error('#CALC!');
+  if (isArray(value)) {
+    if (value.rows.length === 1 && value.rows[0]?.length === 1) return value.rows[0][0] ?? null;
+    return error('#CALC!');
+  }
   return value;
 }
 
@@ -108,8 +135,8 @@ function singleOf(value: Value): Item {
 /**
  * Collects the numbers an aggregate works on.
  *
- * Inside an array only numbers count — text, logicals and blanks are skipped, as for a range —
- * while an argument written directly is converted. An error stops everything.
+ * Inside a range or array only numbers count — text, logicals and blanks are skipped —
+ * while an argument written directly as a literal is converted. An error stops everything.
  */
 function collectNumbers(args: Args): number[] | FormulaError {
   const numbers: number[] = [];
@@ -117,9 +144,14 @@ function collectNumbers(args: Args): number[] | FormulaError {
     if (arg === undefined) continue;
     if (isLambda(arg)) return error('#CALC!');
     if (isArray(arg)) {
-      for (const item of arg.rows.flat()) {
-        if (isError(item)) return item;
-        if (typeof item === 'number') numbers.push(item);
+      for (const row of arg.rows) {
+        for (const item of row) {
+          if (isError(item)) return item;
+          if (typeof item === 'number') {
+            if (!Number.isFinite(item)) return error('#NUM!');
+            numbers.push(item);
+          }
+        }
       }
       continue;
     }
@@ -130,19 +162,31 @@ function collectNumbers(args: Args): number[] | FormulaError {
   return numbers;
 }
 
+register('TRUE', (args) => (args.length === 0 ? true : error('#VALUE!')));
+register('FALSE', (args) => (args.length === 0 ? false : error('#VALUE!')));
+register('SINGLE', ([value]) => {
+  if (value === undefined) return error('#VALUE!');
+  if (isLambda(value)) return error('#CALC!');
+  return isArray(value) ? (value.rows[0]?.[0] ?? null) : value;
+});
+
 register('SUM', (args) => {
   const numbers = collectNumbers(args);
-  return isError(numbers) ? numbers : numbers.reduce((total, n) => total + n, 0);
+  if (isError(numbers)) return numbers;
+  let total = 0;
+  for (let i = 0; i < numbers.length; i += 1) total += numbers[i]!;
+  return finite(total);
 });
 register('SUMPRODUCT', (args) => {
   // Arrays of one shape multiplied cell by cell and added; anything that is not a number counts as zero.
   const shapes = args.map((arg) => (arg === undefined || isLambda(arg) ? undefined : toRows(arg)));
   if (shapes.length === 0 || shapes.some((rows) => rows === undefined)) return error('#VALUE!');
   const first = shapes[0]!;
-  if (shapes.some((rows) => rows!.length !== first.length || widthOf(rows!) !== widthOf(first))) return error('#VALUE!');
+  const width = widthOf(first);
+  if (shapes.some((rows) => rows!.length !== first.length || widthOf(rows!) !== width)) return error('#VALUE!');
   let total = 0;
   for (let row = 0; row < first.length; row += 1) {
-    for (let column = 0; column < widthOf(first); column += 1) {
+    for (let column = 0; column < width; column += 1) {
       let product = 1;
       for (const rows of shapes) {
         const item = rows![row]![column];
@@ -152,27 +196,49 @@ register('SUMPRODUCT', (args) => {
       total += product;
     }
   }
-  return total;
+  return finite(total);
 });
 register('AVERAGE', (args) => {
   const numbers = collectNumbers(args);
   if (isError(numbers)) return numbers;
-  return numbers.length === 0 ? error('#DIV/0!') : numbers.reduce((total, n) => total + n, 0) / numbers.length;
+  if (numbers.length === 0) return error('#DIV/0!');
+  let total = 0;
+  for (let i = 0; i < numbers.length; i += 1) total += numbers[i]!;
+  return finite(total / numbers.length);
 });
 register('MIN', (args) => {
   const numbers = collectNumbers(args);
-  return isError(numbers) ? numbers : numbers.length === 0 ? 0 : Math.min(...numbers);
+  if (isError(numbers)) return numbers;
+  if (numbers.length === 0) return 0;
+  let best = numbers[0]!;
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i]! < best) best = numbers[i]!;
+  }
+  return best === 0 ? 0 : best;
 });
 register('MAX', (args) => {
   const numbers = collectNumbers(args);
-  return isError(numbers) ? numbers : numbers.length === 0 ? 0 : Math.max(...numbers);
+  if (isError(numbers)) return numbers;
+  if (numbers.length === 0) return 0;
+  let best = numbers[0]!;
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i]! > best) best = numbers[i]!;
+  }
+  return best === 0 ? 0 : best;
 });
 register('COUNT', (args) => {
   let count = 0;
   for (const arg of args) {
     if (arg === undefined) continue;
-    if (isArray(arg)) count += arg.rows.flat().filter((item) => typeof item === 'number').length;
-    else if (!isLambda(arg) && !isError(arg) && !isError(toNumber(arg)) && arg !== null) count += 1;
+    if (isArray(arg)) {
+      for (const row of arg.rows) {
+        for (const item of row) {
+          if (typeof item === 'number') count += 1;
+        }
+      }
+    } else if (!isLambda(arg) && !isError(arg) && !isError(toNumber(arg)) && arg !== null) {
+      count += 1;
+    }
   }
   return count;
 });
@@ -180,9 +246,87 @@ register('COUNTA', (args) => {
   let count = 0;
   for (const arg of args) {
     if (arg === undefined) continue;
-    count += isArray(arg) ? arg.rows.flat().filter((item) => item !== null).length : arg === null ? 0 : 1;
+    if (isArray(arg)) {
+      for (const row of arg.rows) {
+        for (const item of row) {
+          if (item !== null) count += 1;
+        }
+      }
+    } else if (arg !== null) {
+      count += 1;
+    }
   }
   return count;
+});
+
+register('SUBTOTAL', (args) => {
+  if (args.length < 2) return error('#VALUE!');
+  const codeItem = scalar(args[0]);
+  if (codeItem === undefined) return error('#VALUE!');
+  if (isError(codeItem)) return codeItem;
+  const codeNum = toNumber(codeItem);
+  if (isError(codeNum)) return error('#VALUE!');
+  const rawCode = Math.trunc(codeNum);
+  const code = rawCode >= 101 && rawCode <= 111 ? rawCode - 100 : rawCode;
+  if (code < 1 || code > 11) return error('#VALUE!');
+  const rest = args.slice(1);
+  if (code === 2) return getFunction('COUNT')!(rest, { apply: () => error('#CALC!'), exhausted: () => false });
+  if (code === 3) return getFunction('COUNTA')!(rest, { apply: () => error('#CALC!'), exhausted: () => false });
+  const numbers = collectNumbers(rest);
+  if (isError(numbers)) return numbers;
+  switch (code) {
+    case 1: {
+      if (numbers.length === 0) return error('#DIV/0!');
+      let total = 0;
+      for (let i = 0; i < numbers.length; i += 1) total += numbers[i]!;
+      return finite(total / numbers.length);
+    }
+    case 4:
+      return numbers.length === 0 ? 0 : Math.max(...numbers);
+    case 5:
+      return numbers.length === 0 ? 0 : Math.min(...numbers);
+    case 6: {
+      if (numbers.length === 0) return 0;
+      let product = 1;
+      for (let i = 0; i < numbers.length; i += 1) product *= numbers[i]!;
+      return finite(product);
+    }
+    case 7:
+    case 10: {
+      if (numbers.length < 2) return error('#DIV/0!');
+      let mean = 0;
+      for (let i = 0; i < numbers.length; i += 1) mean += numbers[i]!;
+      mean /= numbers.length;
+      let sumSq = 0;
+      for (let i = 0; i < numbers.length; i += 1) {
+        const diff = numbers[i]! - mean;
+        sumSq += diff * diff;
+      }
+      const variance = sumSq / (numbers.length - 1);
+      return finite(code === 7 ? Math.sqrt(variance) : variance);
+    }
+    case 8:
+    case 11: {
+      if (numbers.length === 0) return error('#DIV/0!');
+      let mean = 0;
+      for (let i = 0; i < numbers.length; i += 1) mean += numbers[i]!;
+      mean /= numbers.length;
+      let sumSq = 0;
+      for (let i = 0; i < numbers.length; i += 1) {
+        const diff = numbers[i]! - mean;
+        sumSq += diff * diff;
+      }
+      const variance = sumSq / numbers.length;
+      return finite(code === 8 ? Math.sqrt(variance) : variance);
+    }
+    case 9: {
+      let total = 0;
+      for (let i = 0; i < numbers.length; i += 1) total += numbers[i]!;
+      return finite(total);
+    }
+    default:
+      return error('#VALUE!');
+  }
 });
 
 function logical(args: Args, combine: (values: boolean[]) => boolean): Value {
@@ -191,9 +335,12 @@ function logical(args: Args, combine: (values: boolean[]) => boolean): Value {
     if (arg === undefined) continue;
     if (isLambda(arg)) return error('#CALC!');
     if (isArray(arg)) {
-      for (const item of arg.rows.flat()) {
-        if (isError(item)) return item;
-        if (typeof item === 'boolean' || typeof item === 'number') values.push(item === true || (item !== false && item !== 0));
+      for (const row of arg.rows) {
+        for (const item of row) {
+          if (isError(item)) return item;
+          if (typeof item === 'boolean') values.push(item);
+          else if (typeof item === 'number') values.push(item !== 0);
+        }
       }
       continue;
     }
@@ -241,29 +388,55 @@ function text1(name: string, transform: (text: string) => Item): void {
   });
 }
 
-numeric1('ABS', (n) => Math.abs(n));
-numeric1('INT', (n) => Math.floor(n));
-numeric1('SQRT', (n) => (n < 0 ? error('#NUM!') : Math.sqrt(n)));
-numeric2('MOD', (a, b) => (b === 0 ? error('#DIV/0!') : a - b * Math.floor(a / b)));
+numeric1('ABS', (n) => finite(Math.abs(n)));
+numeric1('INT', (n) => finite(Math.floor(n)));
+numeric1('SQRT', (n) => (n < 0 ? error('#NUM!') : finite(Math.sqrt(n))));
+numeric2('MOD', (a, b) => {
+  if (b === 0) return error('#DIV/0!');
+  const quotient = a / b;
+  if (!Number.isFinite(quotient)) return error('#NUM!');
+  return finite(a - b * Math.floor(quotient));
+});
 numeric2('POWER', (a, b) => {
-  const power = a ** b;
-  return Number.isFinite(power) ? power : error('#NUM!');
+  if (a === 0 && b === 0) return error('#NUM!');
+  if (a === 0 && b < 0) return error('#DIV/0!');
+  return finite(a ** b);
 });
 numeric2(
   'ROUND',
   (n, digits) => {
-    const factor = 10 ** Math.trunc(digits);
-    const scaled = Math.abs(n) * factor;
-    // Half away from zero, as a sheet rounds, with the tiny excess that binary fractions carry removed.
+    if (n === 0) return 0;
+    const d = Math.trunc(digits);
+    if (d < -308) return 0;
+    if (d > 324) return n;
+    if (d >= 0) {
+      if (Math.abs(n) >= 1e16) return n;
+      if (d <= 308) {
+        const factor = 10 ** d;
+        const scaled = Math.abs(n) * factor;
+        if (!Number.isFinite(scaled) || scaled >= 1e16) return n;
+        // Half away from zero, as a sheet rounds, with the tiny excess that binary fractions carry removed.
+        const rounded = Math.round(Number((scaled + Number.EPSILON * scaled).toPrecision(15)));
+        return finite((Math.sign(n) * rounded) / factor);
+      }
+      const scale1 = 1e300;
+      const scale2 = 10 ** (d - 300);
+      const scaled = Math.abs(n) * scale1 * scale2;
+      if (!Number.isFinite(scaled) || scaled >= 1e16) return n;
+      const rounded = Math.round(Number((scaled + Number.EPSILON * scaled).toPrecision(15)));
+      return finite((Math.sign(n) * rounded) / scale2 / scale1);
+    }
+    const divisor = 10 ** -d;
+    const scaled = Math.abs(n) / divisor;
     const rounded = Math.round(Number((scaled + Number.EPSILON * scaled).toPrecision(15)));
-    return (Math.sign(n) * rounded) / factor;
+    return finite(Math.sign(n) * rounded * divisor);
   },
   0,
 );
 text1('LEN', (text) => text.length);
 text1('UPPER', (text) => text.toUpperCase());
 text1('LOWER', (text) => text.toLowerCase());
-text1('TRIM', (text) => text.trim().replace(/ {2,}/g, ' '));
+text1('TRIM', (text) => text.replace(/^ +| +$/g, '').replace(/ {2,}/g, ' '));
 lift1('NOT', (item) => {
   const truth = toBoolean(item);
   return isError(truth) ? truth : !truth;
@@ -290,40 +463,138 @@ register('CONCATENATE', (args) => joined(args.map((arg) => scalar(arg) ?? null))
 // Shape
 // ---------------------------------------------------------------------------
 
-register('ROWS', ([value]) => (value === undefined ? error('#VALUE!') : isError(value) ? value : toRows(value).length));
-register('COLUMNS', ([value]) =>
-  value === undefined ? error('#VALUE!') : isError(value) ? value : widthOf(toRows(value)),
-);
+register('ROWS', ([value]) => {
+  if (value === undefined) return error('#VALUE!');
+  if (isLambda(value)) return error('#CALC!');
+  return isError(value) ? value : toRows(value).length;
+});
+register('COLUMNS', ([value]) => {
+  if (value === undefined) return error('#VALUE!');
+  if (isLambda(value)) return error('#CALC!');
+  return isError(value) ? value : widthOf(toRows(value));
+});
 register('TRANSPOSE', ([value]) => (value === undefined ? error('#VALUE!') : arrayOf(transpose(toRows(value)))));
 
 register('INDEX', ([array, rowArg, colArg]) => {
   if (array === undefined) return error('#VALUE!');
+  if (isLambda(array)) return error('#CALC!');
   const rows = toRows(array);
+  const rowCount = rows.length;
+  const colCount = widthOf(rows);
+  // A one-row array takes its single index as a column, which is how `INDEX({1,2,3}, 2)` reads.
+  const singleRow = rowCount === 1 && colArg === undefined && colCount > 1;
+
+  const hasArrayIndex = (rowArg !== undefined && isMultiCellArray(rowArg)) || (colArg !== undefined && isMultiCellArray(colArg));
+  if (hasArrayIndex) {
+    const rRows: Item[][] = singleRow ? [[1]] : rowArg === undefined ? [[1]] : toRows(rowArg);
+    const cRows: Item[][] = singleRow ? toRows(rowArg!) : colArg === undefined ? [[1]] : toRows(colArg);
+    const { height, width } = broadcastShape([rRows, cRows]);
+    if (height * width > MAX_ARRAY_CELLS) return error('#NUM!');
+    const result: Item[][] = [];
+    for (let ri = 0; ri < height; ri += 1) {
+      const line: Item[] = [];
+      for (let ci = 0; ci < width; ci += 1) {
+        const rItem = itemAt(rRows, ri, ci);
+        const cItem = itemAt(cRows, ri, ci);
+        if (rItem === undefined || cItem === undefined) {
+          line.push(error('#N/A'));
+          continue;
+        }
+        const rNum = toNumber(rItem);
+        if (isError(rNum)) {
+          line.push(rNum);
+          continue;
+        }
+        const cNum = toNumber(cItem);
+        if (isError(cNum)) {
+          line.push(cNum);
+          continue;
+        }
+        let r = Math.trunc(rNum);
+        let c = Math.trunc(cNum);
+        if (r < 0 || c < 0) {
+          line.push(error('#VALUE!'));
+          continue;
+        }
+        if (r === 0) {
+          if (rowCount === 1) r = 1;
+          else {
+            line.push(error('#VALUE!'));
+            continue;
+          }
+        }
+        if (c === 0) {
+          if (colCount === 1) c = 1;
+          else {
+            line.push(error('#VALUE!'));
+            continue;
+          }
+        }
+        if (r > rowCount || c > colCount) {
+          line.push(error('#REF!'));
+          continue;
+        }
+        line.push(rows[r - 1]?.[c - 1] ?? error('#REF!'));
+      }
+      result.push(line);
+    }
+    return arrayOf(result);
+  }
+
   const row = integer(rowArg, 0);
   if (isError(row)) return row;
-  // A one-row array takes its single index as a column, which is how `INDEX({1,2,3}, 2)` reads.
-  const single = rows.length === 1 && colArg === undefined && widthOf(rows) > 1;
-  const col = integer(single ? rowArg : colArg, 0);
+  const col = integer(singleRow ? rowArg : colArg, 0);
   if (isError(col)) return col;
-  const r = single ? 0 : row;
-  if (r < 0 || col < 0 || r > rows.length || col > widthOf(rows)) return error('#REF!');
+  const r = singleRow ? 0 : row;
+  if (r < 0 || col < 0) return error('#VALUE!');
+  if (r > rowCount || col > colCount) return error('#REF!');
   if (r === 0 && col === 0) return arrayOf(rows.map((line) => [...line]));
   if (r === 0) return arrayOf(rows.map((line) => [line[col - 1] ?? error('#REF!')]));
   if (col === 0) return arrayOf([[...(rows[r - 1] ?? [])]]);
-  return rows[r - 1]?.[col - 1] ?? error('#REF!');
+  return arrayOf([[rows[r - 1]?.[col - 1] ?? error('#REF!')]]);
 });
 
 function stack(args: Args, vertical: boolean): Value {
-  const blocks = args.map((arg) => (arg === undefined ? undefined : toRows(arg)));
-  if (blocks.some((block) => block === undefined)) return error('#VALUE!');
-  const parts = blocks as Item[][][];
-  if (vertical) {
-    const width = Math.max(...parts.map(widthOf));
-    return arrayOf(parts.flatMap((part) => part.map((row) => Array.from({ length: width }, (_, c) => row[c] ?? error('#N/A')))));
+  if (args.length === 0) return error('#VALUE!');
+  const parts: Item[][][] = [];
+  for (const arg of args) {
+    if (arg === undefined) return error('#VALUE!');
+    if (isLambda(arg)) return error('#CALC!');
+    parts.push(toRows(arg));
   }
-  const height = Math.max(...parts.map((part) => part.length));
+  if (vertical) {
+    let width = 0;
+    let totalRows = 0;
+    for (const part of parts) {
+      const w = widthOf(part);
+      if (w > width) width = w;
+      totalRows += part.length;
+    }
+    if (width * totalRows > MAX_ARRAY_CELLS) return error('#NUM!');
+    const rows: Item[][] = [];
+    for (const part of parts) {
+      for (const row of part) {
+        rows.push(Array.from({ length: width }, (_, c) => row[c] ?? error('#N/A')));
+      }
+    }
+    return arrayOf(rows);
+  }
+  let height = 0;
+  let totalCols = 0;
+  for (const part of parts) {
+    if (part.length > height) height = part.length;
+    totalCols += widthOf(part);
+  }
+  if (height * totalCols > MAX_ARRAY_CELLS) return error('#NUM!');
   return arrayOf(
-    Array.from({ length: height }, (_, r) => parts.flatMap((part) => Array.from({ length: widthOf(part) }, (_, c) => part[r]?.[c] ?? error('#N/A')))),
+    Array.from({ length: height }, (_, r) => {
+      const line: Item[] = [];
+      for (const part of parts) {
+        const w = widthOf(part);
+        for (let c = 0; c < w; c += 1) line.push(part[r]?.[c] ?? error('#N/A'));
+      }
+      return line;
+    }),
   );
 }
 register('VSTACK', (args) => stack(args, true));
@@ -346,7 +617,11 @@ register('SEQUENCE', ([rowsArg, colsArg, startArg, stepArg]) => {
   if (isError(step)) return step;
   if (rows < 1 || cols < 1) return error('#CALC!');
   if (rows * cols > MAX_ARRAY_CELLS) return error('#NUM!');
-  return arrayOf(Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => start + (r * cols + c) * step)));
+  return arrayOf(
+    Array.from({ length: rows }, (_, r) =>
+      Array.from({ length: cols }, (_, c) => finite(start + (r * cols + c) * step)),
+    ),
+  );
 });
 
 /** Whether an `include` cell keeps its row, column or record. */
@@ -366,7 +641,7 @@ register('FILTER', ([array, include, ifEmpty]) => {
   const byColumn = marks.length === 1 && widthOf(marks) === widthOf(rows);
   if (!byRow && !byColumn) return error('#VALUE!');
 
-  const verdicts = marks.flat().map(keeps);
+  const verdicts = items(include).map(keeps);
   const failed = verdicts.find(isError);
   if (failed !== undefined) return failed;
 
@@ -441,7 +716,7 @@ register('SORTBY', (args) => {
     if (!column && !row) return error('#VALUE!');
     if (vertical !== undefined && vertical !== column) return error('#VALUE!');
     vertical = column;
-    by.push(key.flat());
+    by.push(items(keyArg));
     const order = integer(rest[at + 1], 1);
     if (isError(order)) return order;
     if (order !== 1 && order !== -1) return error('#VALUE!');
@@ -452,13 +727,13 @@ register('SORTBY', (args) => {
   return arrayOf(vertical ? sorted.map((row) => [...row]) : transpose(sorted));
 });
 
-/** A comparable spelling of an item, so records can be counted. */
+/** A comparable spelling of an item, so records can be counted without delimiter collisions. */
 function identity(item: Item): string {
   if (item === null) return 'z';
   if (isError(item)) return `e:${item.code}`;
-  if (typeof item === 'number') return `n:${item}`;
+  if (typeof item === 'number') return `n:${item === 0 ? 0 : item}`;
   if (typeof item === 'boolean') return `b:${item}`;
-  return `s:${item.toLocaleLowerCase()}`;
+  return `s:${item.toLowerCase()}`;
 }
 
 register('UNIQUE', ([array, byColArg, onceArg]) => {
@@ -472,7 +747,7 @@ register('UNIQUE', ([array, byColArg, onceArg]) => {
   const records = byCol ? transpose(rows) : rows;
   const seen = new Map<string, { record: Item[]; count: number }>();
   for (const record of records) {
-    const key = record.map(identity).join('\u0000');
+    const key = JSON.stringify(record.map(identity));
     const known = seen.get(key);
     if (known === undefined) seen.set(key, { record, count: 1 });
     else known.count += 1;
@@ -482,37 +757,74 @@ register('UNIQUE', ([array, byColArg, onceArg]) => {
   return arrayOf(byCol ? transpose(kept) : kept);
 });
 
-/** Turns a wildcard pattern (`*`, `?`, `~` to escape) into a matcher. */
-function wildcard(pattern: string): RegExp {
-  let source = '';
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index]!;
-    if (char === '~' && index + 1 < pattern.length) {
+type WildcardToken = { kind: 'star' } | { kind: 'any' } | { kind: 'char'; value: string };
+
+/** Compiles an Excel wildcard pattern (`*`, `?`, `~` to escape) once for linear/polynomial matching with dotAll semantics. */
+function compileWildcard(pattern: string): WildcardToken[] {
+  const tokens: WildcardToken[] = [];
+  const lower = pattern.toLowerCase();
+  for (let index = 0; index < lower.length; index += 1) {
+    const char = lower[index]!;
+    if (char === '~' && index + 1 < lower.length) {
       index += 1;
-      source += pattern[index]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    } else if (char === '*') source += '.*';
-    else if (char === '?') source += '.';
-    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      tokens.push({ kind: 'char', value: lower[index]! });
+    } else if (char === '*') {
+      if (tokens[tokens.length - 1]?.kind !== 'star') tokens.push({ kind: 'star' });
+    } else if (char === '?') {
+      tokens.push({ kind: 'any' });
+    } else {
+      tokens.push({ kind: 'char', value: char });
+    }
   }
-  return new RegExp(`^${source}$`, 'i');
+  return tokens;
 }
 
-/** Finds where a value sits in a list, by the match and search modes of `XLOOKUP`. */
+/** Matches text against a compiled Excel wildcard (case-insensitive, `*`/`?` match newlines, zero ReDoS). */
+function matchWildcard(tokens: readonly WildcardToken[], text: string): boolean {
+  const s = text.toLowerCase();
+  let pi = 0;
+  let si = 0;
+  let starPi = -1;
+  let starSi = 0;
+  while (si < s.length) {
+    const token = tokens[pi];
+    if (token !== undefined && (token.kind === 'any' || (token.kind === 'char' && token.value === s[si]))) {
+      pi += 1;
+      si += 1;
+    } else if (token !== undefined && token.kind === 'star') {
+      starPi = pi;
+      starSi = si;
+      pi += 1;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      starSi += 1;
+      si = starSi;
+    } else {
+      return false;
+    }
+  }
+  while (pi < tokens.length && tokens[pi]!.kind === 'star') pi += 1;
+  return pi === tokens.length;
+}
+
+/** Finds where a value sits in a list, by the match and search modes of `XLOOKUP` / `XMATCH`. */
 function locate(target: Item, keys: readonly Item[], matchMode: number, searchMode: number): number {
   const order = keys.map((_, index) => index);
   if (searchMode < 0) order.reverse();
 
+  const compiled = matchMode === 2 && typeof target === 'string' ? compileWildcard(target) : undefined;
   const exact = (key: Item): boolean =>
-    matchMode === 2 && typeof target === 'string' && typeof key === 'string' ? wildcard(target).test(key) : equalItems(target, key);
+    compiled !== undefined && typeof key === 'string' ? matchWildcard(compiled, key) : equalItems(target, key);
   const found = order.find((index) => exact(keys[index] ?? null));
   if (found !== undefined || matchMode === 0 || matchMode === 2) return found ?? -1;
 
   // The nearest neighbour of the same kind: the largest below, or the smallest above.
+  const effectiveTarget: Item = target === null ? 0 : target;
   let best = -1;
   for (const index of order) {
     const key = keys[index] ?? null;
-    if (key === null || isError(key) || typeof key !== typeof target) continue;
-    const side = compareItems(key, target);
+    if (key === null || isError(key) || typeof key !== typeof effectiveTarget) continue;
+    const side = compareItems(key, effectiveTarget);
     if (matchMode === -1 ? side >= 0 : side <= 0) continue;
     if (best === -1 || (matchMode === -1 ? compareItems(key, keys[best] ?? null) > 0 : compareItems(key, keys[best] ?? null) < 0)) {
       best = index;
@@ -528,13 +840,18 @@ register('XLOOKUP', ([lookup, lookupArray, returnArray, ifNotFound, matchArg, se
   if (isError(matchMode)) return matchMode;
   if (isError(searchMode)) return searchMode;
   if (![-1, 0, 1, 2].includes(matchMode) || ![1, -1, 2, -2].includes(searchMode)) return error('#VALUE!');
+  if (matchMode === 2 && Math.abs(searchMode) === 2) return error('#VALUE!');
 
   const lookupRows = toRows(lookupArray);
-  const vertical = widthOf(lookupRows) === 1;
-  if (!vertical && lookupRows.length !== 1) return error('#VALUE!');
-  const keys = lookupRows.flat();
   const returned = toRows(returnArray);
-  if (vertical ? returned.length !== keys.length : widthOf(returned) !== keys.length) return error('#VALUE!');
+  const singleCellLookup = lookupRows.length === 1 && widthOf(lookupRows) === 1;
+  const vertical = singleCellLookup ? returned.length === 1 : widthOf(lookupRows) === 1;
+  if (!singleCellLookup && !vertical && lookupRows.length !== 1) return error('#VALUE!');
+  if (singleCellLookup && returned.length !== 1 && widthOf(returned) !== 1) return error('#VALUE!');
+  const keys = items(lookupArray);
+  if (!singleCellLookup && (vertical ? returned.length !== keys.length : widthOf(returned) !== keys.length)) {
+    return error('#VALUE!');
+  }
 
   const pick = (index: number): Value =>
     vertical ? arrayOf([[...(returned[index] ?? [])]]) : arrayOf(returned.map((row) => [row[index] ?? error('#N/A')]));
@@ -545,16 +862,43 @@ register('XLOOKUP', ([lookup, lookupArray, returnArray, ifNotFound, matchArg, se
     return index < 0 ? missing() : pick(index);
   };
 
-  if (!isArray(lookup)) return resolve(isLambda(lookup) ? error('#CALC!') : lookup);
+  if (!isMultiCellArray(lookup)) {
+    const target = isArray(lookup) ? (lookup.rows[0]?.[0] ?? null) : isLambda(lookup) ? error('#CALC!') : lookup;
+    return resolve(target);
+  }
   // Several values to look up: each answers with a single value, in the shape of the question.
   return arrayOf(
     lookup.rows.map((row) =>
       row.map((target) => {
         const answer = resolve(target);
-        return isArray(answer) || isLambda(answer) ? error('#VALUE!') : answer;
+        return isMultiCellArray(answer) || isLambda(answer) ? error('#VALUE!') : singleOf(answer);
       }),
     ),
   );
+});
+
+register('XMATCH', ([lookup, lookupArray, matchArg, searchArg]) => {
+  if (lookup === undefined || lookupArray === undefined) return error('#VALUE!');
+  const matchMode = integer(matchArg, 0);
+  const searchMode = integer(searchArg, 1);
+  if (isError(matchMode)) return matchMode;
+  if (isError(searchMode)) return searchMode;
+  if (![-1, 0, 1, 2].includes(matchMode) || ![1, -1, 2, -2].includes(searchMode)) return error('#VALUE!');
+  if (matchMode === 2 && Math.abs(searchMode) === 2) return error('#VALUE!');
+
+  const lookupRows = toRows(lookupArray);
+  if (widthOf(lookupRows) !== 1 && lookupRows.length !== 1) return error('#VALUE!');
+  const keys = items(lookupArray);
+  const resolve = (target: Item): Item => {
+    if (isError(target)) return target;
+    const index = locate(target, keys, matchMode, searchMode);
+    return index < 0 ? error('#N/A') : index + 1;
+  };
+  if (!isMultiCellArray(lookup)) {
+    const target = isArray(lookup) ? (lookup.rows[0]?.[0] ?? null) : isLambda(lookup) ? error('#CALC!') : lookup;
+    return resolve(target);
+  }
+  return arrayOf(lookup.rows.map((row) => row.map(resolve)));
 });
 
 // ---------------------------------------------------------------------------
@@ -567,9 +911,24 @@ register('MAP', (args, context) => {
   const arrays = args.slice(0, -1);
   if (arrays.length === 0 || arrays.some((arg) => arg === undefined)) return error('#VALUE!');
   const shapes = (arrays as Value[]).map(toRows);
-  const first = shapes[0]!;
-  if (shapes.some((shape) => shape.length !== first.length || widthOf(shape) !== widthOf(first))) return error('#VALUE!');
-  return arrayOf(first.map((row, r) => row.map((_, c) => singleOf(context.apply(lambda, shapes.map((shape) => shape[r]?.[c] ?? null))))));
+  const { height, width } = broadcastShape(shapes);
+  for (const shape of shapes) {
+    if ((shape.length !== 1 && shape.length !== height) || (widthOf(shape) !== 1 && widthOf(shape) !== width)) {
+      return error('#VALUE!');
+    }
+  }
+  if (height * width > MAX_ARRAY_CELLS) return error('#NUM!');
+  const result: Item[][] = [];
+  for (let r = 0; r < height; r += 1) {
+    const line: Item[] = [];
+    for (let c = 0; c < width; c += 1) {
+      if (context.exhausted()) return error('#CALC!');
+      const cellArgs = shapes.map((shape) => itemAt(shape, r, c) ?? null);
+      line.push(singleOf(context.apply(lambda, cellArgs)));
+    }
+    result.push(line);
+  }
+  return arrayOf(result);
 });
 
 function folded(args: Args, context: FunctionContext, keepSteps: boolean): Value {
@@ -579,11 +938,11 @@ function folded(args: Args, context: FunctionContext, keepSteps: boolean): Value
   const arrayArg = args.length === 3 ? args[1] : args[0];
   if (arrayArg === undefined) return error('#VALUE!');
   const values = items(arrayArg);
-  let accumulator: Value | undefined = args.length === 3 ? args[0] : undefined;
+  let accumulator: Value = args.length === 3 && args[0] !== undefined ? args[0] : null;
   const steps: Item[] = [];
   for (const item of values) {
-    accumulator = accumulator === undefined ? item : context.apply(lambda, [accumulator, item]);
-    if (isError(accumulator) && !keepSteps) return accumulator;
+    if (context.exhausted()) return error('#CALC!');
+    accumulator = context.apply(lambda, [accumulator, item]);
     if (keepSteps) steps.push(singleOf(accumulator));
   }
   if (keepSteps) {
@@ -591,7 +950,7 @@ function folded(args: Args, context: FunctionContext, keepSteps: boolean): Value
     const width = widthOf(shape);
     return arrayOf(shape.map((_, r) => steps.slice(r * width, (r + 1) * width)));
   }
-  return accumulator ?? error('#CALC!');
+  return accumulator;
 }
 register('REDUCE', (args, context) => folded(args, context, false));
 register('SCAN', (args, context) => folded(args, context, true));
@@ -599,13 +958,25 @@ register('SCAN', (args, context) => folded(args, context, true));
 register('BYROW', ([array, lambdaArg], context) => {
   const lambda = lambdaOf(lambdaArg);
   if (isError(lambda) || array === undefined) return error('#VALUE!');
-  return arrayOf(toRows(array).map((row) => [singleOf(context.apply(lambda, [arrayOf([[...row]])]))]));
+  const rows = toRows(array);
+  const out: Item[][] = [];
+  for (const row of rows) {
+    if (context.exhausted()) return error('#CALC!');
+    out.push([singleOf(context.apply(lambda, [arrayOf([[...row]])]))]);
+  }
+  return arrayOf(out);
 });
 
 register('BYCOL', ([array, lambdaArg], context) => {
   const lambda = lambdaOf(lambdaArg);
   if (isError(lambda) || array === undefined) return error('#VALUE!');
-  return arrayOf([transpose(toRows(array)).map((column) => singleOf(context.apply(lambda, [arrayOf(column.map((item) => [item]))])))]);
+  const columns = transpose(toRows(array));
+  const out: Item[] = [];
+  for (const column of columns) {
+    if (context.exhausted()) return error('#CALC!');
+    out.push(singleOf(context.apply(lambda, [arrayOf(column.map((item) => [item]))])));
+  }
+  return arrayOf([out]);
 });
 
 register('MAKEARRAY', ([rowsArg, colsArg, lambdaArg], context) => {
@@ -617,5 +988,14 @@ register('MAKEARRAY', ([rowsArg, colsArg, lambdaArg], context) => {
   if (isError(cols)) return cols;
   if (rows < 1 || cols < 1) return error('#CALC!');
   if (rows * cols > MAX_ARRAY_CELLS) return error('#NUM!');
-  return arrayOf(Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => singleOf(context.apply(lambda, [r + 1, c + 1])))));
+  const out: Item[][] = [];
+  for (let r = 0; r < rows; r += 1) {
+    const line: Item[] = [];
+    for (let c = 0; c < cols; c += 1) {
+      if (context.exhausted()) return error('#CALC!');
+      line.push(singleOf(context.apply(lambda, [r + 1, c + 1])));
+    }
+    out.push(line);
+  }
+  return arrayOf(out);
 });

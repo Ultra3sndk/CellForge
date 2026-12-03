@@ -11,7 +11,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,35 +35,50 @@ if (!existsSync(source)) {
  * @returns The path of the renderer it wrote.
  */
 function renderer() {
-  const file = path.join(appDirectory, '.cache/print-pdf-main.cjs');
+  const cacheDirectory = path.join(appDirectory, '.cache');
+  mkdirSync(cacheDirectory, { recursive: true });
+  const file = path.join(cacheDirectory, 'print-pdf-main.cjs');
   writeFileSync(
     file,
     `const { app, BrowserWindow } = require('electron');
 const { writeFileSync } = require('node:fs');
 
-app.whenReady().then(async () => {
-  const [source, target] = process.argv.slice(2).filter((argument) => !argument.startsWith('-'));
-  const window = new BrowserWindow({ show: false, width: 900, height: 1200 });
-  await window.loadFile(source);
-  const pdf = await window.webContents.printToPDF({
-    pageSize: 'A4',
-    printBackground: true,
-    preferCSSPageSize: true,
+app.whenReady()
+  .then(async () => {
+    const [source, target] = process.argv.slice(2).filter((argument) => !argument.startsWith('-'));
+    const window = new BrowserWindow({ show: false, width: 900, height: 1200 });
+    await window.loadFile(source);
+    const pdf = await window.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    writeFileSync(target, pdf);
+    app.exit(0);
+  })
+  .catch((error) => {
+    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
+    app.exit(1);
   });
-  writeFileSync(target, pdf);
-  app.exit(0);
-});
 `,
     'utf8',
   );
   return file;
 }
 
-const child = spawn(electronPath, [renderer(), path.resolve(source), path.resolve(target)], {
-  stdio: 'inherit',
-});
-const status = await new Promise((resolve) => child.on('exit', resolve));
-rmSync(path.join(appDirectory, '.cache/print-pdf-main.cjs'), { force: true });
+const scriptPath = renderer();
+let status;
+try {
+  const child = spawn(electronPath, [scriptPath, path.resolve(source), path.resolve(target)], {
+    stdio: 'inherit',
+  });
+  status = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', resolve);
+  });
+} finally {
+  rmSync(scriptPath, { force: true });
+}
 
 if (status !== 0) {
   console.error(`cellforge: the renderer failed with exit code ${String(status)}`);

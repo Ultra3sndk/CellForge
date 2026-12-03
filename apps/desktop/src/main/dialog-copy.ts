@@ -12,6 +12,8 @@ import type { MenuLocale } from './menu-template.js';
 
 /** Every string the native dialogs render. */
 export interface DialogCopy {
+  /** Fallback document name used in window titles and dialogs before a file is saved. */
+  untitled: string;
   /** Title of the dialog that opens a workbook. */
   openWorkbookTitle: string;
   /** Filter naming the workbooks the open dialog offers. */
@@ -30,6 +32,20 @@ export interface DialogCopy {
   exportCsvTitle: string;
   /** Filter naming the CSV file the export dialog writes. */
   csvFilter: string;
+  /** Title of the dialog that exports a PDF. */
+  exportPdfTitle: string;
+  /** Filter naming the PDF document the export dialog writes. */
+  pdfFilter: string;
+  /** Title of the dialog that selects an image to insert. */
+  pickImageTitle: string;
+  /** Filter naming supported image files. */
+  imageFilesFilter: string;
+  /** Title of the dialog that selects a CSV or JSON data source. */
+  pickDataFileTitle: string;
+  /** Filter naming CSV and JSON data files. */
+  dataFilesFilter: string;
+  /** Title of the dialog that selects a source workbook for an external link. */
+  pickSourceWorkbookTitle: string;
   /** Button accepting the save, when closing would lose the changes. */
   save: string;
   /** Button refusing it. */
@@ -43,6 +59,7 @@ export interface DialogCopy {
 }
 
 const FRENCH: DialogCopy = {
+  untitled: 'Sans titre',
   openWorkbookTitle: 'Ouvrir un classeur',
   workbookFilter: 'Classeurs Excel',
   allFilesFilter: 'Tous les fichiers',
@@ -52,6 +69,13 @@ const FRENCH: DialogCopy = {
   csvFilesFilter: 'Fichiers CSV',
   exportCsvTitle: 'Exporter en CSV',
   csvFilter: 'Fichier CSV',
+  exportPdfTitle: 'Exporter en PDF',
+  pdfFilter: 'Document PDF',
+  pickImageTitle: 'Insérer une image',
+  imageFilesFilter: 'Images (PNG, JPEG, GIF, BMP)',
+  pickDataFileTitle: 'Choisir un fichier de données',
+  dataFilesFilter: 'Fichiers de données (CSV, JSON)',
+  pickSourceWorkbookTitle: 'Choisir le classeur source',
   save: 'Enregistrer',
   discard: 'Ne pas enregistrer',
   cancel: 'Annuler',
@@ -60,6 +84,7 @@ const FRENCH: DialogCopy = {
 };
 
 const ENGLISH: DialogCopy = {
+  untitled: 'Untitled',
   openWorkbookTitle: 'Open a workbook',
   workbookFilter: 'Excel workbooks',
   allFilesFilter: 'All files',
@@ -69,6 +94,13 @@ const ENGLISH: DialogCopy = {
   csvFilesFilter: 'CSV files',
   exportCsvTitle: 'Export as CSV',
   csvFilter: 'CSV file',
+  exportPdfTitle: 'Export as PDF',
+  pdfFilter: 'PDF document',
+  pickImageTitle: 'Insert an image',
+  imageFilesFilter: 'Image files (PNG, JPEG, GIF, BMP)',
+  pickDataFileTitle: 'Choose a data file',
+  dataFilesFilter: 'Data files (CSV, JSON)',
+  pickSourceWorkbookTitle: 'Choose the source workbook',
   save: 'Save',
   discard: 'Do not save',
   cancel: 'Cancel',

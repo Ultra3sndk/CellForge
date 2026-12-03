@@ -23,10 +23,26 @@ export type ExternalTarget =
   | { kind: 'url'; url: string };
 
 /**
+ * Percent-decodes a target path, falling back to the raw text when it holds an
+ * unescaped literal `%`.
+ *
+ * @param value Target path or URI path segment.
+ * @returns Decoded path.
+ */
+function decodeTargetPath(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
  * Turns the target a link states into a path or a URL.
  *
- * Excel writes `file:///C:\dir\book.xlsx`, a plain absolute path, or a path
- * relative to the workbook (`../data/book.xlsx`); SharePoint links are `https`.
+ * Excel writes `file:///C:\dir\book.xlsx`, `file://localhost/...`, UNC shares
+ * (`file://server/share/...`), a plain absolute path, or a path relative to the
+ * workbook (`../data/book.xlsx`); SharePoint links are `https`.
  *
  * @param target Target as stored in the link.
  * @param baseDirectory Folder of the workbook that holds the link, for relative targets.
@@ -36,29 +52,62 @@ export function resolveExternalTarget(target: string, baseDirectory?: string): E
   const text = target.trim();
   if (/^https?:\/\//i.test(text)) return { kind: 'url', url: text };
   if (/^file:/i.test(text)) {
-    let path = text.replace(/^file:(\/\/)?/i, '');
-    // `file:///C:/x` leaves `/C:/x`; `file:///Users/x` leaves `/Users/x`.
-    if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
-    try {
-      path = decodeURIComponent(path);
-    } catch {
-      // A target that is not valid percent-encoding is already a path.
+    const rest = text.slice(5);
+    if (rest.startsWith('///')) {
+      // Decode before checking the Windows drive letter so `file:///C%3A/...` works.
+      let path = decodeTargetPath(rest.slice(2));
+      if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+      return { kind: 'path', path };
     }
+    if (rest.startsWith('//')) {
+      const afterSlashes = rest.slice(2);
+      const slash = afterSlashes.search(/[\\/]/);
+      const host = slash < 0 ? afterSlashes : afterSlashes.slice(0, slash);
+      const tail = slash < 0 ? '' : afterSlashes.slice(slash);
+      if (host.toLowerCase() === 'localhost') {
+        let path = decodeTargetPath(tail);
+        if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+        return { kind: 'path', path };
+      }
+      if (/^[A-Za-z]:$/.test(decodeTargetPath(host))) {
+        return { kind: 'path', path: decodeTargetPath(afterSlashes) };
+      }
+      // UNC share: `file://server/share/dir/book.xlsx` -> `\\server\share\dir\book.xlsx`.
+      const uncPath = decodeTargetPath(afterSlashes).replace(/\//g, '\\');
+      return { kind: 'path', path: `\\\\${uncPath}` };
+    }
+    let path = decodeTargetPath(rest);
+    if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
     return { kind: 'path', path };
   }
-  const absolute = /^([A-Za-z]:[\\/]|\\\\|\/)/.test(text);
-  if (absolute || baseDirectory === undefined || baseDirectory === '') return { kind: 'path', path: text };
+
+  const decoded = decodeTargetPath(text);
+  const absolute = /^([A-Za-z]:[\\/]|\\\\|\/)/.test(decoded);
+  if (absolute || baseDirectory === undefined || baseDirectory === '') return { kind: 'path', path: decoded };
+
   const separator = baseDirectory.includes('\\') && !baseDirectory.includes('/') ? '\\' : '/';
+  const isUncBase = /^\\\\/.test(baseDirectory);
+  const isDriveBase = /^[A-Za-z]:[\\/]/.test(baseDirectory);
+  const isPosixAbsolute = baseDirectory.startsWith('/');
+  const isAbsoluteBase = isUncBase || isDriveBase || isPosixAbsolute;
   const parts = baseDirectory.split(/[\\/]/);
   if (parts[parts.length - 1] === '') parts.pop();
-  for (const piece of text.split(/[\\/]/)) {
+  const rootAnchorLength = isUncBase ? Math.min(4, parts.length) : isAbsoluteBase ? 1 : 0;
+
+  for (const piece of decoded.split(/[\\/]/)) {
     if (piece === '' || piece === '.') continue;
     if (piece === '..') {
-      if (parts.length > 1) parts.pop();
+      if (parts.length > rootAnchorLength && parts[parts.length - 1] !== '..') {
+        parts.pop();
+      } else if (!isAbsoluteBase) {
+        parts.push('..');
+      }
       continue;
     }
     parts.push(piece);
   }
+  if (isPosixAbsolute && parts.length === 1 && parts[0] === '') return { kind: 'path', path: '/' };
+  if (isDriveBase && parts.length === 1) return { kind: 'path', path: `${parts[0]}${separator}` };
   return { kind: 'path', path: parts.join(separator) };
 }
 
@@ -107,8 +156,10 @@ export async function refreshExternalLinks(
   const read = options.read ?? ((bytes: Uint8Array) => readWorkbook(bytes));
   const outcomes: ExternalLinkOutcome[] = [];
 
+  const seen = new Set<string>();
   for (const link of wanted) {
-    if (link === undefined || !links.includes(link)) continue;
+    if (link === undefined || !links.includes(link) || seen.has(link.id)) continue;
+    seen.add(link.id);
     const number = links.indexOf(link) + 1;
     const base = { id: link.id, number, target: link.target };
     let bytes: Uint8Array | undefined;

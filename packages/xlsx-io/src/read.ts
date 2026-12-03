@@ -11,9 +11,8 @@ import {
   internStyle,
   normalizeRange,
   parseRange,
-  serialToParts,
+  partsToSerial,
   type CellModel,
-  type CellRange,
   type CellStyleModel,
   type CellType,
   type DocumentPropsModel,
@@ -23,6 +22,7 @@ import {
 // eslint-disable-next-line no-restricted-imports -- the only entry point the library exposes
 import { read } from 'xlsx-format';
 
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 import { extractCharts } from './charts.js';
 import { extractPivots } from './pivots.js';
 import { extractTables } from './tables.js';
@@ -30,7 +30,12 @@ import { extractExternalLinks } from './external-links.js';
 import { extractQueries } from './queries.js';
 import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
-import { inventoryWorkbook, reportDegradation, type CompatibilityReport } from './report.js';
+import {
+  inventoryArchive,
+  inventoryWorkbook,
+  reportDegradation,
+  type CompatibilityReport,
+} from './report.js';
 import { errorTextOf } from './errors.js';
 import { fromFileFormula } from './formula-names.js';
 import { mergeRawParts, readableArchive } from './ooxml.js';
@@ -66,17 +71,30 @@ export interface ReadWorkbookResult {
  * @param bytes Content of the file.
  * @param options Document identity and inspection depth.
  * @returns The model and its compatibility report.
- * @throws Error when the content is not a readable workbook.
+ * @throws {ArchiveLimitError} When archive ceilings or path-safety checks fail.
+ * @throws {Error} When the content is not a readable workbook.
  */
 export async function readWorkbook(
   bytes: Uint8Array,
   options: ReadWorkbookOptions = {},
 ): Promise<ReadWorkbookResult> {
-  const report = inventoryWorkbook(bytes, { scanSheetXml: options.deepInspection ?? true });
+  // Decompress once and share across inventory, pre-read repair, and raw XML merge.
+  let unzipped: Record<string, Uint8Array> | undefined;
+  try {
+    unzipped = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    // Non-ZIP input: let `inventoryWorkbook` produce an empty report and `read` fail cleanly.
+  }
+
+  const report =
+    unzipped !== undefined
+      ? inventoryArchive(unzipped, { scanSheetXml: options.deepInspection ?? true })
+      : inventoryWorkbook(bytes, { scanSheetXml: options.deepInspection ?? true });
 
   let workbook: XlsxWorkbook;
   try {
-    workbook = (await read(readableArchive(bytes), {
+    workbook = (await read(readableArchive(bytes, unzipped), {
       type: 'array',
       cellStyles: true,
       cellNF: true,
@@ -87,30 +105,24 @@ export async function readWorkbook(
       sheetStubs: true,
     })) as unknown as XlsxWorkbook;
   } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
     throw new Error(`Unreadable workbook: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const styles = createStyleTable();
   const dateSystem: '1900' | '1904' = workbook.Workbook?.WBProps?.date1904 === true ? '1904' : '1900';
   const sheets: SheetModel[] = [];
-  /**
-   * Worksheet identity, by the index the file uses to scope a defined name.
-   *
-   * A name scoped to a sheet is written with a sheet *index*, and the model
-   * scopes it with the sheet's *id*. Mapping the index to the name instead —
-   * which is what this used to do — meant the scope never matched again, and a
-   * sheet-scoped name came back workbook-scoped, in silence.
-   */
+  const usedSheetIds = new Set<string>();
+  const usedSheetNames = new Set<string>();
   const sheetIds: (string | undefined)[] = [];
 
   workbook.SheetNames.forEach((name, index) => {
     const source = workbook.Sheets[name];
     if (source === undefined) return;
-    const usedName = name.trim() === '' ? `Sheet${index + 1}` : name;
-    const sheet = sheetFromXlsx(usedName, source, styles, report, dateSystem);
-    // The workbook part is where a worksheet says whether it is hidden, and the
-    // library keeps that flag out of the sheet record. Not reading it meant a
-    // hidden sheet came back visible and the next save made that true.
+    const baseName = (name.trim() === '' ? `Sheet${index + 1}` : name).slice(0, 31);
+    const uniqueName = deduplicateSheetName(baseName, usedSheetNames);
+    const uniqueId = deduplicateSheetId(`sheet-${uniqueName}`, usedSheetIds);
+    const sheet = sheetFromXlsx(uniqueId, uniqueName, source, styles, dateSystem);
     const hidden = (workbook.Workbook?.Sheets ?? [])[index]?.Hidden;
     sheet.visibility = hidden === 1 ? 'hidden' : hidden === 2 ? 'veryHidden' : 'visible';
     sheets.push(sheet);
@@ -122,12 +134,15 @@ export async function readWorkbook(
     sheets: sheets.length > 0 ? sheets : [emptySheet()],
     styles,
     dateSystem,
-    activeSheet: Math.max(0, (workbook.Workbook?.Sheets ?? []).findIndex((sheet) => sheet.Hidden === undefined || sheet.Hidden === 0)),
+    activeSheet: Math.max(
+      0,
+      (workbook.Workbook?.Sheets ?? []).findIndex((sheet) => sheet.Hidden === undefined || sheet.Hidden === 0),
+    ),
     preservedParts: new Map(),
     preservedWorkbookElements: new Map(),
     definedNames: (workbook.Workbook?.Names ?? []).map((name) => ({
       name: name.Name,
-      refersTo: name.Ref,
+      refersTo: fromFileFormula(normalizeSpreadsheetNewlines(name.Ref)),
       ...(name.Sheet === undefined || name.Sheet < 0 || sheetIds[name.Sheet] === undefined
         ? {}
         : { sheetId: sheetIds[name.Sheet]! }),
@@ -136,36 +151,18 @@ export async function readWorkbook(
     props: documentProps(workbook),
   };
 
-  // Italic, underline, strikethrough, the border styles other than thin and
-  // medium, pattern fills, most alignment attributes, and row and column
-  // grouping never reach the library's own records, so they are recovered from
-  // the archive itself.
-  const findings = mergeRawParts(model, bytes);
-  // Charts are lifted out of the carried parts so the grid can show and edit
-  // them; unsupported kinds keep their DrawingML verbatim on the model.
+  const findings = mergeRawParts(model, bytes, unzipped);
   extractCharts(model);
-  // Pivot tables and their caches are lifted the same way: editable ones are
-  // regenerated on save; imported ones keep their parts on the model.
   extractPivots(model);
-  // Tables are lifted only when this application wrote them (stamped, and
-  // byte-identical once re-serialized); every other table stays carried.
   extractTables(model);
-  // Links to other workbooks: lifted only when every one is a plain workbook link.
   extractExternalLinks(model);
-  // Saved imports (CSV, JSON, web): lifted only from the part this application wrote.
   extractQueries(model);
-  // Notes follow the same rule: lifted only when written by this application.
   extractComments(model);
-  // Pictures and shapes likewise — after the charts, whose extraction leaves them the drawing.
   extractDrawings(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }
   if (findings.defaultFormats) {
-    // Not carried, and said rather than dropped: a row or a column can state the
-    // format its own cells use, and the statement is an index into a table this
-    // application rebuilds on every save. Writing that index back would point at
-    // another format; what a save does instead is leave the cells unstyled.
     reportDegradation(report, 'defaultFormats');
   }
   if (findings.themeColors) {
@@ -175,34 +172,73 @@ export async function readWorkbook(
     reportDegradation(report, 'gradientFills');
   }
   if (findings.richText) {
-    // The value is kept and the formatting inside the cell is not, which no model
-    // comparison can see: the report is the only place it can be said.
     reportDegradation(report, 'richText');
+  }
+  if (findings.cellProtection) {
+    // Cell-level `<protection locked="0"/hidden="1"/>` is not preserved yet;
+    // never report `sheetProtection` as fully preserved when cell protection is lost.
+    report.preserved = report.preserved.filter((entry) => entry.feature !== 'sheetProtection');
+    reportDegradation(report, 'sheetProtection');
+  }
+  if (findings.richMetadata) {
+    reportDegradation(report, 'preservedParts');
   }
 
   return { model, report };
 }
 
+/** Ensures a 31-char worksheet name does not collide with an earlier sheet. */
+function deduplicateSheetName(candidate: string, used: Set<string>): string {
+  const key = candidate.toLowerCase();
+  if (!used.has(key)) {
+    used.add(key);
+    return candidate;
+  }
+  let suffix = 2;
+  while (true) {
+    const tag = ` (${String(suffix)})`;
+    const next = `${candidate.slice(0, Math.max(1, 31 - tag.length))}${tag}`;
+    if (!used.has(next.toLowerCase())) {
+      used.add(next.toLowerCase());
+      return next;
+    }
+    suffix += 1;
+  }
+}
+
+/** Ensures a worksheet id is unique within the workbook. */
+function deduplicateSheetId(candidate: string, used: Set<string>): string {
+  if (!used.has(candidate)) {
+    used.add(candidate);
+    return candidate;
+  }
+  let suffix = 2;
+  while (used.has(`${candidate}-${String(suffix)}`)) suffix += 1;
+  const next = `${candidate}-${String(suffix)}`;
+  used.add(next);
+  return next;
+}
+
 /**
  * Builds a worksheet from its file representation.
  *
- * @param name Worksheet name.
+ * @param id Unique worksheet id.
+ * @param name Worksheet name (<= 31 chars, unique).
  * @param source Worksheet record.
  * @param styles Style table being filled.
- * @param report Report receiving degradations found while mapping.
  * @param dateSystem Date system of the workbook.
  * @returns The worksheet.
  */
 function sheetFromXlsx(
+  id: string,
   name: string,
   source: XlsxWorksheet,
   styles: ReturnType<typeof createStyleTable>,
-  report: CompatibilityReport,
   dateSystem: '1900' | '1904',
 ): SheetModel {
   const sheet: SheetModel = {
-    id: `sheet-${name}`,
-    name: name.length > 31 ? name.slice(0, 31) : name,
+    id,
+    name,
     visibility: 'visible',
     cells: new Map(),
     merges: [],
@@ -252,7 +288,16 @@ function sheetFromXlsx(
   const filterReference = source['!autofilter']?.ref;
   if (typeof filterReference === 'string') {
     const filterRange = parseRange(filterReference);
-    if (filterRange !== undefined && !(filterRange.start.row === 0 && filterRange.start.col === 0 && filterRange.end.col === 0)) {
+    // Only ignore the degenerate single-cell `A1:A1` placeholder; keep single-column ranges like `A1:A100`.
+    if (
+      filterRange !== undefined &&
+      !(
+        filterRange.start.row === 0 &&
+        filterRange.start.col === 0 &&
+        filterRange.end.row === 0 &&
+        filterRange.end.col === 0
+      )
+    ) {
       sheet.autoFilter = filterRange;
     }
   }
@@ -296,14 +341,16 @@ function cellFromXlsx(
     source.f === undefined || source.f === ''
       ? undefined
       : fromFileFormula(normalizeSpreadsheetNewlines(source.f));
+  const hasHyperlink = source.l?.Target !== undefined;
+  const hasNumFmt = source.z !== undefined && source.z !== '' && source.z !== 'General';
   if (type === undefined) {
     // Excel omits `t` on a cell whose result is a number and on one that holds
-    // nothing but a format, so the formula and the style decide between them.
+    // nothing but a format or hyperlink.
     if (formula !== undefined) type = 'n';
-    else if (styleIndex !== undefined) type = 'z';
+    else if (styleIndex !== undefined || hasHyperlink || hasNumFmt) type = 'z';
     else return undefined;
   }
-  if (type === 'z' && styleIndex === undefined) return undefined;
+  if (type === 'z' && styleIndex === undefined && !hasHyperlink && !hasNumFmt) return undefined;
 
   const cell: CellModel = { t: type };
   if (typeof value === 'string') cell.v = normalizeSpreadsheetNewlines(value);
@@ -312,7 +359,7 @@ function cellFromXlsx(
   if (source.F !== undefined && source.F !== '') cell.F = source.F;
   if (source.D === true) cell.D = true;
   // `General` is the absence of a format, not a format of its own.
-  if (source.z !== undefined && source.z !== '' && source.z !== 'General') cell.z = String(source.z);
+  if (hasNumFmt) cell.z = String(source.z);
   if (source.l?.Target !== undefined) {
     cell.l = { target: source.l.Target, ...(source.l.Tooltip === undefined ? {} : { tooltip: source.l.Tooltip }) };
   }
@@ -322,10 +369,6 @@ function cellFromXlsx(
 
 /**
  * Maps the type a file declares onto the model's own.
- *
- * The library reports `str` for the text result of a formula, which is a string
- * cell in every way that matters here; anything unrecognized is treated as
- * undeclared rather than trusted.
  *
  * @param declared Type read from the file.
  * @returns The model cell type, or `undefined` when the file declared none.
@@ -347,25 +390,33 @@ function cellTypeOf(declared: string | undefined): CellType | undefined {
 }
 
 /**
- * Converts a `Date` from a file into the serial of the workbook's date system.
+ * Converts a `Date` from a file into the serial of the workbook's date system,
+ * delegating calendar math to `partsToSerial` and preserving fractional time.
  *
  * @param date Date read from the file.
  * @param dateSystem Date system of the workbook.
- * @returns The serial number for that calendar day.
+ * @returns The serial number for that date/time.
  */
 function serialFromDate(date: Date, dateSystem: '1900' | '1904'): number {
-  const index = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-  const epoch = Date.UTC(1899, 11, 30);
-  const days = Math.round((index - epoch) / 86_400_000);
-  return dateSystem === '1904' ? days - 1462 : days;
+  const daySerial = partsToSerial(
+    {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    },
+    dateSystem,
+  );
+  const timeFraction =
+    (date.getUTCHours() * 3600 +
+      date.getUTCMinutes() * 60 +
+      date.getUTCSeconds() +
+      date.getUTCMilliseconds() / 1000) /
+    86_400;
+  return timeFraction === 0 ? daySerial : daySerial + timeFraction;
 }
 
 /**
  * Converts a file style record into the model style.
- *
- * Only what the library kept is read here; the parts it refuses are recovered
- * from the raw XML by `mergeStyleExtras`, so a fill read here is a flat one and
- * a border edge is thin or medium.
  *
  * @param source Style record.
  * @returns The model style, or `undefined` when nothing is set.
@@ -418,6 +469,14 @@ function styleFromXlsx(source: XlsxCellStyle | undefined): CellStyleModel | unde
   return Object.keys(style).length === 0 ? undefined : style;
 }
 
+/** Formats a property date value cleanly as ISO-8601 when given a `Date`. */
+function formatPropDate(value: Date | string): string | undefined {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  }
+  return value === '' ? undefined : value;
+}
+
 /**
  * Extracts document properties.
  *
@@ -429,12 +488,21 @@ function documentProps(workbook: XlsxWorkbook): DocumentPropsModel {
   const props: DocumentPropsModel = {};
   if (source.Title !== undefined) props.title = source.Title;
   if (source.Subject !== undefined) props.subject = source.Subject;
-  if (source.Creator !== undefined) props.creator = source.Creator;
-  if (source.LastModifiedBy !== undefined) props.lastModifiedBy = source.LastModifiedBy;
+  const creator = source.Creator ?? source.Author;
+  if (creator !== undefined) props.creator = creator;
+  const lastModifiedBy = source.LastModifiedBy ?? source.LastAuthor;
+  if (lastModifiedBy !== undefined) props.lastModifiedBy = lastModifiedBy;
   if (source.Keywords !== undefined) props.keywords = source.Keywords;
-  if (source.Description !== undefined) props.description = source.Description;
-  if (source.CreatedDate !== undefined) props.created = String(source.CreatedDate);
-  if (source.ModifiedDate !== undefined) props.modified = String(source.ModifiedDate);
+  const description = source.Description ?? source.Comments;
+  if (description !== undefined) props.description = description;
+  if (source.CreatedDate !== undefined) {
+    const created = formatPropDate(source.CreatedDate);
+    if (created !== undefined) props.created = created;
+  }
+  if (source.ModifiedDate !== undefined) {
+    const modified = formatPropDate(source.ModifiedDate);
+    if (modified !== undefined) props.modified = modified;
+  }
   return props;
 }
 
@@ -462,9 +530,3 @@ function emptySheet(): SheetModel {
     defaultRowHeight: 15,
   };
 }
-
-/** Re-exported so callers can format a range without importing the model. */
-export type { CellRange };
-
-/** Exposed for the differential harness, which compares serials against Excel. */
-export { serialToParts };

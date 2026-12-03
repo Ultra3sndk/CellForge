@@ -32,6 +32,7 @@ export interface MenuCopy {
   saveAs: string;
   importCsv: string;
   exportCsv: string;
+  pageSetupPdf: string;
   closeWindow: string;
   quit: string;
   edit: string;
@@ -44,6 +45,16 @@ export interface MenuCopy {
   selectAll: string;
   insert: string;
   insertChart: string;
+  insertTable: string;
+  insertPivot: string;
+  insertComment: string;
+  insertDrawing: string;
+  data: string;
+  manageQueries: string;
+  manageExternalLinks: string;
+  tools: string;
+  goalSeek: string;
+  solver: string;
   view: string;
   reload: string;
   developerTools: string;
@@ -67,6 +78,7 @@ const FRENCH: MenuCopy = {
   saveAs: 'Enregistrer sous…',
   importCsv: 'Importer un CSV…',
   exportCsv: 'Exporter en CSV…',
+  pageSetupPdf: 'Mise en page et PDF…',
   closeWindow: 'Fermer la fenêtre',
   quit: 'Quitter',
   edit: 'Édition',
@@ -79,6 +91,16 @@ const FRENCH: MenuCopy = {
   selectAll: 'Tout sélectionner',
   insert: 'Insertion',
   insertChart: 'Graphique…',
+  insertTable: 'Tableau structuré…',
+  insertPivot: 'Tableau croisé dynamique…',
+  insertComment: 'Note de cellule…',
+  insertDrawing: 'Forme ou image…',
+  data: 'Données',
+  manageQueries: 'Requêtes d’import…',
+  manageExternalLinks: 'Liaisons externes…',
+  tools: 'Outils',
+  goalSeek: 'Valeur cible…',
+  solver: 'Solveur…',
   view: 'Affichage',
   reload: 'Recharger',
   developerTools: 'Outils de développement',
@@ -102,6 +124,7 @@ const ENGLISH: MenuCopy = {
   saveAs: 'Save as…',
   importCsv: 'Import a CSV…',
   exportCsv: 'Export as CSV…',
+  pageSetupPdf: 'Page setup & PDF…',
   closeWindow: 'Close window',
   quit: 'Quit',
   edit: 'Edit',
@@ -114,6 +137,16 @@ const ENGLISH: MenuCopy = {
   selectAll: 'Select all',
   insert: 'Insert',
   insertChart: 'Chart…',
+  insertTable: 'Structured table…',
+  insertPivot: 'Pivot table…',
+  insertComment: 'Cell note…',
+  insertDrawing: 'Shape or image…',
+  data: 'Data',
+  manageQueries: 'Import queries…',
+  manageExternalLinks: 'External links…',
+  tools: 'Tools',
+  goalSeek: 'Goal Seek…',
+  solver: 'Solver…',
   view: 'View',
   reload: 'Reload',
   developerTools: 'Developer tools',
@@ -216,6 +249,8 @@ export function applicationMenu(
         { label: copy.importCsv, click: () => send({ command: 'import-csv' }) },
         { label: copy.exportCsv, click: () => send({ command: 'export-csv' }) },
         { type: 'separator' },
+        { label: copy.pageSetupPdf, accelerator: 'CmdOrCtrl+P', click: () => send({ command: 'page-setup-pdf' }) },
+        { type: 'separator' },
         isMac ? { role: 'close', label: copy.closeWindow } : { role: 'quit', label: copy.quit },
       ],
     },
@@ -237,6 +272,25 @@ export function applicationMenu(
       label: copy.insert,
       submenu: [
         { label: copy.insertChart, accelerator: 'CmdOrCtrl+Shift+G', click: () => send({ command: 'insert-chart' }) },
+        { label: copy.insertTable, accelerator: 'CmdOrCtrl+T', click: () => send({ command: 'insert-table' }) },
+        { label: copy.insertPivot, click: () => send({ command: 'insert-pivot' }) },
+        { type: 'separator' },
+        { label: copy.insertComment, click: () => send({ command: 'insert-comment' }) },
+        { label: copy.insertDrawing, click: () => send({ command: 'insert-drawing' }) },
+      ],
+    },
+    {
+      label: copy.data,
+      submenu: [
+        { label: copy.manageQueries, click: () => send({ command: 'manage-queries' }) },
+        { label: copy.manageExternalLinks, click: () => send({ command: 'manage-external-links' }) },
+      ],
+    },
+    {
+      label: copy.tools,
+      submenu: [
+        { label: copy.goalSeek, click: () => send({ command: 'goal-seek' }) },
+        { label: copy.solver, click: () => send({ command: 'solver' }) },
       ],
     },
     {
@@ -255,7 +309,7 @@ export function applicationMenu(
     {
       label: copy.window,
       submenu: [
-        { role: 'minimize', label: copy.zoomOut },
+        { role: 'minimize', label: copy.minimize },
         { role: 'zoom', label: copy.zoom },
         { type: 'separator' },
         { role: 'front', label: copy.bringAllToFront },

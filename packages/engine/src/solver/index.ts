@@ -33,6 +33,7 @@ export {
   expandReference,
   goalSeekWorkbook,
   solveWorkbook,
+  type CellAddress,
   type SolverConstraintReport,
   type SolverConstraintSpec,
   type SolverModel,

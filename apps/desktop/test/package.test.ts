@@ -69,4 +69,13 @@ describe('the version the application states', () => {
   it('is the same one the package declares', () => {
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+/);
   });
+
+  it('audits and ships THIRD-PARTY-NOTICES.txt with Apache-2.0 and MIT attributions', () => {
+    expect(read('scripts/build.mjs')).toContain('generateThirdPartyNotices');
+    expect(read('scripts/package.mjs')).toContain('dist/THIRD-PARTY-NOTICES.txt');
+    const noticesScript = read('scripts/generate-notices.mjs');
+    expect(noticesScript).toContain('@univerjs/core');
+    expect(noticesScript).toContain('xlsx-format');
+    expect(noticesScript).toContain('fflate');
+  });
 });

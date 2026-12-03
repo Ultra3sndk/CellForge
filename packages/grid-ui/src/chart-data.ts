@@ -3,8 +3,12 @@
  */
 
 import {
+  formatRangeA1,
+  normalizeRange,
   parseRange,
+  quoteSheetName,
   toCellKey,
+  type CellRange,
   type ChartModel,
   type ChartSeriesModel,
   type SheetModel,
@@ -63,7 +67,108 @@ function resolveSeries(
 }
 
 function looksLikeReference(text: string): boolean {
-  return /[!$]/.test(text) || /^'?[^']+'?!?[A-Za-z]+\d/.test(text) || /^[A-Za-z]+\d/.test(text);
+  const trimmed = text.replace(/^=/, '').trim();
+  if (trimmed === '' || !/[!$:]/.test(trimmed)) return false;
+  const bang = trimmed.lastIndexOf('!');
+  const a1 = (bang >= 0 ? trimmed.slice(bang + 1) : trimmed).replace(/\$/g, '');
+  return parseRange(a1) !== undefined;
+}
+
+/**
+ * Parses an A1 range that may carry a leading `=`, `$` anchors, or a sheet prefix.
+ *
+ * @param input User-entered or formula-encoded range.
+ * @returns The parsed range and optional unquoted sheet name, or `undefined`.
+ */
+export function parseChartRange(
+  input: string,
+): { sheetName?: string; range: CellRange } | undefined {
+  const cleaned = input.replace(/^=/, '').trim();
+  if (cleaned === '') return undefined;
+  const bang = cleaned.lastIndexOf('!');
+  let sheetName: string | undefined;
+  let a1 = cleaned;
+  if (bang >= 0) {
+    sheetName = cleaned.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
+    a1 = cleaned.slice(bang + 1);
+  }
+  const range = parseRange(a1.replace(/\$/g, ''));
+  if (range === undefined) return undefined;
+  return sheetName === undefined ? { range } : { sheetName, range };
+}
+
+/**
+ * Reconstructs the bounding A1 data range covering a chart's categories, series,
+ * and header row, suitable for prefilling the edit dialog.
+ *
+ * @param workbook Owning workbook.
+ * @param fallback Sheet the chart sits on.
+ * @param chart Chart being edited.
+ * @returns A range string (sheet-qualified only when pointing at another sheet).
+ */
+export function chartDataRangeA1(
+  workbook: WorkbookModel,
+  fallback: SheetModel,
+  chart: ChartModel,
+): string {
+  let minRow = Number.POSITIVE_INFINITY;
+  let maxRow = -1;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxCol = -1;
+  let sheetName: string | undefined;
+  let sourceSheet: SheetModel | undefined;
+  const valueColumns: { col: number; title: string }[] = [];
+
+  const include = (formula: string | undefined): CellRange | undefined => {
+    if (formula === undefined || formula === '') return undefined;
+    const parsed = parseChartRange(formula);
+    if (parsed === undefined) return undefined;
+    const normalized = normalizeRange(parsed.range);
+    minRow = Math.min(minRow, normalized.start.row);
+    maxRow = Math.max(maxRow, normalized.end.row);
+    minCol = Math.min(minCol, normalized.start.col);
+    maxCol = Math.max(maxCol, normalized.end.col);
+    if (parsed.sheetName !== undefined && sheetName === undefined) {
+      sheetName = parsed.sheetName;
+      const lower = parsed.sheetName.toLowerCase();
+      sourceSheet = workbook.sheets.find((entry) => entry.name.toLowerCase() === lower);
+    }
+    return normalized;
+  };
+
+  for (const series of chart.series) {
+    include(series.categories);
+    include(series.xValues);
+    const values = include(series.values);
+    include(series.sizes);
+    if (series.title !== undefined && series.title !== '') {
+      if (looksLikeReference(series.title)) {
+        include(series.title);
+      } else if (values !== undefined) {
+        valueColumns.push({ col: values.start.col, title: series.title });
+      }
+    }
+  }
+
+  if (maxRow < 0 || maxCol < 0) return chart.series[0]?.values ?? '';
+
+  const targetSheet = sourceSheet ?? fallback;
+  if (minRow > 0 && valueColumns.length > 0) {
+    const hasHeaderRow = valueColumns.some((entry) => {
+      const header = targetSheet.cells.get(toCellKey({ row: minRow - 1, col: entry.col }));
+      return header?.t === 's' && header.v === entry.title;
+    });
+    if (hasHeaderRow) minRow -= 1;
+  }
+
+  const combined = formatRangeA1({
+    start: { row: minRow, col: minCol },
+    end: { row: maxRow, col: maxCol },
+  });
+  if (sheetName !== undefined && sheetName.toLowerCase() !== fallback.name.toLowerCase()) {
+    return `${quoteSheetName(sheetName)}!${combined}`;
+  }
+  return combined;
 }
 
 function textValues(workbook: WorkbookModel, fallback: SheetModel, formula: string): string[] {
@@ -92,15 +197,15 @@ function cellsOf(workbook: WorkbookModel, fallback: SheetModel, formula: string)
   return cells;
 }
 
-function parseFormulaRange(workbook: WorkbookModel, fallback: SheetModel, formula: string) {
-  const cleaned = formula.replace(/^=/, '').trim();
-  const bang = cleaned.lastIndexOf('!');
-  let sheet = fallback;
-  let a1 = cleaned;
-  if (bang >= 0) {
-    const rawName = cleaned.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
-    sheet = workbook.sheets.find((entry) => entry.name === rawName) ?? fallback;
-    a1 = cleaned.slice(bang + 1);
-  }
-  return { sheet, range: parseRange(a1.replace(/\$/g, '')) };
+function parseFormulaRange(
+  workbook: WorkbookModel,
+  fallback: SheetModel,
+  formula: string,
+): { sheet: SheetModel | undefined; range: CellRange | undefined } {
+  const parsed = parseChartRange(formula);
+  if (parsed === undefined) return { sheet: undefined, range: undefined };
+  if (parsed.sheetName === undefined) return { sheet: fallback, range: parsed.range };
+  const lower = parsed.sheetName.toLowerCase();
+  const sheet = workbook.sheets.find((entry) => entry.name.toLowerCase() === lower);
+  return { sheet, range: parsed.range };
 }

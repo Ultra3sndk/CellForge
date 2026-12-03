@@ -18,13 +18,14 @@ import {
   createChart,
   createEmptyWorkbook,
   defaultView3D,
-  parseRange,
   supportsView3D,
   type ChartModel,
+  type ChartType,
   type WorkbookModel,
 } from '@cellforge/model';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
+import { chartDataRangeA1, parseChartRange } from './chart-data.js';
 import { ChartDialog, type ChartDialogDraft } from './ChartDialog.js';
 import { ChartLayer } from './ChartLayer.js';
 import { editsDocument } from './commands.js';
@@ -56,7 +57,7 @@ export interface SelectionSummary {
 /** Imperative surface the application shell drives the grid through. */
 export interface GridHandle {
   /** Replaces the displayed document with a model. */
-  loadWorkbook(model: WorkbookModel): void;
+  loadWorkbook(model: WorkbookModel, options?: { dirty?: boolean }): void;
   /**
    * Reads the current document back into a model.
    *
@@ -101,10 +102,36 @@ export interface CellForgeGridProps {
   onSelectionChange(summary: SelectionSummary | undefined): void;
   /** Called on the first edit after a load or a save. */
   onDirtyChange(dirty: boolean): void;
+  /** Called on every edit, including edits after the document is already dirty. */
+  onDocumentEdit?(): void;
 }
 
 /** Number of cells above which the status bar stops aggregating. */
 const SELECTION_AGGREGATE_LIMIT = 200_000;
+
+/** Commands that switch which sheet tab is visible. */
+const SHEET_SWITCH_COMMANDS = new Set([
+  'sheet.operation.set-worksheet-active',
+  'sheet.command.set-worksheet-activate',
+]);
+
+/** Pending timer handle for `reassertClipboard`, cancelled on next copy or unmount. */
+let reassertClipboardTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearReassertClipboardTimer(): void {
+  if (reassertClipboardTimer !== undefined) {
+    clearTimeout(reassertClipboardTimer);
+    reassertClipboardTimer = undefined;
+  }
+}
+
+/** Reports whether two chart kinds share the same series layout (categories vs X/Y vs bubbles). */
+function sameSeriesLayout(before: ChartType | undefined, after: ChartType): boolean {
+  if (before === undefined) return false;
+  const family = (kind: ChartType): 'scatter' | 'bubble' | 'category' =>
+    kind === 'scatter' ? 'scatter' : kind === 'bubble' ? 'bubble' : 'category';
+  return family(before) === family(after);
+}
 
 /**
  * Renders the spreadsheet grid.
@@ -121,12 +148,13 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
   const propsRef = useRef(props);
   propsRef.current = props;
   const copy = useMemo(() => copyFor(props.locale), [props.locale]);
-  const [chartTick, setChartTick] = useState(0);
+  const [, setChartTick] = useState(0);
   const [dialog, setDialog] = useState<
     { mode: 'insert' | 'edit'; chart?: ChartModel; range: string } | undefined
   >(undefined);
 
   const markDirty = useCallback((): void => {
+    propsRef.current.onDocumentEdit?.();
     if (dirtyRef.current) return;
     dirtyRef.current = true;
     propsRef.current.onDirtyChange(true);
@@ -136,116 +164,152 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     setChartTick((tick) => tick + 1);
   }, []);
 
+  const syncModel = useCallback((): WorkbookModel | undefined => {
+    const book = apiRef.current?.getActiveWorkbook();
+    const snapshot = book?.save();
+    if (snapshot === undefined) return undefined;
+    const activeSheetId = book?.getActiveSheet()?.getSheetId();
+    // A snapshot does not say what a dynamic array formula spilled into; the
+    // worksheet does. Each is handed over so `=SEQUENCE(3)` is read back as a
+    // spill, not as a formula that happens to show its first value.
+    const spillSources = new Map<string, SpillSource>();
+    for (const sheet of book?.getSheets() ?? []) spillSources.set(sheet.getSheetId(), sheet.getSheet());
+    const model = fromUniverWorkbook(snapshot, {
+      ...(modelRef.current === undefined ? {} : { previous: modelRef.current }),
+      ...(activeSheetId === undefined ? {} : { activeSheetId }),
+      spillSources,
+    });
+    modelRef.current = model;
+    return model;
+  }, []);
+
   const activeSheetModel = (): WorkbookModel['sheets'][number] | undefined => {
-    const model = modelRef.current;
+    let model = modelRef.current;
     if (model === undefined) return undefined;
     const activeId = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
     if (activeId !== undefined) {
       const match = model.sheets.find((sheet) => sheet.id === activeId);
       if (match !== undefined) return match;
+      const synced = syncModel();
+      if (synced !== undefined) {
+        model = synced;
+        const syncedMatch = model.sheets.find((sheet) => sheet.id === activeId);
+        if (syncedMatch !== undefined) return syncedMatch;
+      }
     }
     return model.sheets[model.activeSheet] ?? model.sheets[0];
   };
 
-  /** Mounts a fresh Univer instance holding the given document. */
-  const mount = useCallback((model: WorkbookModel) => {
-    const container = containerRef.current;
-    if (container === undefined || container === null) return;
-    disposerRef.current?.();
-    container.replaceChildren();
-
-    const locale = propsRef.current.locale === 'en' ? LocaleType.EN_US : LocaleType.FR_FR;
-    const { univer, univerAPI } = createUniver({
-      locale,
-      locales: {
-        [LocaleType.FR_FR]: mergeLocales(PresetSheetsCoreFrFR),
-        [LocaleType.EN_US]: mergeLocales(PresetSheetsCoreEnUS),
-      },
-      presets: [
-        UniverSheetsCorePreset({
-          container,
-          toolbar: true,
-          formulaBar: true,
-          footer: { sheetBar: true, statisticBar: true, zoomSlider: true },
-        }),
-      ],
-    });
-
-    apiRef.current = univerAPI;
-    modelRef.current = model;
-    dirtyRef.current = false;
-    refreshCharts();
-
-    univerAPI.createWorkbook(toUniverWorkbook(model, { locale, appVersion: propsRef.current.appVersion }));
-
-    // The document says which sheet it opens on, and the snapshot a workbook is
-    // created from has no field for it: without this, a file whose active tab is
-    // the third comes back showing the first, and the next save records that. The
-    // command that shows a sheet is one the document does not count as an edit,
-    // so this leaves the document clean.
-    const opened = univerAPI.getActiveWorkbook();
-    const active = model.sheets[model.activeSheet];
-    const activeSheet = active === undefined ? undefined : opened?.getSheetBySheetId(active.id);
-    if (opened !== undefined && opened !== null && activeSheet !== undefined && activeSheet !== null) {
-      opened.setActiveSheet(activeSheet);
-    }
-
-    // The grid reports a selection only once the user touches it, which would
-    // leave the reference box and the status bar empty until the first click.
-    // The selection it starts with is published here instead.
-    const initial = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSelection()?.getActiveRange();
+  const publishSelection = useCallback((api: FUniver | undefined): void => {
+    if (api === undefined) return;
+    const initial = api.getActiveWorkbook()?.getActiveSheet()?.getSelection()?.getActiveRange();
     if (initial !== undefined && initial !== null) {
-      propsRef.current.onSelectionChange(summarize(univerAPI, [initial.getRange()]));
+      propsRef.current.onSelectionChange(summarize(api, [initial.getRange()]));
     }
+  }, []);
 
-    const subscriptions = [
-      // Not every executed command is an edit: moving the selection, scrolling,
-      // and showing another sheet are not, and counting them would mark a
-      // document as modified as soon as it is clicked. See `commands.ts`.
-      univerAPI.getActiveWorkbook()?.onCommandExecuted((command) => {
-        if (editsDocument(command.id)) {
-          // Cell edits refresh the chart paints so series track the sheet.
-          refreshCharts();
-        }
-        if (dirtyRef.current || !editsDocument(command.id)) return;
-        dirtyRef.current = true;
-        propsRef.current.onDirtyChange(true);
-      }),
-      univerAPI.getActiveWorkbook()?.onSelectionChange((selections) => {
-        propsRef.current.onSelectionChange(summarize(univerAPI, selections));
-      }),
-    ];
+  /** Mounts a fresh Univer instance holding the given document. */
+  const mount = useCallback(
+    (model: WorkbookModel, options: { dirty?: boolean; publishSelection?: boolean } = {}) => {
+      const container = containerRef.current;
+      if (container === undefined || container === null) return;
+      disposerRef.current?.();
+      container.replaceChildren();
 
-    disposerRef.current = () => {
-      for (const subscription of subscriptions) subscription?.dispose();
-      univer.dispose();
-    };
-  }, [refreshCharts]);
+      const locale = propsRef.current.locale === 'en' ? LocaleType.EN_US : LocaleType.FR_FR;
+      const { univer, univerAPI } = createUniver({
+        locale,
+        locales: {
+          [LocaleType.FR_FR]: mergeLocales(PresetSheetsCoreFrFR),
+          [LocaleType.EN_US]: mergeLocales(PresetSheetsCoreEnUS),
+        },
+        presets: [
+          UniverSheetsCorePreset({
+            container,
+            toolbar: true,
+            formulaBar: false,
+            footer: { sheetBar: true, statisticBar: true, zoomSlider: true },
+          }),
+        ],
+      });
+
+      apiRef.current = univerAPI;
+      modelRef.current = model;
+      dirtyRef.current = options.dirty === true;
+      refreshCharts();
+
+      univerAPI.createWorkbook(toUniverWorkbook(model, { locale, appVersion: propsRef.current.appVersion }));
+
+      // The document says which sheet it opens on, and the snapshot a workbook is
+      // created from has no field for it: without this, a file whose active tab is
+      // the third comes back showing the first, and the next save records that. The
+      // command that shows a sheet is one the document does not count as an edit,
+      // so this leaves the document clean.
+      const opened = univerAPI.getActiveWorkbook();
+      const active = model.sheets[model.activeSheet];
+      const activeSheet = active === undefined ? undefined : opened?.getSheetBySheetId(active.id);
+      if (opened !== undefined && opened !== null && activeSheet !== undefined && activeSheet !== null) {
+        opened.setActiveSheet(activeSheet);
+      }
+
+      if (options.publishSelection !== false) {
+        publishSelection(univerAPI);
+      }
+
+      const subscriptions = [
+        // Not every executed command is an edit: moving the selection, scrolling,
+        // and showing another sheet are not, and counting them would mark a
+        // document as modified as soon as it is clicked. See `commands.ts`.
+        univerAPI.getActiveWorkbook()?.onCommandExecuted((command) => {
+          const isEdit = editsDocument(command.id);
+          if (isEdit) {
+            const hasCharts = modelRef.current?.sheets.some((entry) => (entry.charts?.length ?? 0) > 0) === true;
+            const currentId = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
+            const unknownSheet =
+              currentId !== undefined &&
+              modelRef.current !== undefined &&
+              !modelRef.current.sheets.some((entry) => entry.id === currentId);
+            if (hasCharts || unknownSheet) {
+              syncModel();
+              refreshCharts();
+            }
+            markDirty();
+            return;
+          }
+          if (SHEET_SWITCH_COMMANDS.has(command.id)) {
+            const currentId = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
+            if (
+              currentId !== undefined &&
+              modelRef.current !== undefined &&
+              !modelRef.current.sheets.some((entry) => entry.id === currentId)
+            ) {
+              syncModel();
+            }
+            refreshCharts();
+          }
+        }),
+        univerAPI.getActiveWorkbook()?.onSelectionChange((selections) => {
+          propsRef.current.onSelectionChange(summarize(univerAPI, selections));
+        }),
+      ];
+
+      disposerRef.current = () => {
+        for (const subscription of subscriptions) subscription?.dispose();
+        univer.dispose();
+      };
+    },
+    [markDirty, publishSelection, refreshCharts, syncModel],
+  );
 
   useEffect(() => {
     const model = modelRef.current ?? createEmptyWorkbook({ firstSheetName: copyFor(propsRef.current.locale).defaultSheetName });
-    mount(model);
-    propsRef.current.onReady({
-      loadWorkbook(next) {
-        mount(next);
+    mount(model, { publishSelection: false });
+    const handle: GridHandle = {
+      loadWorkbook(next, options) {
+        mount(next, { ...(options?.dirty === undefined ? {} : { dirty: options.dirty }), publishSelection: true });
       },
       readWorkbook() {
-        const book = apiRef.current?.getActiveWorkbook();
-        const snapshot = book?.save();
-        if (snapshot === undefined) return undefined;
-        const activeSheetId = book?.getActiveSheet()?.getSheetId();
-        // A snapshot does not say what a dynamic array formula spilled into; the
-        // worksheet does. Each is handed over so `=SEQUENCE(3)` is read back as a
-        // spill, not as a formula that happens to show its first value.
-        const spillSources = new Map<string, SpillSource>();
-        for (const sheet of book?.getSheets() ?? []) spillSources.set(sheet.getSheetId(), sheet.getSheet());
-        const model = fromUniverWorkbook(snapshot, {
-          ...(modelRef.current === undefined ? {} : { previous: modelRef.current }),
-          ...(activeSheetId === undefined ? {} : { activeSheetId }),
-          spillSources,
-        });
-        modelRef.current = model;
-        return model;
+        return syncModel();
       },
       markSaved() {
         dirtyRef.current = false;
@@ -257,8 +321,11 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         const formula = /^=/.test(text) ? text.slice(1) : undefined;
         if (formula === undefined) range.setValue(text);
         else range.setValue({ f: `=${formula}` });
-        dirtyRef.current = true;
-        propsRef.current.onDirtyChange(true);
+        if (modelRef.current?.sheets.some((entry) => (entry.charts?.length ?? 0) > 0) === true) {
+          syncModel();
+          refreshCharts();
+        }
+        markDirty();
       },
       getActiveCellText() {
         const range = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getActiveRange();
@@ -270,9 +337,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         return value === null || value === undefined ? '' : String(value);
       },
       findNext(query, options, from) {
-        const model = this.readWorkbook();
-        if (model === undefined) return undefined;
-        const found = searchDocument(model, query, options ?? {}, from);
+        const current = this.readWorkbook();
+        if (current === undefined) return undefined;
+        const found = searchDocument(current, query, options ?? {}, from);
         if (found === undefined) return undefined;
         // Selecting the match is the whole point of the search: a match the user
         // cannot see is a message, not a result. Univer is asked to switch sheets
@@ -301,19 +368,22 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       insertChart() {
         const range = apiRef.current?.getActiveWorkbook()?.getActiveSheet()?.getActiveRange();
         const a1 = range === undefined || range === null ? '' : range.getA1Notation();
-        if (a1 === '' || !a1.includes(':')) {
-          // A single cell is almost never a useful chart range; ask for a real one.
-          setDialog({ mode: 'insert', range: a1 });
-          return;
-        }
         setDialog({ mode: 'insert', range: a1 });
       },
-    });
+    };
+    // Publish the handle before the initial selection so the shell's formula
+    // bar can immediately read the active cell text on first mount.
+    propsRef.current.onReady(handle);
+    if (modelRef.current === model) {
+      publishSelection(apiRef.current);
+    }
     return () => {
+      clearReassertClipboardTimer();
       disposerRef.current?.();
       disposerRef.current = undefined;
+      apiRef.current = undefined;
     };
-  }, [mount]);
+  }, [markDirty, mount, publishSelection, refreshCharts, syncModel]);
 
   /** Reports whether a clipboard event belongs to the grid rather than another field. */
   const ownsEvent = useCallback((event: Event): boolean => {
@@ -332,9 +402,11 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     const onCopy = (event: ClipboardEvent, cut: boolean): void => {
       const book = apiRef.current?.getActiveWorkbook();
       if (book === undefined || book === null || !ownsEvent(event) || book.isCellEditing()) return;
-      const values = book.getActiveSheet()?.getActiveRange()?.getValues();
+      const activeRange = book.getActiveSheet()?.getActiveRange();
+      const values = activeRange?.getValues();
       if (values === undefined || values === null || values.length === 0) return;
       const rows = clipboardValues(values);
+      const formulas = activeRange?.getFormulas();
 
       event.preventDefault();
       // The grid library listens for the same events on the same node, and its
@@ -342,7 +414,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       // this one.
       event.stopImmediatePropagation();
       const text = serializeClipboardText(rows);
-      const html = serializeClipboardHtml(rows);
+      const html = serializeClipboardHtml(rows, formulas);
       event.clipboardData?.setData('text/plain', text);
       event.clipboardData?.setData('text/html', html);
       // The library also writes the clipboard through the asynchronous API, from
@@ -350,7 +422,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       // set here, so it is re-asserted once the current task is over.
       reassertClipboard(text, html);
       if (cut) {
-        book.getActiveSheet()?.getActiveRange()?.clearContent();
+        activeRange?.clearContent();
         markDirty();
       }
     };
@@ -365,17 +437,23 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       });
       if (table === undefined || table.length === 0) return;
 
+      const width = table.reduce((max, row) => Math.max(max, row.length), 0);
+      if (width === 0) return;
+
       const worksheet = book.getActiveSheet();
       const active = worksheet?.getActiveRange();
       if (worksheet === undefined || worksheet === null || active === undefined || active === null) return;
 
+      const origin = active.getRange();
+      const pasteRows = Math.min(table.length, Math.max(0, worksheet.getMaxRows() - origin.startRow));
+      const pasteCols = Math.min(width, Math.max(0, worksheet.getMaxColumns() - origin.startColumn));
+      if (pasteRows === 0 || pasteCols === 0) return;
+
       event.preventDefault();
       event.stopImmediatePropagation();
-      const origin = active.getRange();
-      const width = Math.max(...table.map((row) => row.length));
-      worksheet.getRange(origin.startRow, origin.startColumn, table.length, width).setValues(
-        table.map((row) =>
-          Array.from({ length: width }, (_unused, column): ICellData => {
+      worksheet.getRange(origin.startRow, origin.startColumn, pasteRows, pasteCols).setValues(
+        table.slice(0, pasteRows).map((row) =>
+          Array.from({ length: pasteCols }, (_unused, column): ICellData => {
             const cell = row[column];
             if (cell === undefined || cell.value === null || cell.value === undefined) {
               // A cell the source left empty clears the one it lands on.
@@ -385,6 +463,8 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
             // A string must say so: the grid would otherwise try to read it as a
             // number and turn a pasted label into an error.
             if (typeof cell.value === 'string') data.t = CellValueType.STRING;
+            else if (typeof cell.value === 'boolean') data.t = CellValueType.BOOLEAN;
+            else if (typeof cell.value === 'number') data.t = CellValueType.NUMBER;
             if (cell.formula !== undefined) data.f = cell.formula;
             return data;
           }),
@@ -431,14 +511,22 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
   const sheet = activeSheetModel();
 
   const submitDialog = (draft: ChartDialogDraft): void => {
-    const model = modelRef.current;
+    const model = syncModel() ?? modelRef.current;
     const target = activeSheetModel();
     if (model === undefined || target === undefined) {
       setDialog(undefined);
       return;
     }
-    const range = parseRange(draft.dataRange);
-    if (range === undefined) {
+    const parsed = parseChartRange(draft.dataRange);
+    if (parsed === undefined) {
+      setDialog(undefined);
+      return;
+    }
+    const sourceSheet =
+      parsed.sheetName === undefined
+        ? target
+        : model.sheets.find((entry) => entry.name.toLowerCase() === parsed.sheetName!.toLowerCase());
+    if (sourceSheet === undefined) {
       setDialog(undefined);
       return;
     }
@@ -447,17 +535,25 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         setDialog(undefined);
         return;
       }
+      const rangeUnchanged = draft.dataRange.trim() === dialog.range.trim();
+      const series =
+        rangeUnchanged && sameSeriesLayout(dialog.chart.type, draft.type)
+          ? dialog.chart.series.map((entry) => ({ ...entry }))
+          : createChart(sourceSheet, { type: draft.type, dataRange: parsed.range }).series;
       const next: ChartModel = {
         ...dialog.chart,
         type: draft.type,
         showLegend: draft.showLegend,
         legendPosition: draft.legendPosition,
-        series: createChart(target, { type: draft.type, dataRange: range }).series,
+        series,
         editable: true,
       };
       // Keep the camera the user (or the file) set; only a fresh 3D toggle gets the default.
       delete next.view3D;
       delete next.radarFilled;
+      delete next.grouping;
+      delete next.showDataLabels;
+      delete next.trendline;
       if (draft.view3D && supportsView3D(draft.type)) {
         next.view3D =
           dialog.chart.view3D !== undefined && dialog.chart.type === draft.type
@@ -465,21 +561,41 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
             : defaultView3D(draft.type);
       }
       if (draft.type === 'radar' && draft.radarFilled) next.radarFilled = true;
+      if (draft.grouping !== 'clustered') next.grouping = draft.grouping;
+      if (draft.showDataLabels) next.showDataLabels = true;
+      if (draft.trendline) next.trendline = true;
       if (draft.title === '') delete next.title;
       else next.title = draft.title;
       target.charts = (target.charts ?? []).map((chart) => (chart.id === next.id ? next : chart));
     } else {
-      const chart = createChart(target, {
+      const chart = createChart(sourceSheet, {
         type: draft.type,
         ...(draft.title === '' ? {} : { title: draft.title }),
         showLegend: draft.showLegend,
         legendPosition: draft.legendPosition,
-        dataRange: range,
+        dataRange: parsed.range,
         view3D: draft.view3D,
         radarFilled: draft.radarFilled,
+        ...(draft.grouping === 'clustered' ? {} : { grouping: draft.grouping }),
+        ...(draft.showDataLabels ? { showDataLabels: true } : {}),
+        ...(draft.trendline ? { trendline: true } : {}),
       });
       target.charts = [...(target.charts ?? []), chart];
     }
+    markDirty();
+    refreshCharts();
+    setDialog(undefined);
+  };
+
+  const deleteEditingChart = (): void => {
+    const chartId = dialog?.mode === 'edit' ? dialog.chart?.id : undefined;
+    const target = activeSheetModel();
+    if (chartId === undefined || target === undefined) {
+      setDialog(undefined);
+      return;
+    }
+    const remaining = (target.charts ?? []).filter((entry) => entry.id !== chartId);
+    target.charts = remaining.length === 0 ? undefined : remaining;
     markDirty();
     refreshCharts();
     setDialog(undefined);
@@ -490,7 +606,6 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       <div className="cf-grid" ref={containerRef} />
       {workbook !== undefined && sheet !== undefined ? (
         <ChartLayer
-          key={chartTick}
           copy={copy}
           workbook={workbook}
           sheet={sheet}
@@ -500,7 +615,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
             refreshCharts();
           }}
           onEdit={(chart) => {
-            setDialog({ mode: 'edit', chart, range: chart.series[0]?.values ?? '' });
+            const latest = syncModel() ?? workbook;
+            const currentSheet = latest.sheets.find((entry) => entry.id === sheet.id) ?? sheet;
+            setDialog({ mode: 'edit', chart, range: chartDataRangeA1(latest, currentSheet, chart) });
           }}
         />
       ) : null}
@@ -511,6 +628,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
           initialRange={dialog.range}
           onCancel={() => setDialog(undefined)}
           onSubmit={submitDialog}
+          {...(dialog.mode === 'edit' && dialog.chart !== undefined ? { onDelete: deleteEditingChart } : {})}
         />
       )}
     </>
@@ -529,7 +647,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
  */
 function reassertClipboard(text: string, html: string): void {
   if (typeof ClipboardItem === 'undefined' || navigator.clipboard?.write === undefined) return;
-  setTimeout(() => {
+  clearReassertClipboardTimer();
+  reassertClipboardTimer = setTimeout(() => {
+    reassertClipboardTimer = undefined;
     void navigator.clipboard
       .write([
         new ClipboardItem({

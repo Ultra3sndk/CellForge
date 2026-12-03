@@ -233,9 +233,20 @@ export function ellipseSlicePath(
   start: number,
   end: number,
 ): string {
-  if (end - start < 0.001) return '';
+  const sweep = end - start;
+  if (sweep < 0.001) return '';
   const ry = radius * tilt;
-  const large = end - start > Math.PI ? 1 : 0;
+  if (sweep >= Math.PI * 2 - 0.001) {
+    const x1 = cx + Math.cos(start) * radius;
+    const y1 = cy + Math.sin(start) * ry;
+    const xMid = cx - Math.cos(start) * radius;
+    const yMid = cy - Math.sin(start) * ry;
+    return (
+      `M ${x1} ${y1} A ${radius} ${ry} 0 1 1 ${xMid} ${yMid} ` +
+      `A ${radius} ${ry} 0 1 1 ${x1} ${y1} Z`
+    );
+  }
+  const large = sweep > Math.PI ? 1 : 0;
   const x1 = cx + Math.cos(start) * radius;
   const y1 = cy + Math.sin(start) * ry;
   const x2 = cx + Math.cos(end) * radius;

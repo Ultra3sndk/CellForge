@@ -91,15 +91,56 @@ export function querySourceFor(location: string, overrides: Partial<QuerySourceM
  * @param root Parsed JSON.
  * @param path Path such as `data.items`, `results[0].rows` or `$.items`.
  * @returns The value found.
- * @throws QueryError when the path leads nowhere.
+ * @throws QueryError when the path is malformed or leads nowhere.
  */
 function followPath(root: unknown, path: string): unknown {
   const segments: (string | number)[] = [];
-  const text = path.trim().replace(/^\$\.?/, '');
-  const pattern = /([^.[\]]+)|\[(\d+)\]/g;
-  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-    segments.push(match[2] !== undefined ? Number(match[2]) : match[1]!);
+  let text = path.trim();
+  if (text.startsWith('$')) {
+    if (text === '$') return root;
+    if (text.startsWith('$.')) {
+      text = text.slice(2);
+      if (text === '' || text.startsWith('.') || text.startsWith('[')) {
+        throw new QueryError(`The JSON path "${path}" is not valid.`);
+      }
+    } else if (text.startsWith('$[')) {
+      text = text.slice(1);
+    } else {
+      throw new QueryError(`The JSON path "${path}" is not valid.`);
+    }
   }
+  if (text === '') return root;
+
+  let position = 0;
+  const indexPattern = /\[(\d+)\]/y;
+  const propertyPattern = /[^.[\]]+/y;
+  while (position < text.length) {
+    if (text[position] === '[') {
+      indexPattern.lastIndex = position;
+      const match = indexPattern.exec(text);
+      if (match === null) throw new QueryError(`The JSON path "${path}" is not valid.`);
+      segments.push(Number(match[1]));
+      position = indexPattern.lastIndex;
+    } else {
+      propertyPattern.lastIndex = position;
+      const match = propertyPattern.exec(text);
+      if (match === null) throw new QueryError(`The JSON path "${path}" is not valid.`);
+      segments.push(match[0]);
+      position = propertyPattern.lastIndex;
+    }
+
+    if (position < text.length) {
+      if (text[position] === '.') {
+        position += 1;
+        if (position >= text.length || text[position] === '.' || text[position] === '[') {
+          throw new QueryError(`The JSON path "${path}" is not valid.`);
+        }
+      } else if (text[position] !== '[') {
+        throw new QueryError(`The JSON path "${path}" is not valid.`);
+      }
+    }
+  }
+
   let current = root;
   for (const segment of segments) {
     if (typeof segment === 'number') {
@@ -361,31 +402,227 @@ export interface WebFetcherOptions {
   maxCharacters?: number;
   /** Milliseconds before giving up. */
   timeoutMs?: number;
+  /** Allow loopback, link-local, and private network hosts; `false` by default (SSRF protection). */
+  allowPrivateHosts?: boolean;
+  /** Maximum HTTP redirects to follow; `5` by default. */
+  maxRedirects?: number;
+}
+
+/** HTTP status codes that carry a `Location` redirect target. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/** Default maximum number of redirects followed by {@link createWebFetcher}. */
+const DEFAULT_MAX_REDIRECTS = 5;
+
+/**
+ * Parses a dotted IPv4 address (including defensive octal/hex/single-integer forms).
+ *
+ * @param host Lowercase hostname without brackets or trailing dot.
+ * @returns Four octets `0..255`, or `undefined` when not an IPv4 literal.
+ */
+function parseIpv4Octets(host: string): [number, number, number, number] | undefined {
+  const parts = host.split('.');
+  if (parts.length < 1 || parts.length > 4) return undefined;
+  const nums: number[] = [];
+  for (const part of parts) {
+    if (part === '') return undefined;
+    let value: number;
+    if (/^0x[0-9a-f]+$/i.test(part)) {
+      value = Number.parseInt(part.slice(2), 16);
+    } else if (/^0[0-7]+$/.test(part)) {
+      value = Number.parseInt(part, 8);
+    } else if (/^\d+$/.test(part)) {
+      value = Number.parseInt(part, 10);
+    } else {
+      return undefined;
+    }
+    if (!Number.isSafeInteger(value) || value < 0) return undefined;
+    nums.push(value);
+  }
+  const last = nums[nums.length - 1]!;
+  const maxLast = 256 ** (5 - nums.length) - 1;
+  if (last > maxLast) return undefined;
+  for (let i = 0; i < nums.length - 1; i += 1) {
+    if (nums[i]! > 255) return undefined;
+  }
+  let ip = last;
+  for (let i = 0; i < nums.length - 1; i += 1) {
+    ip += nums[i]! * 256 ** (3 - i);
+  }
+  return [(ip >>> 24) & 0xff, (ip >>> 16) & 0xff, (ip >>> 8) & 0xff, ip & 0xff];
+}
+
+/**
+ * Reports whether an IPv4 address belongs to a loopback, private, link-local,
+ * CGNAT, multicast or reserved range.
+ *
+ * @param a First octet.
+ * @param b Second octet.
+ * @param c Third octet.
+ * @param d Fourth octet.
+ * @returns `true` when the address is not publicly routable.
+ */
+function isPrivateIpv4(a: number, b: number, c: number, _d: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+  if (a === 192 && b === 168) return true; // RFC 1918
+  if (a === 192 && b === 0 && c === 0) return true; // IETF protocol assignments
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark testing
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+/**
+ * Parses an IPv6 literal (with optional `%zone` and embedded dotted IPv4 tail)
+ * into eight 16-bit groups.
+ *
+ * @param raw IPv6 literal without surrounding brackets.
+ * @returns Eight 16-bit numbers, or `undefined` if invalid.
+ */
+function parseIpv6Groups(raw: string): number[] | undefined {
+  const zoneIndex = raw.indexOf('%');
+  const address = (zoneIndex >= 0 ? raw.slice(0, zoneIndex) : raw).toLowerCase();
+  if (address === '') return undefined;
+
+  const doubleColon = address.indexOf('::');
+  if (doubleColon >= 0 && address.indexOf('::', doubleColon + 2) >= 0) return undefined;
+
+  const parseHalf = (segment: string, allowIpv4Tail: boolean): number[] | undefined => {
+    if (segment === '') return [];
+    const tokens = segment.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]!;
+      if (allowIpv4Tail && i === tokens.length - 1 && token.includes('.')) {
+        const octets = parseIpv4Octets(token);
+        if (octets === undefined) return undefined;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+        continue;
+      }
+      if (!/^[0-9a-f]{1,4}$/.test(token)) return undefined;
+      out.push(Number.parseInt(token, 16));
+    }
+    return out;
+  };
+
+  if (doubleColon < 0) {
+    const groups = parseHalf(address, true);
+    return groups !== undefined && groups.length === 8 ? groups : undefined;
+  }
+
+  const head = parseHalf(address.slice(0, doubleColon), false);
+  const tail = parseHalf(address.slice(doubleColon + 2), true);
+  if (head === undefined || tail === undefined) return undefined;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return undefined;
+  return [...head, ...Array.from({ length: missing }, () => 0), ...tail];
+}
+
+/**
+ * Reports whether an IPv6 address (eight 16-bit groups) is non-public.
+ *
+ * @param g Eight 16-bit groups.
+ * @returns `true` when loopback, unspecified, ULA, link-local, multicast or mapped private IPv4.
+ */
+function isPrivateIpv6(g: readonly number[]): boolean {
+  const allZeroPrefix = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+  // `::` (unspecified) and `::1` (loopback)
+  if (allZeroPrefix && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+  // IPv4-mapped `::ffff:0:0/96` and IPv4-compatible `::/96`
+  if (allZeroPrefix && (g[5] === 0xffff || g[5] === 0)) {
+    return isPrivateIpv4(g[6]! >>> 8, g[6]! & 0xff, g[7]! >>> 8, g[7]! & 0xff);
+  }
+  // NAT64 well-known prefix `64:ff9b::/96`
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    return isPrivateIpv4(g[6]! >>> 8, g[6]! & 0xff, g[7]! >>> 8, g[7]! & 0xff);
+  }
+  // Unique Local `fc00::/7`
+  if ((g[0]! & 0xfe00) === 0xfc00) return true;
+  // Link-local `fe80::/10` and deprecated site-local `fec0::/10`
+  if ((g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xffc0) === 0xfec0) return true;
+  // Multicast `ff00::/8`
+  if ((g[0]! & 0xff00) === 0xff00) return true;
+  return false;
+}
+
+/**
+ * Reports whether a URL hostname targets a local, loopback, link-local or private host.
+ *
+ * @param hostname `URL.hostname`.
+ * @returns `true` when the host must be blocked unless `allowPrivateHosts` is set.
+ */
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const bracketed = hostname.startsWith('[') && hostname.endsWith(']');
+  const bare = bracketed ? hostname.slice(1, -1) : hostname;
+  if (bracketed || bare.includes(':')) {
+    const groups = parseIpv6Groups(bare);
+    return groups === undefined ? true : isPrivateIpv6(groups);
+  }
+  const normalized = bare.toLowerCase().replace(/\.+$/, '');
+  if (normalized === '') return true;
+  if (
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    normalized === 'local' ||
+    normalized.endsWith('.local') ||
+    normalized === 'internal' ||
+    normalized.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const octets = parseIpv4Octets(normalized);
+  if (octets !== undefined) return isPrivateIpv4(octets[0], octets[1], octets[2], octets[3]);
+  return false;
+}
+
+/**
+ * Validates a target URL against the fetcher's scheme, credential and SSRF policy.
+ *
+ * @param raw URL or redirect `Location`.
+ * @param allowPrivateHosts Whether private/local hosts are allowed.
+ * @param base Base URL for relative redirect targets.
+ * @returns Validated URL.
+ */
+function validateWebAddress(raw: string, allowPrivateHosts: boolean, base?: URL): URL {
+  let address: URL;
+  try {
+    address = base === undefined ? new URL(raw) : new URL(raw, base);
+  } catch {
+    throw new Error('not a valid address');
+  }
+  if (address.protocol !== 'http:' && address.protocol !== 'https:') {
+    throw new Error('only http and https addresses can be fetched');
+  }
+  if (address.username !== '' || address.password !== '') {
+    throw new Error('an address with a user name or password is refused');
+  }
+  if (!allowPrivateHosts && isPrivateOrLocalHost(address.hostname)) {
+    throw new Error('private or local network addresses are refused');
+  }
+  return address;
 }
 
 /**
  * Builds the `fetchText` of a host from a `fetch`.
  *
- * Only `http:` and `https:` addresses without embedded credentials are fetched,
- * a non-success status is an error rather than a page of error text, and the
- * body is read in pieces so an oversized one is abandoned instead of loaded.
+ * Only public `http:` and `https:` addresses without embedded credentials are
+ * fetched by default, every redirect hop is revalidated against the same policy,
+ * cookies/credentials are omitted, a non-success status is an error rather than
+ * a page of error text, and the body is capped whether streamed or buffered.
  *
- * @param options The `fetch` to use, a size cap and a timeout.
+ * @param options The `fetch` to use, a size cap, a timeout, and SSRF policy.
  * @returns A function a {@link QueryHost} can use as `fetchText`.
  */
 export function createWebFetcher(options: WebFetcherOptions = {}): (url: string) => Promise<string> {
   const limit = options.maxCharacters ?? DEFAULT_MAX_WEB_CHARACTERS;
   const timeout = options.timeoutMs ?? DEFAULT_WEB_TIMEOUT_MS;
+  const allowPrivateHosts = options.allowPrivateHosts === true;
+  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 
   return async (url: string): Promise<string> => {
-    let address: URL;
-    try {
-      address = new URL(url);
-    } catch {
-      throw new Error('not a valid address');
-    }
-    if (address.protocol !== 'http:' && address.protocol !== 'https:') throw new Error('only http and https addresses can be fetched');
-    if (address.username !== '' || address.password !== '') throw new Error('an address with a user name or password is refused');
+    let current = validateWebAddress(url, allowPrivateHosts);
 
     const fetchFunction = options.fetch ?? globalThis.fetch;
     if (typeof fetchFunction !== 'function') throw new Error('no fetch is available');
@@ -393,10 +630,33 @@ export function createWebFetcher(options: WebFetcherOptions = {}): (url: string)
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const response = await fetchFunction(address.href, { signal: controller.signal, headers: { accept: 'text/csv, application/json, text/plain, */*' } });
+      let response: Response;
+      for (let redirects = 0; ; redirects += 1) {
+        response = await fetchFunction(current.href, {
+          signal: controller.signal,
+          redirect: 'manual',
+          credentials: 'omit',
+          headers: { accept: 'text/csv, application/json, text/plain, */*' },
+        });
+        if (!REDIRECT_STATUSES.has(response.status)) break;
+        const location = response.headers.get('location');
+        if (location === null || location.trim() === '') {
+          throw new Error(`the server answered ${response.status}`);
+        }
+        if (redirects >= maxRedirects) {
+          throw new Error('too many redirects');
+        }
+        await response.body?.cancel().catch(() => undefined);
+        current = validateWebAddress(location, allowPrivateHosts, current);
+      }
+
       if (!response.ok) throw new Error(`the server answered ${response.status}`);
       const body = response.body;
-      if (body === null) return await response.text();
+      if (body === null) {
+        const text = await response.text();
+        if (text.length > limit) throw new Error('the page is larger than the limit');
+        return text;
+      }
 
       const reader = body.getReader();
       const decoder = new TextDecoder('utf-8');
@@ -410,7 +670,9 @@ export function createWebFetcher(options: WebFetcherOptions = {}): (url: string)
           throw new Error('the page is larger than the limit');
         }
       }
-      return text + decoder.decode();
+      text += decoder.decode();
+      if (text.length > limit) throw new Error('the page is larger than the limit');
+      return text;
     } catch (error) {
       if (controller.signal.aborted) throw new Error('the request timed out');
       throw error;

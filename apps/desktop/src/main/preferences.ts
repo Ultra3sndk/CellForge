@@ -3,7 +3,8 @@
  *
  * The file lives in the Electron user-data directory and is written with the
  * same atomic replace as a workbook, so a crash while saving preferences cannot
- * corrupt them.
+ * corrupt them. Validation and serialized persistence live in
+ * `preferences-store.ts` so they remain testable without Electron.
  */
 
 import path from 'node:path';
@@ -11,36 +12,20 @@ import path from 'node:path';
 import { app } from 'electron';
 
 import type { RecentFile } from '../shared/ipc.cjs';
-import { isReadableFile, readFileBytes, writeFileAtomic } from './files.js';
+import {
+  boundsIntersectAnyDisplay,
+  createPreferencesStore,
+  parsePreferences,
+  type DisplayRect,
+  type Preferences,
+  type PreferencesStore,
+  type WindowBounds,
+} from './preferences-store.js';
 
-/** How many recent workbooks to remember. */
-const RECENT_LIMIT = 10;
+export { boundsIntersectAnyDisplay, createPreferencesStore, parsePreferences };
+export type { DisplayRect, Preferences, PreferencesStore, WindowBounds };
 
-/** Window geometry restored on the next launch. */
-export interface WindowBounds {
-  width: number;
-  height: number;
-  x?: number;
-  y?: number;
-}
-
-interface Preferences {
-  recentFiles: RecentFile[];
-  windowBounds?: WindowBounds;
-}
-
-const DEFAULT_PREFERENCES: Preferences = { recentFiles: [] };
-
-let cache: Preferences | undefined;
-
-/**
- * Resolves the preferences file path.
- *
- * @returns Absolute path inside the Electron user-data directory.
- */
-function preferencesPath(): string {
-  return path.join(app.getPath('userData'), 'preferences.json');
-}
+const defaultStore = createPreferencesStore(() => path.join(app.getPath('userData'), 'preferences.json'));
 
 /**
  * Reads preferences, falling back to defaults when the file is missing or
@@ -50,33 +35,7 @@ function preferencesPath(): string {
  * @returns The current preferences.
  */
 export async function loadPreferences(): Promise<Preferences> {
-  if (cache !== undefined) return cache;
-  try {
-    const bytes = await readFileBytes(preferencesPath());
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    cache = { ...DEFAULT_PREFERENCES, ...(typeof parsed === 'object' && parsed !== null ? parsed : {}) };
-  } catch {
-    cache = { ...DEFAULT_PREFERENCES };
-  }
-  return cache;
-}
-
-/**
- * Persists preferences.
- *
- * Preferences are a convenience, never a requirement: a profile directory that
- * cannot be written must not break the application, so a failure is logged and
- * swallowed. The in-memory copy stays authoritative for the running session.
- *
- * @param preferences Values to store.
- */
-async function savePreferences(preferences: Preferences): Promise<void> {
-  cache = preferences;
-  try {
-    await writeFileAtomic(preferencesPath(), new TextEncoder().encode(JSON.stringify(preferences, null, 2)));
-  } catch (error) {
-    console.warn(`Preferences could not be saved: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  return defaultStore.loadPreferences();
 }
 
 /**
@@ -85,14 +44,7 @@ async function savePreferences(preferences: Preferences): Promise<void> {
  * @param filePath Path of the workbook.
  */
 export async function rememberRecentFile(filePath: string): Promise<void> {
-  const preferences = await loadPreferences();
-  const entry: RecentFile = {
-    path: filePath,
-    name: path.basename(filePath),
-    openedAt: new Date().toISOString(),
-  };
-  const others = preferences.recentFiles.filter((file) => file.path !== filePath);
-  await savePreferences({ ...preferences, recentFiles: [entry, ...others].slice(0, RECENT_LIMIT) });
+  return defaultStore.rememberRecentFile(filePath);
 }
 
 /**
@@ -102,11 +54,7 @@ export async function rememberRecentFile(filePath: string): Promise<void> {
  * @returns Recent entries, most recent first.
  */
 export async function listRecentFiles(): Promise<RecentFile[]> {
-  const preferences = await loadPreferences();
-  const checks = await Promise.all(
-    preferences.recentFiles.map(async (file) => ((await isReadableFile(file.path)) ? file : undefined)),
-  );
-  return checks.filter((file): file is RecentFile => file !== undefined);
+  return defaultStore.listRecentFiles();
 }
 
 /**
@@ -115,8 +63,7 @@ export async function listRecentFiles(): Promise<RecentFile[]> {
  * @param bounds Geometry to store.
  */
 export async function rememberWindowBounds(bounds: WindowBounds): Promise<void> {
-  const preferences = await loadPreferences();
-  await savePreferences({ ...preferences, windowBounds: bounds });
+  return defaultStore.rememberWindowBounds(bounds);
 }
 
 /**
@@ -125,6 +72,5 @@ export async function rememberWindowBounds(bounds: WindowBounds): Promise<void> 
  * @returns Bounds to restore, or `undefined` on a first launch.
  */
 export async function storedWindowBounds(): Promise<WindowBounds | undefined> {
-  const preferences = await loadPreferences();
-  return preferences.windowBounds;
+  return defaultStore.storedWindowBounds();
 }

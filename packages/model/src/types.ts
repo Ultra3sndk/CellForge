@@ -225,6 +225,14 @@ export interface AlignmentModel {
   readingOrder?: number;
 }
 
+/** Cell protection flags (`<protection locked="..." hidden="..."/>`). */
+export interface CellProtectionModel {
+  /** Whether the cell is locked when sheet protection is active (Excel default is `true`). */
+  locked?: boolean;
+  /** Whether the cell's formula is hidden when sheet protection is active (Excel default is `false`). */
+  hidden?: boolean;
+}
+
 /**
  * A cell format record, shared by every cell that refers to it.
  *
@@ -238,6 +246,8 @@ export interface CellStyleModel {
   alignment?: AlignmentModel;
   /** Number format code owned by the style, used when the cell has no own `z`. */
   numFmt?: string;
+  /** Cell-level protection flags (`locked` / `hidden`). */
+  protection?: CellProtectionModel;
 }
 
 /** The workbook-level style table. */
@@ -279,8 +289,7 @@ export interface SheetModel {
   rowHeights: Map<number, number>;
   hiddenCols: Set<number>;
   hiddenRows: Set<number>;
-  /**
-   * Row index to outline level, for rows inside a collapsible group.
+  /** Row index to outline level, for rows inside a collapsible group.
    *
    * Level 0 is an ungrouped row and is therefore absent; a stored level is
    * always 1 or more.
@@ -288,6 +297,10 @@ export interface SheetModel {
   rowLevels: Map<number, number>;
   /** Column index to outline level, for columns inside a collapsible group. */
   colLevels: Map<number, number>;
+  /** Column index to default style index (`WorkbookModel.styles.cellXfs`) from `<col style="..."/>`. */
+  colStyles?: Map<number, number>;
+  /** Row index to default style index (`WorkbookModel.styles.cellXfs`) from `<row s="..." customFormat="1"/>`. */
+  rowStyles?: Map<number, number>;
   /**
    * Worksheet elements this model does not interpret, kept verbatim.
    *
@@ -779,12 +792,21 @@ export interface PivotTableModel {
   rawCacheRecordsXml?: string;
 }
 
+/** Series stacking mode for column, bar, line, and area charts. */
+export type ChartGrouping = 'clustered' | 'stacked' | 'percentStacked';
+
 /** One chart on a worksheet. */
 export interface ChartModel {
   /** Stable identity inside the open document. */
   id: string;
   /** Kind when editable; omitted when only {@link ChartModel.rawXml} is known. */
   type?: ChartType;
+  /** Stacking mode for `col`, `bar`, `line`, and `area` charts (`clustered` = standard/grouped by default). */
+  grouping?: ChartGrouping;
+  /** Whether data value labels (`<c:dLbls><c:showVal val="1"/></c:dLbls>`) are displayed. */
+  showDataLabels?: boolean;
+  /** Whether a linear trendline (`<c:trendline><c:trendlineType val="linear"/></c:trendline>`) is drawn on each series. */
+  trendline?: boolean;
   title?: string;
   showLegend: boolean;
   legendPosition?: ChartLegendPosition;

@@ -23,13 +23,12 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { safeUnzip } from './archive.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 import {
   addRelationship,
   ensureContentType,
   ensureDefaultContentType,
   ensureRootNamespace,
-  escapeAttr,
   escapeBody,
   freeRelationshipId,
   hasStamp,
@@ -93,6 +92,10 @@ export function serializeCommentsPart(notes: readonly NoteData[]): string {
   );
 }
 
+const NOTE_SHAPETYPE =
+  `<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe">` +
+  `<v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>`;
+
 /**
  * Reads the comments part of notes this application wrote.
  *
@@ -110,7 +113,15 @@ export function parseCommentsPart(xml: string): NoteData[] | undefined {
   for (const element of childElements(listElement.body, 'comment')) {
     const ref = attributeOf(element, 'ref');
     const authorId = Number(attributeOf(element, 'authorId'));
-    if (ref === undefined || parseCellKey(ref) === undefined || !Number.isInteger(authorId)) return undefined;
+    if (
+      ref === undefined ||
+      parseCellKey(ref) === undefined ||
+      !Number.isInteger(authorId) ||
+      authorId < 0 ||
+      authorId >= authors.length
+    ) {
+      return undefined;
+    }
     const text = [...element.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t\s*>/g)]
       .map((match) => decodeText(match[1] ?? ''))
       .join('');
@@ -126,17 +137,8 @@ export function parseCommentsPart(xml: string): NoteData[] | undefined {
 
 /**
  * Computes the `x:Anchor` of a note box from its cell and size.
- *
- * Eight numbers: left column, left offset, top row, top offset, right column,
- * right offset, bottom row, bottom offset — offsets in pixels.
- *
- * @param ref Cell address of the note.
- * @param width Box width in points.
- * @param height Box height in points.
- * @returns The anchor text.
  */
-function anchorOf(ref: string, width: number, height: number): string {
-  const cell = parseCellKey(ref)!;
+function anchorOf(cell: { row: number; col: number }, width: number, height: number): string {
   const columns = Math.max(2, Math.round(width / 48));
   const rows = Math.max(3, Math.round(height / 15));
   const top = Math.max(0, cell.row - 1);
@@ -156,9 +158,13 @@ export function serializeVml(notes: readonly NoteData[], idmap: number): string 
     `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" ` +
     `xmlns:x="urn:schemas-microsoft-com:office:excel">` +
     `<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="${idmap}"/></o:shapelayout>` +
-    `<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe">` +
-    `<v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>${shapes}</xml>`
+    `${NOTE_SHAPETYPE}${shapes}</xml>`
   );
+}
+
+/** Validates a positive finite box dimension, falling back to default. */
+function validBoxDimension(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 /**
@@ -169,18 +175,21 @@ export function serializeVml(notes: readonly NoteData[], idmap: number): string 
  * @returns The `v:shape` element.
  */
 function serializeShape(note: NoteData, shapeId: number): string {
-  const cell = parseCellKey(note.ref)!;
-  const width = note.width ?? DEFAULT_COMMENT_SIZE.width;
-  const height = note.height ?? DEFAULT_COMMENT_SIZE.height;
+  const cell = parseCellKey(note.ref);
+  if (cell === undefined) throw new Error(`Invalid comment cell reference: ${note.ref}`);
+  const width = validBoxDimension(note.width, DEFAULT_COMMENT_SIZE.width);
+  const height = validBoxDimension(note.height, DEFAULT_COMMENT_SIZE.height);
   const visible = note.visible === true;
+  // Keep `z-index` strictly positive (`1..1024`) even at 1024+ notes.
+  const zIndex = ((Math.max(1, shapeId) - 1) % 1024) + 1;
   return (
     `<v:shape id="_x0000_s${shapeId}" type="#_x0000_t202" ` +
     `style="position:absolute;margin-left:${(cell.col + 1) * 48}pt;margin-top:${cell.row * 15}pt;` +
-    `width:${width}pt;height:${height}pt;z-index:${shapeId % 1024};visibility:${visible ? 'visible' : 'hidden'}" ` +
+    `width:${width}pt;height:${height}pt;z-index:${zIndex};visibility:${visible ? 'visible' : 'hidden'}" ` +
     `fillcolor="#ffffe1" o:insetmode="auto"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/>` +
     `<v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox>` +
     `<x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/>` +
-    `<x:Anchor>${anchorOf(note.ref, width, height)}</x:Anchor><x:AutoFill>False</x:AutoFill>` +
+    `<x:Anchor>${anchorOf(cell, width, height)}</x:Anchor><x:AutoFill>False</x:AutoFill>` +
     `<x:Row>${cell.row}</x:Row><x:Column>${cell.col}</x:Column>${visible ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`
   );
 }
@@ -353,47 +362,99 @@ function mergeVml(xml: string, notes: readonly NoteData[]): string | undefined {
   }
   let maxId = 1024;
   for (const match of output.matchAll(/_x0000_s(\d+)/g)) maxId = Math.max(maxId, Number(match[1]));
+  // Carried VML drawings from form controls may lack the `_x0000_t202` note shapetype.
+  const shapetype = /id="_x0000_t202"/.test(output) ? '' : NOTE_SHAPETYPE;
   const shapes = notes.map((note, index) => serializeShape(note, maxId + 1 + index)).join('');
   const end = output.lastIndexOf('</xml>');
-  return `${output.slice(0, end)}${shapes}${output.slice(end)}`;
+  return `${output.slice(0, end)}${shapetype}${shapes}${output.slice(end)}`;
+}
+
+/** Collects `o:idmap data="..."` values already used by any VML part in the archive. */
+function usedVmlIdMaps(archive: Readonly<Record<string, Uint8Array>>): Set<number> {
+  const used = new Set<number>();
+  for (const [name, bytes] of Object.entries(archive)) {
+    if (!name.endsWith('.vml')) continue;
+    const xml = strFromU8(bytes);
+    for (const match of xml.matchAll(/<o:idmap\b[^>]*\bdata="(\d+)"/g)) {
+      const id = Number(match[1]);
+      if (Number.isInteger(id)) used.add(id);
+    }
+  }
+  return used;
 }
 
 /**
- * Writes modelled notes into a package after the hybrid patches.
+ * Applies modelled notes directly onto an already-decompressed archive map.
  *
- * @param bytes Package produced by the hybrid writer.
+ * @param archive Package entries, edited in place.
  * @param model Workbook owning the comments.
- * @param report Report receiving a degradation when a carried part could not take our notes.
- * @returns The package with the comment parts attached.
+ * @param report Report receiving degradations when notes are invalid or unmergeable.
+ * @returns `true` when at least one sheet's comments were written.
  */
-export function applyComments(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
-  if (!workbookHasComments(model)) return bytes;
-  const archive = safeUnzip(bytes);
+export function applyCommentsArchive(
+  archive: Record<string, Uint8Array>,
+  model: WorkbookModel,
+  report?: CompatibilityReport,
+): boolean {
+  if (!workbookHasComments(model)) return false;
   const sheetParts = sheetPartPaths(archive);
   const taken = [...Object.keys(archive), ...model.preservedParts.keys()];
   let commentsIndex = nextIndex(taken, COMMENTS_PART);
   let vmlIndex = nextIndex(taken, VML_PART);
+  const usedIdMaps = usedVmlIdMaps(archive);
+  let changed = false;
+
+  const allocIdMap = (preferred: number): number => {
+    let candidate = preferred;
+    while (usedIdMaps.has(candidate)) candidate += 1;
+    usedIdMaps.add(candidate);
+    return candidate;
+  };
 
   model.sheets.forEach((sheet: SheetModel, sheetIndex) => {
-    const notes = (sheet.comments ?? []).map(
-      ({ id: _id, ...note }): NoteData => ({ ...note, ref: toCellKey(parseCellKey(note.ref)!) }),
-    );
+    const rawNotes = sheet.comments ?? [];
     const sheetPart = sheetParts[sheetIndex];
-    if (notes.length === 0 || sheetPart === undefined) return;
+    if (rawNotes.length === 0 || sheetPart === undefined) return;
+
+    // Validate cell refs without throwing and deduplicate refs (keeping latest note per cell).
+    const deduped = new Map<string, NoteData>();
+    for (const { id: _id, ...note } of rawNotes) {
+      const parsed = parseCellKey(note.ref);
+      if (parsed === undefined) {
+        if (report !== undefined) reportDegradation(report, 'comments');
+        continue;
+      }
+      const key = toCellKey(parsed);
+      if (deduped.has(key) && report !== undefined) reportDegradation(report, 'comments');
+      deduped.set(key, {
+        ...note,
+        ref: key,
+        ...(note.width !== undefined && (!Number.isFinite(note.width) || note.width <= 0)
+          ? { width: undefined }
+          : {}),
+        ...(note.height !== undefined && (!Number.isFinite(note.height) || note.height <= 0)
+          ? { height: undefined }
+          : {}),
+      });
+    }
+    const notes = [...deduped.values()];
+    if (notes.length === 0) return;
 
     const relationships = readRelationships(archive, sheetPart);
-    const carriedComments = relationships.find((entry) => entry.type === REL_COMMENTS && entry.part !== undefined && archive[entry.part] !== undefined);
-    const carriedVml = relationships.find((entry) => entry.type === REL_VML && entry.part !== undefined && archive[entry.part] !== undefined);
+    const carriedComments = relationships.find(
+      (entry) => entry.type === REL_COMMENTS && entry.part !== undefined && archive[entry.part] !== undefined,
+    );
+    const carriedVml = relationships.find(
+      (entry) => entry.type === REL_VML && entry.part !== undefined && archive[entry.part] !== undefined,
+    );
 
-    // Work out both parts before touching the archive: a carried part that this
-    // merge cannot read must leave the sheet exactly as it was.
     const commentsXml =
       carriedComments === undefined
         ? serializeCommentsPart(notes)
         : mergeCommentsPart(strFromU8(archive[carriedComments.part!]!), notes);
     const vmlXml =
       carriedVml === undefined
-        ? serializeVml(notes, sheetIndex + 1)
+        ? serializeVml(notes, allocIdMap(sheetIndex + 1))
         : mergeVml(strFromU8(archive[carriedVml.part!]!), notes);
     if (commentsXml === undefined || vmlXml === undefined) {
       if (report !== undefined) reportDegradation(report, 'comments');
@@ -421,7 +482,6 @@ export function applyComments(bytes: Uint8Array, model: WorkbookModel, report?: 
       ensureDefaultContentType(archive, 'vml', CT_VML);
       const id = freeRelationshipId(relationships, 'cfvm');
       addRelationship(archive, sheetPart, { id, type: REL_VML, target: relativeTarget(sheetPart, partName) });
-      // A sheet that named a drawing we cannot find names nothing; replace it.
       let sheetXml = removeWorksheetChildren(strFromU8(archive[sheetPart]!), 'legacyDrawing');
       sheetXml = ensureRootNamespace(sheetXml, 'r', NS_R);
       sheetXml = insertWorksheetChild(sheetXml, 'legacyDrawing', `<legacyDrawing r:id="${id}"/>`);
@@ -429,7 +489,30 @@ export function applyComments(bytes: Uint8Array, model: WorkbookModel, report?: 
     } else {
       archive[carriedVml.part!] = strToU8(vmlXml);
     }
+    changed = true;
   });
 
+  return changed;
+}
+
+/**
+ * Writes modelled notes into a package after the hybrid patches.
+ *
+ * @param bytes Package produced by the hybrid writer.
+ * @param model Workbook owning the comments.
+ * @param report Report receiving a degradation when a carried part could not take our notes.
+ * @returns The package with the comment parts attached.
+ */
+export function applyComments(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
+  if (!workbookHasComments(model)) return bytes;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    if (report !== undefined) reportDegradation(report, 'comments');
+    return bytes;
+  }
+  if (!applyCommentsArchive(archive, model, report)) return bytes;
   return zipSync(archive, { level: 6 });
 }

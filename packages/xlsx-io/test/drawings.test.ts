@@ -156,8 +156,9 @@ describe('drawing round trip', () => {
     const workbook = createEmptyWorkbook({ firstSheetName: 'S' });
     const sheet = workbook.sheets[0]!;
     const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x04, 0x00, 0x04, 0x00, 0, 0]);
-    const bmp = new Uint8Array(30);
+    const bmp = new Uint8Array(54);
     bmp.set([0x42, 0x4d]);
+    new DataView(bmp.buffer).setUint32(14, 40, true);
     new DataView(bmp.buffer).setInt32(18, 4, true);
     new DataView(bmp.buffer).setInt32(22, 4, true);
     const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x04, 0x00, 0x04, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);

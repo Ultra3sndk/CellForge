@@ -33,7 +33,7 @@ export interface CellRange {
   end: CellRef;
 }
 
-const CELL_KEY_PATTERN = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})$/;
+const CELL_KEY_PATTERN = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/;
 const COLUMN_NAME_PATTERN = /^[A-Za-z]{1,3}$/;
 
 /**
@@ -196,16 +196,39 @@ export function formatRangeA1(range: CellRange): string {
 }
 
 /**
+ * Tells whether a worksheet name must be wrapped in single quotes in a formula.
+ *
+ * Beyond characters outside ASCII letters/digits/underscores/dots, Excel also
+ * requires quotes when the name could be mistaken for a cell address (`A1`,
+ * `Q1`, `FY2026`, `XFD1048576`), an R1C1 token (`R1C1`, `R`, `C`), or a
+ * boolean literal (`TRUE`, `FALSE`).
+ */
+function needsSheetQuoting(name: string): boolean {
+  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return true;
+  const upper = name.toUpperCase();
+  if (upper === 'TRUE' || upper === 'FALSE' || upper === 'R' || upper === 'C') return true;
+  if (/^R(\d+)?C(\d+)?$/i.test(name)) return true;
+  const a1 = /^([A-Za-z]{1,3})(\d+)$/.exec(name);
+  if (a1 !== null) {
+    const col = columnNameToIndex(a1[1]!);
+    const row = Number(a1[2]!);
+    if (col !== undefined && row >= 1 && row <= ROW_COUNT) return true;
+  }
+  return false;
+}
+
+/**
  * Quotes a sheet name for use inside a formula when required.
  *
  * Excel requires quotes around names containing anything but letters, digits,
- * and underscores, and doubles embedded apostrophes.
+ * and underscores, around names colliding with A1/R1C1/boolean tokens, and
+ * doubles embedded apostrophes.
  *
  * @param name Worksheet name.
  * @returns The name, quoted when necessary.
  */
 export function quoteSheetName(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
+  return needsSheetQuoting(name) ? `'${name.replace(/'/g, "''")}'` : name;
 }
 
 /**

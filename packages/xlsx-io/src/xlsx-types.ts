@@ -143,11 +143,14 @@ export interface XlsxWorkbookRecord {
 export interface XlsxProperties {
   Title?: string;
   Subject?: string;
+  Author?: string;
   Creator?: string;
+  LastAuthor?: string;
   LastModifiedBy?: string;
   CreatedDate?: Date | string;
   ModifiedDate?: Date | string;
   Keywords?: string;
+  Comments?: string;
   Description?: string;
 }
 

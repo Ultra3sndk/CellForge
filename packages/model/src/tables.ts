@@ -7,6 +7,7 @@
  */
 
 import {
+  MAX_ROW_INDEX,
   columnIndexToName,
   forEachCellInRange,
   formatRangeA1,
@@ -126,10 +127,19 @@ export function uniqueTableName(workbook: WorkbookModel, base = 'Table1'): strin
   const taken = takenNames(workbook);
   const stem = isValidTableName(base) ? base : 'Table1';
   if (!taken.has(stem.toLowerCase())) return stem;
-  const root = stem.replace(/\d+$/, '') === '' ? 'Table' : stem.replace(/\d+$/, '');
-  let suffix = 2;
-  while (taken.has(`${root}${suffix}`.toLowerCase())) suffix += 1;
-  return `${root}${suffix}`;
+  const stripped = stem.replace(/\d+$/, '');
+  const root = stripped === '' ? 'Table' : stripped;
+  for (let suffix = 2; ; suffix += 1) {
+    const tail = String(suffix);
+    let candidate = `${root.slice(0, 255 - tail.length)}${tail}`;
+    if (!isValidTableName(candidate)) {
+      const sepTail = `_${tail}`;
+      candidate = `${root.slice(0, 255 - sepTail.length)}${sepTail}`;
+    }
+    if (isValidTableName(candidate) && !taken.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
 }
 
 /**
@@ -329,7 +339,7 @@ export function createTable(
       const asked = options.totals?.[column.name];
       if (asked !== undefined && asked !== 'none') {
         column.totalsRowFunction = asked;
-      } else if (index === 0) {
+      } else if (asked === undefined && index === 0) {
         column.totalsRowLabel = 'Total';
       } else if (
         asked === undefined &&
@@ -417,6 +427,12 @@ export function totalsFormulaFor(table: TableModel, index: number): string | und
  * @param sheet Worksheet that holds the table.
  * @param table Table to bring into line.
  */
+function preserveCellFormatting(cell: CellModel, previous: CellModel | undefined): void {
+  if (previous?.s !== undefined) cell.s = previous.s;
+  if (previous?.z !== undefined) cell.z = previous.z;
+  if (previous?.l !== undefined) cell.l = { ...previous.l };
+}
+
 export function syncTableCells(sheet: SheetModel, table: TableModel): void {
   const range = tableRange(table);
   const { header, totals } = tableRows(table);
@@ -426,7 +442,7 @@ export function syncTableCells(sheet: SheetModel, table: TableModel): void {
       const key = toCellKey({ row: header, col });
       const previous = sheet.cells.get(key);
       const cell: CellModel = { t: 's', v: column.name };
-      if (previous?.s !== undefined) cell.s = previous.s;
+      preserveCellFormatting(cell, previous);
       sheet.cells.set(key, cell);
     }
     if (totals !== undefined) {
@@ -435,12 +451,23 @@ export function syncTableCells(sheet: SheetModel, table: TableModel): void {
       const formula = totalsFormulaFor(table, index);
       if (formula !== undefined) {
         const cell: CellModel = { t: 'n', f: formula };
-        if (previous?.s !== undefined) cell.s = previous.s;
+        preserveCellFormatting(cell, previous);
         sheet.cells.set(key, cell);
       } else if (column.totalsRowLabel !== undefined) {
         const cell: CellModel = { t: 's', v: column.totalsRowLabel };
-        if (previous?.s !== undefined) cell.s = previous.s;
+        preserveCellFormatting(cell, previous);
         sheet.cells.set(key, cell);
+      } else if (
+        previous !== undefined &&
+        (column.totalsRowFunction === 'none' || (previous.f !== undefined && /^SUBTOTAL\(/i.test(previous.f.trim())))
+      ) {
+        if (previous.s !== undefined || previous.z !== undefined || previous.l !== undefined) {
+          const empty: CellModel = { t: 'z' };
+          preserveCellFormatting(empty, previous);
+          sheet.cells.set(key, empty);
+        } else {
+          sheet.cells.delete(key);
+        }
       }
     }
   });
@@ -517,7 +544,79 @@ export function removeTable(sheet: SheetModel, tableId: string): boolean {
 }
 
 /**
- * Renames a table.
+ * Rewrites structured references targeting `oldName` inside formula text to `newName`,
+ * leaving string literals, quoted sheet names, and external references untouched.
+ */
+function rewriteTableNameInFormula(formula: string, oldName: string, newName: string): string {
+  if (oldName === newName) return formula;
+  const oldLower = oldName.toLowerCase();
+  let output = '';
+  let index = 0;
+  while (index < formula.length) {
+    const char = formula[index]!;
+    if (char === '"') {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === '"') {
+          if (formula[end + 1] === '"') end += 2;
+          else break;
+        } else end += 1;
+      }
+      output += formula.slice(index, Math.min(end + 1, formula.length));
+      index = end + 1;
+      continue;
+    }
+    if (char === "'") {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === "'") {
+          if (formula[end + 1] === "'") end += 2;
+          else break;
+        } else end += 1;
+      }
+      output += formula.slice(index, Math.min(end + 1, formula.length));
+      index = end + 1;
+      continue;
+    }
+    if (char === '[') {
+      const nameMatch = /[\p{L}\p{N}_.\\]+$/u.exec(output);
+      const matchedName = nameMatch?.[0] ?? '';
+      let depth = 0;
+      let end = index;
+      while (end < formula.length) {
+        const current = formula[end]!;
+        if (current === "'") {
+          end += 2;
+          continue;
+        }
+        if (current === '[') depth += 1;
+        if (current === ']') {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        end += 1;
+      }
+      if (depth === 0 && end < formula.length && matchedName !== '') {
+        const beforeName = output.slice(0, output.length - matchedName.length);
+        const precededByExternal = beforeName.endsWith(']') || /(?:'\[[^\]]+\][^']*'|\[[^\]]+\][\p{L}\p{N}_.]*)!$/u.test(beforeName);
+        if (!precededByExternal && matchedName.toLowerCase() === oldLower) {
+          output = beforeName + newName + formula.slice(index, end + 1);
+          index = end + 1;
+          continue;
+        }
+        output += formula.slice(index, end + 1);
+        index = end + 1;
+        continue;
+      }
+    }
+    output += char;
+    index += 1;
+  }
+  return output;
+}
+
+/**
+ * Renames a table and updates structured references to it in workbook formulas.
  *
  * @param workbook Workbook that owns the name space.
  * @param table Table to rename.
@@ -529,7 +628,19 @@ export function renameTable(workbook: WorkbookModel, table: TableModel, name: st
   const taken = takenNames(workbook);
   taken.delete(table.name.toLowerCase());
   if (taken.has(name.toLowerCase())) throw new Error(`The name ${name} is already used`);
+  const previousName = table.name;
   table.name = name;
+  if (previousName === name) return;
+  for (const sheet of workbook.sheets) {
+    for (const cell of sheet.cells.values()) {
+      if (cell.f !== undefined) {
+        cell.f = rewriteTableNameInFormula(cell.f, previousName, name);
+      }
+    }
+  }
+  for (const defined of workbook.definedNames) {
+    defined.refersTo = rewriteTableNameInFormula(defined.refersTo, previousName, name);
+  }
 }
 
 /**
@@ -541,19 +652,26 @@ export function renameTable(workbook: WorkbookModel, table: TableModel, name: st
  * @param sheet Worksheet that holds the table.
  * @param table Table to resize.
  * @param bottomRight New bottom-right corner, as an A1 key.
- * @throws Error when the corner is invalid, would shrink below the minimum, or overlaps another table.
+ * @throws Error when the corner is invalid, precedes the top-left corner, would
+ *   shrink below the minimum, or overlaps another table or a merge.
  */
 export function resizeTable(sheet: SheetModel, table: TableModel, bottomRight: string): void {
   const corner = parseCellKey(bottomRight);
   if (corner === undefined) throw new Error(`Invalid cell address: ${bottomRight}`);
   const old = tableRange(table);
-  const next = normalizeRange({ start: old.start, end: corner });
+  if (corner.row < old.start.row || corner.col < old.start.col) {
+    throw new Error('The bottom-right corner cannot precede the table top-left corner');
+  }
+  const next: CellRange = { start: old.start, end: corner };
   const minimum = (table.headerRow ? 1 : 0) + 1 + (table.totalsRow ? 1 : 0);
   if (next.end.row - next.start.row + 1 < minimum) throw new Error('The table would have no data row');
   for (const other of sheet.tables ?? []) {
     if (other.id !== table.id && intersects(tableRange(other), next)) {
       throw new Error(`The range overlaps table ${other.name}`);
     }
+  }
+  for (const merge of sheet.merges) {
+    if (intersects(merge, next)) throw new Error('A table cannot cover merged cells');
   }
   const width = next.end.col - next.start.col + 1;
   const names = table.columns.slice(0, width).map((column) => column.name);
@@ -584,7 +702,8 @@ export function resizeTable(sheet: SheetModel, table: TableModel, bottomRight: s
  * @param table Table to edit.
  * @param enabled Whether the table should have a totals row.
  * @param functions Totals functions by column name, used when enabling.
- * @throws Error when the row below is not empty.
+ * @throws Error when the row below exceeds the sheet limit, is not empty, or
+ *   overlaps another table or a merge.
  */
 export function setTableTotals(
   sheet: SheetModel,
@@ -596,11 +715,21 @@ export function setTableTotals(
   const range = tableRange(table);
   if (enabled) {
     const row = range.end.row + 1;
+    if (row > MAX_ROW_INDEX) throw new Error('The totals row would exceed the worksheet row limit');
+    const nextRange: CellRange = { start: range.start, end: { row, col: range.end.col } };
+    for (const other of sheet.tables ?? []) {
+      if (other.id !== table.id && intersects(tableRange(other), nextRange)) {
+        throw new Error(`The range overlaps table ${other.name}`);
+      }
+    }
+    for (const merge of sheet.merges) {
+      if (intersects(merge, nextRange)) throw new Error('A table cannot cover merged cells');
+    }
     for (let col = range.start.col; col <= range.end.col; col += 1) {
       if (sheet.cells.has(toCellKey({ row, col }))) throw new Error('The row below the table is not empty');
     }
     table.totalsRow = true;
-    table.ref = formatRangeA1({ start: range.start, end: { row, col: range.end.col } });
+    table.ref = formatRangeA1(nextRange);
     const last = table.columns.length - 1;
     table.columns.forEach((column, index) => {
       delete column.totalsRowFunction;
@@ -608,7 +737,7 @@ export function setTableTotals(
       delete column.totalsRowFormula;
       const asked = functions[column.name];
       if (asked !== undefined && asked !== 'none') column.totalsRowFunction = asked;
-      else if (index === 0) column.totalsRowLabel = 'Total';
+      else if (asked === undefined && index === 0) column.totalsRowLabel = 'Total';
       else if (asked === undefined && index === last) {
         const { dataStart, dataEnd } = tableRows(table);
         let numeric = false;
@@ -659,45 +788,61 @@ function unescapeSpecifier(text: string): string {
   return text.replace(/'(.)/g, '$1');
 }
 
+const KNOWN_STRUCTURED_SECTIONS: ReadonlySet<string> = new Set([
+  '#all',
+  '#headers',
+  '#data',
+  '#totals',
+  '#this row',
+]);
+
 /**
- * Splits the inside of a structured reference into its specifiers.
+ * Splits the inside of a structured reference into its specifiers and the
+ * separators between them.
  *
  * @param inner Text between the outer brackets.
- * @returns The specifiers, and whether the last two are joined by `:` (a column span).
+ * @returns The specifiers, separators (`','` or `':'`), and whether `@` led them.
  */
-function splitSpecifiers(inner: string): { items: string[]; span: boolean; thisRow: boolean } | undefined {
+function splitSpecifiers(
+  inner: string,
+): { items: string[]; separators: Array<',' | ':'>; thisRow: boolean } | undefined {
   let rest = inner.trim();
   let thisRow = false;
   if (rest.startsWith('@')) {
     thisRow = true;
-    rest = rest.slice(1);
+    rest = rest.slice(1).trim();
   }
+  if (rest === '') return { items: [], separators: [], thisRow };
   if (!rest.startsWith('[')) {
-    if (rest === '' && thisRow) return { items: [], span: false, thisRow };
-    return { items: [rest], span: false, thisRow };
+    return { items: [rest], separators: [], thisRow };
   }
   const items: string[] = [];
-  let span = false;
+  const separators: Array<',' | ':'> = [];
   let index = 0;
   while (index < rest.length) {
+    while (index < rest.length && /\s/.test(rest[index]!)) index += 1;
     if (rest[index] !== '[') return undefined;
     let end = index + 1;
     while (end < rest.length && rest[end] !== ']') end += rest[end] === "'" ? 2 : 1;
     if (end >= rest.length) return undefined;
     items.push(rest.slice(index + 1, end));
     index = end + 1;
+    while (index < rest.length && /\s/.test(rest[index]!)) index += 1;
+    if (index >= rest.length) break;
     const separator = rest[index];
-    if (separator === ':') span = true;
-    if (separator === ',' || separator === ':') index += 1;
-    else if (index < rest.length) return undefined;
+    if (separator !== ',' && separator !== ':') return undefined;
+    separators.push(separator);
+    index += 1;
+    while (index < rest.length && /\s/.test(rest[index]!)) index += 1;
+    if (index >= rest.length) return undefined;
   }
-  return { items, span, thisRow };
+  return { items, separators, thisRow };
 }
 
 /**
  * Resolves one structured reference to an A1 range.
  *
- * Understands `Table1[Col]`, `Table1[#All]`, `Table1[[#Headers],[Col]]`,
+ * Understands `Table1[]`, `Table1[Col]`, `Table1[#All]`, `Table1[[#Headers],[Col]]`,
  * `Table1[[#Totals],[Col]]`, `Table1[[Col1]:[Col3]]`, and the row forms
  * `Table1[@Col]` / `[@Col]` / `[[#This Row],[Col]]` (which need `context`).
  *
@@ -732,23 +877,59 @@ export function resolveStructuredReference(
 
   const parts = splitSpecifiers(inner);
   if (parts === undefined) return undefined;
+
   const sections = new Set<string>();
   const columns: string[] = [];
+  const kinds: Array<'section' | 'column'> = [];
+  let sawColumn = false;
   for (const item of parts.items) {
-    const lower = item.trim().toLowerCase();
-    if (lower.startsWith('#')) sections.add(lower);
-    else columns.push(unescapeSpecifier(item));
+    const trimmed = item.trim();
+    if (trimmed.startsWith('#')) {
+      const lower = trimmed.toLowerCase();
+      if (!KNOWN_STRUCTURED_SECTIONS.has(lower)) return undefined;
+      if (sawColumn) return undefined;
+      sections.add(lower);
+      kinds.push('section');
+    } else {
+      sawColumn = true;
+      columns.push(unescapeSpecifier(item));
+      kinds.push('column');
+    }
   }
-  if (parts.thisRow) sections.add('#this row');
+  if (parts.thisRow) {
+    if (sections.size > 0 && !(sections.size === 1 && sections.has('#this row'))) return undefined;
+    sections.add('#this row');
+  }
+
+  // Strictly validate column span syntax: `:` is only valid once, joining the two column names.
+  let span = false;
+  for (let i = 0; i < parts.separators.length; i += 1) {
+    if (parts.separators[i] === ':') {
+      if (span) return undefined;
+      if (i !== parts.separators.length - 1) return undefined;
+      if (kinds[i] !== 'column' || kinds[i + 1] !== 'column') return undefined;
+      span = true;
+    }
+  }
+  if (span && columns.length !== 2) return undefined;
+  if (!span && columns.length > 1) return undefined;
 
   const rows = tableRows(table);
   const range = tableRange(table);
   let top = rows.dataStart;
   let bottom = rows.dataEnd;
   if (sections.has('#all')) {
+    if (sections.size > 1) return undefined;
     top = range.start.row;
     bottom = range.end.row;
+  } else if (sections.has('#this row')) {
+    if (sections.size > 1) return undefined;
+    if (context.row === undefined || context.row < rows.dataStart || context.row > rows.dataEnd) return undefined;
+    top = context.row;
+    bottom = context.row;
   } else if (sections.size > 0) {
+    // `#Headers` + `#Totals` without `#Data` is non-contiguous and invalid in Excel.
+    if (sections.has('#headers') && sections.has('#totals') && !sections.has('#data')) return undefined;
     const spans: [number, number][] = [];
     if (sections.has('#headers')) {
       if (rows.header === undefined) return undefined;
@@ -759,13 +940,9 @@ export function resolveStructuredReference(
       if (rows.totals === undefined) return undefined;
       spans.push([rows.totals, rows.totals]);
     }
-    if (sections.has('#this row')) {
-      if (context.row === undefined || context.row < rows.dataStart || context.row > rows.dataEnd) return undefined;
-      spans.push([context.row, context.row]);
-    }
     if (spans.length === 0) return undefined;
-    top = Math.min(...spans.map((span) => span[0]));
-    bottom = Math.max(...spans.map((span) => span[1]));
+    top = Math.min(...spans.map((entry) => entry[0]));
+    bottom = Math.max(...spans.map((entry) => entry[1]));
   }
 
   let firstCol = range.start.col;
@@ -777,7 +954,6 @@ export function resolveStructuredReference(
     if (indexes.some((index) => index < 0)) return undefined;
     firstCol = range.start.col + Math.min(...indexes);
     lastCol = range.start.col + Math.max(...indexes);
-    if (!parts.span && indexes.length > 1) return undefined;
   }
 
   const corner = (row: number, col: number): string => `$${columnIndexToName(col)}$${row + 1}`;
@@ -786,6 +962,24 @@ export function resolveStructuredReference(
       ? corner(top, firstCol)
       : `${corner(top, firstCol)}:${corner(bottom, lastCol)}`;
   return `${quoteSheetName(sheet.name)}!${a1}`;
+}
+
+/**
+ * Inspects any sheet qualifier immediately preceding a table name at the end of `prefix`.
+ */
+function trailingSheetQualifier(
+  prefix: string,
+): { length: number; sheetName: string; external: boolean } | undefined {
+  const quoted = /'((?:[^']|'')+)'!$/.exec(prefix);
+  if (quoted !== null) {
+    const raw = quoted[1]!.replace(/''/g, "'");
+    return { length: quoted[0].length, sheetName: raw, external: raw.startsWith('[') };
+  }
+  const plain = /(?:(\[\d+\]))?([\p{L}_][\p{L}\p{N}_.]*)!$/u.exec(prefix);
+  if (plain !== null) {
+    return { length: plain[0].length, sheetName: plain[2]!, external: plain[1] !== undefined };
+  }
+  return undefined;
 }
 
 /**
@@ -817,7 +1011,7 @@ export function expandStructuredReferences(
           else break;
         } else end += 1;
       }
-      output += formula.slice(index, end + 1);
+      output += formula.slice(index, Math.min(end + 1, formula.length));
       index = end + 1;
       continue;
     }
@@ -829,7 +1023,7 @@ export function expandStructuredReferences(
           else break;
         } else end += 1;
       }
-      output += formula.slice(index, end + 1);
+      output += formula.slice(index, Math.min(end + 1, formula.length));
       index = end + 1;
       continue;
     }
@@ -852,11 +1046,34 @@ export function expandStructuredReferences(
       }
       if (depth === 0 && end < formula.length) {
         const raw = formula.slice(index, end + 1);
-        const resolved = resolveStructuredReference(workbook, `${name}${raw}`, context);
-        if (resolved !== undefined) {
-          output = output.slice(0, output.length - name.length) + resolved;
-          index = end + 1;
-          continue;
+        const after = formula.slice(end + 1);
+        // External workbook prefix (`[1]Sheet1!A1`, `[1]!Name`) is never an unqualified column reference.
+        const isExternalPrefix = name === '' && /^(?:[\p{L}\p{N}_.]*)!/u.test(after);
+        if (!isExternalPrefix) {
+          const prefix = output.slice(0, output.length - name.length);
+          const qualifier = name !== '' ? trailingSheetQualifier(prefix) : undefined;
+          if (qualifier?.external !== true) {
+            const resolved = resolveStructuredReference(workbook, `${name}${raw}`, context);
+            if (resolved !== undefined) {
+              if (qualifier !== undefined) {
+                const resolvedBang = resolved.lastIndexOf('!');
+                const resolvedSheetRaw = resolved.slice(0, resolvedBang);
+                const resolvedSheet =
+                  resolvedSheetRaw.startsWith("'") && resolvedSheetRaw.endsWith("'")
+                    ? resolvedSheetRaw.slice(1, -1).replace(/''/g, "'")
+                    : resolvedSheetRaw;
+                if (resolvedSheet.toLocaleLowerCase() === qualifier.sheetName.toLocaleLowerCase()) {
+                  output = prefix.slice(0, prefix.length - qualifier.length) + resolved;
+                  index = end + 1;
+                  continue;
+                }
+              } else {
+                output = prefix + resolved;
+                index = end + 1;
+                continue;
+              }
+            }
+          }
         }
       }
     }

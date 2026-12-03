@@ -26,6 +26,8 @@ export type Item = Scalar | FormulaError;
 export interface ArrayValue {
   readonly kind: 'array';
   readonly rows: Item[][];
+  /** `true` when produced by a single-cell reference (`A1`), to distinguish it from a dynamic array result. */
+  readonly singleRef?: true;
 }
 
 /** A function value built by `LAMBDA`, closed over the names visible where it was made. */
@@ -34,6 +36,7 @@ export interface LambdaValue {
   readonly params: readonly string[];
   readonly body: Node;
   readonly scope: ReadonlyMap<string, Value>;
+  readonly omitted?: ReadonlySet<string>;
 }
 
 /** Anything a formula can evaluate to. */
@@ -77,13 +80,23 @@ export function isLambda(value: unknown): value is LambdaValue {
 }
 
 /**
- * Builds an array, or the single value it holds.
+ * @param value Value to test.
+ * @returns Whether it is a multi-cell array (more than 1x1).
+ */
+export function isMultiCellArray(value: Value): value is ArrayValue {
+  return isArray(value) && (value.rows.length > 1 || (value.rows[0]?.length ?? 0) > 1);
+}
+
+/**
+ * Builds an array value from rectangular rows.
+ *
+ * Keeps 1x1 arrays wrapped so aggregates can distinguish array/reference origins
+ * from direct scalar literals.
  *
  * @param rows Rows of the array; all of the same length.
- * @returns A 1x1 array is its value: Excel does not tell them apart either.
+ * @returns The array value.
  */
 export function arrayOf(rows: Item[][]): Value {
-  if (rows.length === 1 && rows[0]?.length === 1) return rows[0][0] ?? null;
   return { kind: 'array', rows };
 }
 
@@ -108,6 +121,25 @@ export function widthOf(rows: readonly (readonly Item[])[]): number {
 }
 
 /**
+ * Computes the combined dimensions of one or more rectangles under 2D broadcasting.
+ *
+ * @param shapes Rectangles to combine.
+ * @returns Broadcast height and width.
+ */
+export function broadcastShape(shapes: readonly (readonly (readonly Item[])[])[]): { height: number; width: number } {
+  let height = 1;
+  let width = 1;
+  for (const shape of shapes) {
+    if (shape.length > height) height = shape.length;
+    const w = widthOf(shape);
+    if (w > width) width = w;
+  }
+  return { height, width };
+}
+
+const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
  * Converts an item to a number the way arithmetic does.
  *
  * @param item Item to convert.
@@ -116,13 +148,17 @@ export function widthOf(rows: readonly (readonly Item[])[]): number {
 export function toNumber(item: Item): number | FormulaError {
   if (isError(item)) return item;
   if (item === null) return 0;
-  if (typeof item === 'number') return item;
+  if (typeof item === 'number') return Number.isFinite(item) ? (item === 0 ? 0 : item) : error('#NUM!');
   if (typeof item === 'boolean') return item ? 1 : 0;
   const text = item.trim();
   if (text === '') return error('#VALUE!');
-  const parsed = Number(text.endsWith('%') ? text.slice(0, -1) : text);
-  if (Number.isNaN(parsed)) return error('#VALUE!');
-  return text.endsWith('%') ? parsed / 100 : parsed;
+  const percent = text.endsWith('%');
+  const body = percent ? text.slice(0, -1).trimEnd() : text;
+  if (!NUMERIC_TEXT.test(body)) return error('#VALUE!');
+  const parsed = Number(body);
+  const result = percent ? parsed / 100 : parsed;
+  if (!Number.isFinite(result)) return error('#VALUE!');
+  return result === 0 ? 0 : result;
 }
 
 /**
@@ -163,23 +199,28 @@ export function toBoolean(item: Item): boolean | FormulaError {
  * @returns Its text.
  */
 export function formatNumber(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return String(Number(value.toPrecision(15)));
+  const normalized = value === 0 ? 0 : value;
+  if (Number.isInteger(normalized)) return String(normalized);
+  return String(Number(normalized.toPrecision(15)));
 }
 
-/** Position of a kind of value in a sort: numbers, then text, then logicals. */
+/** Deterministic, locale-independent collator so accents sort near their base letters without host-locale drift. */
+const TEXT_COLLATOR = new Intl.Collator('en', { sensitivity: 'accent' });
+
+/** Position of a kind of value in a sort: numbers, then text, then logicals, then errors, then blanks. */
 function rank(item: Item): number {
   if (typeof item === 'number') return 0;
   if (typeof item === 'string') return 1;
   if (typeof item === 'boolean') return 2;
-  return 3;
+  if (isError(item)) return 3;
+  return 4;
 }
 
 /**
  * Orders two items the way Excel's sort does.
  *
- * Numbers come before text, text before logicals, then errors; text compares
- * without regard to case. Blank is not ordered here — callers place it.
+ * Numbers come before text, text before logicals, then errors, then blanks;
+ * text compares without regard to case, deterministically across locales.
  *
  * @param left First item.
  * @param right Second item.
@@ -190,8 +231,10 @@ export function compareItems(left: Item, right: Item): number {
   if (byKind !== 0) return byKind;
   if (typeof left === 'number' && typeof right === 'number') return left - right;
   if (typeof left === 'string' && typeof right === 'string') {
-    const a = left.toLocaleLowerCase();
-    const b = right.toLocaleLowerCase();
+    const cmp = TEXT_COLLATOR.compare(left, right);
+    if (cmp !== 0) return cmp;
+    const a = left.toLowerCase();
+    const b = right.toLowerCase();
     return a < b ? -1 : a > b ? 1 : 0;
   }
   if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
@@ -216,25 +259,17 @@ export function equalItems(left: Item, right: Item): boolean {
 }
 
 /**
- * Turns an item into the value a spreadsheet cell stores.
- *
- * @param item Item to store.
- * @returns Blank becomes `0`, as it does when a reference spills.
- */
-export function cellValueOf(item: Item): number | string | boolean | FormulaError {
-  return item === null ? 0 : item;
-}
-
-/**
  * Applies a function to every item of a value.
  *
  * @param value Scalar or array.
  * @param transform Function of one item.
- * @returns A value of the same shape.
+ * @returns A scalar for a scalar or 1x1 array, an array otherwise.
  */
 export function mapValue(value: Value, transform: (item: Item) => Item): Value {
   if (isLambda(value)) return error('#CALC!');
-  if (!isArray(value)) return transform(value);
+  if (!isMultiCellArray(value)) {
+    return transform(isArray(value) ? (value.rows[0]?.[0] ?? null) : value);
+  }
   return { kind: 'array', rows: value.rows.map((row) => row.map(transform)) };
 }
 
@@ -246,11 +281,15 @@ export function mapValue(value: Value, transform: (item: Item) => Item): Value {
  * @param left First value.
  * @param right Second value.
  * @param combine Function of one item from each.
- * @returns A scalar when both are, an array otherwise.
+ * @returns A scalar when neither side is a multi-cell array, an array otherwise.
  */
 export function zipValues(left: Value, right: Value, combine: (a: Item, b: Item) => Item): Value {
   if (isLambda(left) || isLambda(right)) return error('#CALC!');
-  if (!isArray(left) && !isArray(right)) return combine(left, right);
+  if (!isMultiCellArray(left) && !isMultiCellArray(right)) {
+    const a = isArray(left) ? (left.rows[0]?.[0] ?? null) : left;
+    const b = isArray(right) ? (right.rows[0]?.[0] ?? null) : right;
+    return combine(a, b);
+  }
   const a = toRows(left);
   const b = toRows(right);
   const widthA = a[0]?.length ?? 0;
@@ -279,7 +318,6 @@ export function zipValues(left: Value, right: Value, combine: (a: Item, b: Item)
  * @param col Column index.
  * @returns The item, or `undefined` outside the rectangle.
  */
-/** Item of a rectangle, a single row or column standing for all of its kind. */
 export function itemAt(rows: readonly (readonly Item[])[], row: number, col: number): Item | undefined {
   const r = rows.length === 1 ? 0 : row;
   const c = (rows[0]?.length ?? 0) === 1 ? 0 : col;

@@ -23,6 +23,7 @@ import {
   quoteSheetName,
   type CellRange,
 } from './address.js';
+import { clonePlain } from './clone.js';
 import type {
   DefinedNameModel,
   HeaderFooterModel,
@@ -142,7 +143,7 @@ export function resolvePaper(setup: PageSetupModel | undefined): {
  * @returns An independent copy.
  */
 export function clonePageSetup(setup: PageSetupModel): PageSetupModel {
-  return structuredClone(setup);
+  return clonePlain(setup);
 }
 
 /** Fields a patch can name; used to reject a misspelled one rather than store it. */
@@ -225,11 +226,14 @@ export function validatePageSetup(setup: PageSetupModel): string[] {
 /**
  * Reads a sheet's page setup.
  *
+ * Returns a defensive copy so callers cannot bypass {@link validatePageSetup} by
+ * mutating nested fields directly.
+ *
  * @param sheet Worksheet to read.
  * @returns The setup; empty when the file stated none.
  */
 export function getPageSetup(sheet: SheetModel): PageSetupModel {
-  return sheet.pageSetup ?? {};
+  return sheet.pageSetup === undefined ? {} : clonePageSetup(sheet.pageSetup);
 }
 
 /**
@@ -241,14 +245,14 @@ export function getPageSetup(sheet: SheetModel): PageSetupModel {
  *
  * @param sheet Worksheet to edit.
  * @param patch Fields to set or remove.
- * @returns The setup now in force.
+ * @returns A defensive copy of the setup now in force.
  * @throws RangeError naming what is wrong, and leaving the sheet untouched.
  */
 export function setPageSetup(sheet: SheetModel, patch: { [K in keyof PageSetupModel]?: PageSetupModel[K] | undefined }): PageSetupModel {
   const next: Record<string, unknown> = { ...clonePageSetup(sheet.pageSetup ?? {}) };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) delete next[key];
-    else next[key] = structuredClone(value);
+    else next[key] = clonePlain(value);
   }
   const setup = next as PageSetupModel;
   const problems = validatePageSetup(setup);
@@ -257,7 +261,7 @@ export function setPageSetup(sheet: SheetModel, patch: { [K in keyof PageSetupMo
   if (setup.colBreaks?.length === 0) delete setup.colBreaks;
   if (Object.keys(setup).length === 0) delete sheet.pageSetup;
   else sheet.pageSetup = setup;
-  return sheet.pageSetup ?? {};
+  return sheet.pageSetup === undefined ? {} : clonePageSetup(sheet.pageSetup);
 }
 
 /**
@@ -331,37 +335,74 @@ function splitReferences(text: string): string[] {
 }
 
 /**
+ * Parses the sheet prefix before `!` in a print reference.
+ */
+function parseSheetPrefix(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === '') return undefined;
+  if (trimmed.startsWith("'")) {
+    if (!trimmed.endsWith("'") || trimmed.length < 2) return undefined;
+    const inner = trimmed.slice(1, -1);
+    if (inner.replace(/''/g, '').includes("'")) return undefined;
+    const unescaped = inner.replace(/''/g, "'");
+    if (unescaped.startsWith('[')) return undefined;
+    return unescaped;
+  }
+  if (trimmed.includes('[') || trimmed.includes(']') || trimmed.includes("'")) return undefined;
+  return trimmed;
+}
+
+/**
  * Reads one reference of a print name.
  *
  * Accepts `Sheet!$A$1:$C$5`, a single cell, whole rows (`$1:$5`) and whole columns
- * (`$A:$C`), with or without the sheet name and the dollar signs.
+ * (`$A:$C`), with or without the sheet name and properly placed dollar signs.
+ * When `expectedSheetName` is provided, a prefix naming another worksheet is rejected.
  *
  * @param text Reference text.
- * @returns The range, or `undefined` when the text is not one.
+ * @param expectedSheetName Optional sheet name that any sheet prefix must match.
+ * @returns The range, or `undefined` when the text is not valid for the sheet.
  */
-export function parseAreaReference(text: string): CellRange | undefined {
+export function parseAreaReference(text: string, expectedSheetName?: string): CellRange | undefined {
   const bang = text.lastIndexOf('!');
-  const local = (bang < 0 ? text : text.slice(bang + 1)).replace(/\$/g, '').trim();
+  let local: string;
+  if (bang >= 0) {
+    const sheetName = parseSheetPrefix(text.slice(0, bang));
+    if (sheetName === undefined) return undefined;
+    if (expectedSheetName !== undefined && sheetName.toLocaleLowerCase() !== expectedSheetName.toLocaleLowerCase()) {
+      return undefined;
+    }
+    local = text.slice(bang + 1).trim();
+  } else {
+    local = text.trim();
+  }
 
-  let match = /^([A-Za-z]{1,3})(\d+)(?::([A-Za-z]{1,3})(\d+))?$/.exec(local);
+  let match = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6}))?$/.exec(local);
   if (match !== null) {
     const startCol = columnNameToIndex(match[1]!);
     const endCol = columnNameToIndex(match[3] ?? match[1]!);
     const startRow = Number(match[2]) - 1;
     const endRow = Number(match[4] ?? match[2]) - 1;
-    if (startCol === undefined || endCol === undefined || startRow < 0 || endRow < 0 || startRow > MAX_ROW_INDEX || endRow > MAX_ROW_INDEX) {
+    if (
+      startCol === undefined ||
+      endCol === undefined ||
+      startRow < 0 ||
+      endRow < 0 ||
+      startRow > MAX_ROW_INDEX ||
+      endRow > MAX_ROW_INDEX
+    ) {
       return undefined;
     }
     return normalizeRange({ start: { row: startRow, col: startCol }, end: { row: endRow, col: endCol } });
   }
-  match = /^(\d+):(\d+)$/.exec(local);
+  match = /^\$?([1-9]\d{0,6}):\$?([1-9]\d{0,6})$/.exec(local);
   if (match !== null) {
     const first = Number(match[1]) - 1;
     const last = Number(match[2]) - 1;
     if (first < 0 || last < 0 || first > MAX_ROW_INDEX || last > MAX_ROW_INDEX) return undefined;
     return normalizeRange({ start: { row: first, col: 0 }, end: { row: last, col: MAX_COLUMN_INDEX } });
   }
-  match = /^([A-Za-z]{1,3}):([A-Za-z]{1,3})$/.exec(local);
+  match = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(local);
   if (match !== null) {
     const first = columnNameToIndex(match[1]!);
     const last = columnNameToIndex(match[2]!);
@@ -377,9 +418,24 @@ export function parseAreaReference(text: string): CellRange | undefined {
  * @param sheetName Worksheet name.
  * @param range Range to write.
  * @returns Text such as `'Q1 2026'!$A$1:$C$5`, `Feuil1!$1:$3` or `Feuil1!$A:$B`.
+ * @throws RangeError when any row or column index is not an integer within worksheet bounds.
  */
 export function formatAreaReference(sheetName: string, range: CellRange): string {
   const { start, end } = normalizeRange(range);
+  if (
+    !Number.isInteger(start.row) ||
+    !Number.isInteger(end.row) ||
+    start.row < 0 ||
+    end.row > MAX_ROW_INDEX ||
+    !Number.isInteger(start.col) ||
+    !Number.isInteger(end.col) ||
+    start.col < 0 ||
+    end.col > MAX_COLUMN_INDEX
+  ) {
+    throw new RangeError(
+      `Print area out of worksheet bounds: rows ${start.row}..${end.row}, cols ${start.col}..${end.col}`,
+    );
+  }
   const prefix = `${quoteSheetName(sheetName)}!`;
   const wholeRows = start.col === 0 && end.col === MAX_COLUMN_INDEX;
   const wholeColumns = start.row === 0 && end.row === MAX_ROW_INDEX;
@@ -430,7 +486,7 @@ function writePrintName(workbook: WorkbookModel, sheet: SheetModel, name: string
 export function getPrintArea(workbook: WorkbookModel, sheet: SheetModel): CellRange[] | undefined {
   const entry = printName(workbook, sheet, PRINT_AREA_NAME);
   if (entry === undefined) return undefined;
-  const areas = splitReferences(entry.refersTo).map((part) => parseAreaReference(part));
+  const areas = splitReferences(entry.refersTo).map((part) => parseAreaReference(part, sheet.name));
   const found = areas.filter((area): area is CellRange => area !== undefined);
   return found.length === 0 ? undefined : found;
 }
@@ -469,7 +525,7 @@ export function getPrintTitles(workbook: WorkbookModel, sheet: SheetModel): Prin
   if (entry === undefined) return undefined;
   const titles: PrintTitles = {};
   for (const part of splitReferences(entry.refersTo)) {
-    const range = parseAreaReference(part);
+    const range = parseAreaReference(part, sheet.name);
     if (range === undefined) continue;
     if (range.start.col === 0 && range.end.col === MAX_COLUMN_INDEX) {
       titles.rows = { start: range.start.row, end: range.end.row };
@@ -486,6 +542,7 @@ export function getPrintTitles(workbook: WorkbookModel, sheet: SheetModel): Prin
  * @param workbook Workbook to edit.
  * @param sheet Worksheet to edit.
  * @param titles What to repeat; `undefined` or empty to repeat nothing.
+ * @throws RangeError when any row or column bound is out of worksheet range.
  */
 export function setPrintTitles(workbook: WorkbookModel, sheet: SheetModel, titles: PrintTitles | undefined): void {
   const parts: string[] = [];
@@ -511,17 +568,36 @@ export function setPrintTitles(workbook: WorkbookModel, sheet: SheetModel, title
 /**
  * Points a sheet's print names at its new name after a rename.
  *
- * The name is scoped to the sheet, so a stale prefix would still be read here;
- * Excel, though, checks it.
+ * The name is scoped to the sheet, so its stale prefix is read without matching
+ * `sheet.name` and rewritten to the new name.
  *
  * @param workbook Workbook owning the defined names.
  * @param sheet Worksheet that was renamed, carrying its new name.
  */
 export function retargetPrintNames(workbook: WorkbookModel, sheet: SheetModel): void {
-  const area = getPrintArea(workbook, sheet);
-  if (area !== undefined) setPrintArea(workbook, sheet, area);
-  const titles = getPrintTitles(workbook, sheet);
-  if (titles !== undefined) setPrintTitles(workbook, sheet, titles);
+  const areaEntry = printName(workbook, sheet, PRINT_AREA_NAME);
+  if (areaEntry !== undefined) {
+    const areas = splitReferences(areaEntry.refersTo)
+      .map((part) => parseAreaReference(part))
+      .filter((area): area is CellRange => area !== undefined);
+    if (areas.length > 0) setPrintArea(workbook, sheet, areas);
+  }
+  const titlesEntry = printName(workbook, sheet, PRINT_TITLES_NAME);
+  if (titlesEntry !== undefined) {
+    const titles: PrintTitles = {};
+    for (const part of splitReferences(titlesEntry.refersTo)) {
+      const range = parseAreaReference(part);
+      if (range === undefined) continue;
+      if (range.start.col === 0 && range.end.col === MAX_COLUMN_INDEX) {
+        titles.rows = { start: range.start.row, end: range.end.row };
+      } else if (range.start.row === 0 && range.end.row === MAX_ROW_INDEX) {
+        titles.columns = { start: range.start.col, end: range.end.col };
+      }
+    }
+    if (titles.rows !== undefined || titles.columns !== undefined) {
+      setPrintTitles(workbook, sheet, titles);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +619,8 @@ export interface HeaderFooterContext {
   pages: number;
   sheetName: string;
   fileName: string;
+  /** Optional directory path for `&Z`; omitted when no path separate from `fileName` is known. */
+  filePath?: string;
   /** When it prints; the caller states it so a preview is reproducible. */
   now: Date;
 }
@@ -550,8 +628,8 @@ export interface HeaderFooterContext {
 /**
  * Splits a header or footer into its sections.
  *
- * Text before any `&L`, `&C` or `&R` is the center section, as Excel reads it.
- * Codes are left in the text: {@link renderHeaderFooter} resolves them.
+ * Text before any `&L`, `&C` or `&R` (case-insensitive) is the center section, as
+ * Excel reads it. Codes are left in the text: {@link renderHeaderFooter} resolves them.
  *
  * @param text Header or footer in Excel's code language.
  * @returns The three sections.
@@ -566,8 +644,9 @@ export function parseHeaderFooter(text: string): HeaderFooterSections {
       continue;
     }
     const next = text[index + 1];
-    if (next === 'L' || next === 'C' || next === 'R') {
-      current = next === 'L' ? 'left' : next === 'C' ? 'center' : 'right';
+    const upper = next?.toUpperCase();
+    if (upper === 'L' || upper === 'C' || upper === 'R') {
+      current = upper === 'L' ? 'left' : upper === 'C' ? 'center' : 'right';
       index += 1;
     } else if (next === undefined) {
       sections[current] += '&';
@@ -585,11 +664,12 @@ const pad = (value: number, width = 2): string => String(value).padStart(width, 
 /**
  * Resolves the codes of one section to the text it prints.
  *
- * Supported: `&P` page, `&N` pages, `&D` date, `&T` time, `&F` file, `&A` sheet,
- * `&&` an ampersand, `&+n` / `&-n` page offsets. Font, size, colour and style
- * codes (`&"Arial,Bold"`, `&12`, `&K00FF00`, `&B`, `&I`, `&U`, `&S`, `&X`, `&Y`,
- * `&E`, `&G`) are dropped: they style text, and the preview has no use for them.
- * A path and a file name (`&Z`) print as the file name.
+ * Supported (case-insensitive): `&P` page (with optional Excel offset `&P+n` /
+ * `&P-n`), `&N` pages, `&D` date, `&T` time, `&F` file name, `&Z` file path,
+ * `&A` sheet, `&&` an ampersand, and `&+n` / `&-n` legacy offsets. Font, size,
+ * colour and style codes (`&"Arial,Bold"`, `&12`, `&K00FF00`, `&B`, `&I`, `&U`,
+ * `&S`, `&X`, `&Y`, `&E`, `&G`) are dropped: they style text, and the preview
+ * has no use for them.
  *
  * @param section Section text.
  * @param context The page it prints on.
@@ -609,13 +689,22 @@ export function renderSection(section: string, context: HeaderFooterContext): st
       break;
     }
     index += 1;
-    switch (code) {
+    const upper = code.toUpperCase();
+    switch (upper) {
       case '&':
         output += '&';
         break;
-      case 'P':
-        output += String(context.page);
+      case 'P': {
+        const offsetMatch = /^([+-])(\d+)/.exec(section.slice(index + 1));
+        if (offsetMatch !== null) {
+          const sign = offsetMatch[1] === '+' ? 1 : -1;
+          output += String(context.page + sign * Number(offsetMatch[2]));
+          index += offsetMatch[0].length;
+        } else {
+          output += String(context.page);
+        }
         break;
+      }
       case 'N':
         output += String(context.pages);
         break;
@@ -626,8 +715,10 @@ export function renderSection(section: string, context: HeaderFooterContext): st
         output += `${pad(context.now.getHours())}:${pad(context.now.getMinutes())}:${pad(context.now.getSeconds())}`;
         break;
       case 'F':
-      case 'Z':
         output += context.fileName;
+        break;
+      case 'Z':
+        output += context.filePath ?? '';
         break;
       case 'A':
         output += context.sheetName;
@@ -647,7 +738,7 @@ export function renderSection(section: string, context: HeaderFooterContext): st
       case '-': {
         const digits = /^\d+/.exec(section.slice(index + 1))?.[0];
         if (digits !== undefined) {
-          output += String(context.page + (code === '+' ? 1 : -1) * Number(digits));
+          output += String(context.page + (upper === '+' ? 1 : -1) * Number(digits));
           index += digits.length;
         }
         break;

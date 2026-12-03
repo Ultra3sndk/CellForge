@@ -6,7 +6,16 @@
 import { strFromU8, unzlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
-import { createEmptyWorkbook, parseRange, setCellValue, setPageSetup, setPrintArea, type WorkbookModel } from '@cellforge/model';
+import {
+  applyStyleToRange,
+  createChart,
+  createEmptyWorkbook,
+  parseRange,
+  setCellValue,
+  setPageSetup,
+  setPrintArea,
+  type WorkbookModel,
+} from '@cellforge/model';
 import { PdfExportError, workbookToPdf } from '@cellforge/xlsx-io';
 
 const NOW = new Date(2026, 1, 3, 4, 5, 6);
@@ -182,5 +191,54 @@ describe('workbookToPdf', () => {
     expect(() => workbookToPdf(empty)).toThrow(/nothing to print/);
     expect(() => workbookToPdf(workbook(2, 2), { sheets: [] })).toThrow(/no sheet/);
     expect(() => workbookToPdf(workbook(2, 2), { sheets: [9] })).toThrow(/no sheet/);
+  });
+
+  it('draws cell borders (thin, dashed, double, colored), vector charts, and transliterated Unicode', () => {
+    const model = createEmptyWorkbook({ firstSheetName: 'Synthese' });
+    const sheet = model.sheets[0]!;
+    setCellValue(sheet, 'A1', 'Trimestre');
+    setCellValue(sheet, 'B1', 'CA ≤ 1\u202F000 € → Č');
+    setCellValue(sheet, 'A2', 'T1');
+    setCellValue(sheet, 'B2', 120);
+    setCellValue(sheet, 'A3', 'T2');
+    setCellValue(sheet, 'B3', 250);
+
+    applyStyleToRange(model, sheet, parseRange('A1:B1')!, {
+      border: {
+        top: { style: 'thick', color: 'FF1F4E79' },
+        bottom: { style: 'double', color: 'FF000000' },
+        left: { style: 'dashed', color: 'FFCC0000' },
+        right: { style: 'dotted' },
+      },
+    });
+
+    sheet.charts = [
+      createChart(sheet, {
+        type: 'col',
+        grouping: 'stacked',
+        showDataLabels: true,
+        title: 'Ventes trimestrielles',
+        dataRange: 'A1:B3',
+        anchor: {
+          kind: 'oneCell',
+          from: { col: 0, row: 4, colOff: 0, rowOff: 0 },
+          ext: { cx: 3_600_000, cy: 1_800_000 },
+        },
+      }),
+    ];
+
+    const result = workbookToPdf(model, { now: NOW });
+    const [page] = pagesOf(result.bytes);
+    expect(page).toBeDefined();
+    // Dashed/dotted border dash operators & chart title/palette fill must appear in the vector stream.
+    expect(page!.content).toContain('[3 2] 0 d');
+    expect(page!.content).toContain('[1 1.5] 0 d');
+    expect(page!.content).toContain('0.298 0.471 0.659 rg');
+    const strings = drawn(page!.content);
+    expect(strings).toContain('Ventes trimestrielles');
+    expect(strings).toContain('120');
+    expect(strings).toContain('250');
+    // Narrow no-break space, ≤, →, and Č transliterate cleanly instead of becoming `?`.
+    expect(strings.some((text) => text.includes('CA <= 1 000') && text.includes('-> C'))).toBe(true);
   });
 });

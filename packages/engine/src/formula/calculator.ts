@@ -18,6 +18,7 @@
 import {
   MAX_COLUMN_INDEX,
   MAX_ROW_INDEX,
+  expandStructuredReferences,
   forEachCellInRange,
   formatRangeA1,
   parseCellKey,
@@ -26,6 +27,7 @@ import {
   type CellKey,
   type CellModel,
   type CellRef,
+  type DefinedNameModel,
   type SheetModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -34,12 +36,15 @@ import type { ComputedCell } from '../ports.js';
 import { evaluate, type EvalContext, type Host } from './evaluate.js';
 import { FormulaSyntaxError, parseFormula, type Node } from './parser.js';
 import {
+  MAX_ARRAY_CELLS,
   arrayOf,
   error,
   formatNumber,
   isArray,
   isError,
   isLambda,
+  isMultiCellArray,
+  itemAt,
   toRows,
   type Item,
   type Value,
@@ -72,6 +77,9 @@ interface Claim {
 }
 
 const MAX_PASSES = 6;
+const DIRECT_DEP_THRESHOLD = 64;
+const RUN_INTERNAL = Symbol('WorkbookCalculator.run');
+const EMPTY_RELEASED: Map<string, Set<CellKey>> = new Map();
 
 /** A cell's identity across worksheets. */
 function idOf(sheetId: string, key: CellKey): string {
@@ -109,8 +117,12 @@ function describeItem(sheetId: string, key: CellKey, item: Item): ComputedCell {
 class Pass {
   readonly #calculator: WorkbookCalculator;
   readonly #hints: Map<string, string>;
+  readonly #confirmedHints: Map<string, string>;
+  readonly #remembered: Map<string, string>;
   readonly #values = new Map<string, Item>();
   readonly #running = new Set<string>();
+  readonly #resolvingNames = new Set<string>();
+  readonly #dynamicResults = new Set<string>();
   readonly claims = new Map<string, Claim>();
   readonly owners = new Map<string, string>();
   readonly readBlank = new Set<string>();
@@ -119,9 +131,20 @@ class Pass {
   readonly blocked = new Set<string>();
   readonly #trees = new Map<string, Node | FormulaSyntaxError>();
 
-  constructor(calculator: WorkbookCalculator, hints: Map<string, string>) {
+  constructor(
+    calculator: WorkbookCalculator,
+    hints: Map<string, string>,
+    confirmedHints: Map<string, string>,
+    remembered: Map<string, string>,
+  ) {
     this.#calculator = calculator;
     this.#hints = hints;
+    this.#confirmedHints = confirmedHints;
+    this.#remembered = remembered;
+  }
+
+  get values(): ReadonlyMap<string, Item> {
+    return this.#values;
   }
 
   get host(): Host {
@@ -129,11 +152,18 @@ class Pass {
       sheetId: (name) => this.#calculator.sheetByName(name)?.id,
       range: (sheetId, from, to) => this.#range(sheetId, from, to),
       spill: (sheetId, anchor) => this.#spillOf(sheetId, anchor),
+      resolveName: (sheetId, name, at) => this.#resolveName(sheetId, name, at),
     };
   }
 
-  context(sheetId: string): EvalContext {
-    return { host: this.host, sheetId, scope: new Map(), state: { depth: 0 } };
+  context(sheetId: string, at?: CellRef): EvalContext {
+    return {
+      host: this.host,
+      sheetId,
+      ...(at === undefined ? {} : { at }),
+      scope: new Map(),
+      state: { depth: 0, steps: 0 },
+    };
   }
 
   /** Parses a formula once, however many cells use it. */
@@ -151,8 +181,28 @@ class Pass {
     return tree;
   }
 
+  #resolveName(sheetId: string, upperName: string, at?: CellRef): Value | undefined {
+    const def = this.#calculator.definedName(sheetId, upperName);
+    if (def === undefined) return undefined;
+    const key = `${def.sheetId ?? ''}\u0000${upperName}`;
+    if (this.#resolvingNames.has(key)) return error('#CALC!');
+    const evalSheetId = def.sheetId ?? sheetId;
+    const evalSheet = this.#calculator.sheetById(evalSheetId);
+    const expanded = this.#calculator.expandFormula(def.refersTo, evalSheet, at);
+    const tree = this.parse(expanded);
+    if (tree instanceof FormulaSyntaxError) return error('#NAME?');
+    this.#resolvingNames.add(key);
+    try {
+      return evaluate(tree, this.context(evalSheetId, at));
+    } finally {
+      this.#resolvingNames.delete(key);
+    }
+  }
+
   #range(sheetId: string, from: CellRef, to: CellRef): Value {
-    if (from.row === to.row && from.col === to.col) return this.#item(sheetId, from);
+    if (from.row === to.row && from.col === to.col) {
+      return { kind: 'array', rows: [[this.#item(sheetId, from)]], singleRef: true };
+    }
     const rows: Item[][] = [];
     for (let row = from.row; row <= to.row; row += 1) {
       const line: Item[] = [];
@@ -165,11 +215,17 @@ class Pass {
   #spillOf(sheetId: string, anchor: CellRef): Value {
     const key = toCellKey(anchor);
     const sheet = this.#calculator.sheetById(sheetId);
-    if (sheet?.cells.get(key)?.f === undefined) return error('#REF!');
-    this.settle(idOf(sheetId, key));
-    const claim = this.claims.get(idOf(sheetId, key));
-    if (claim === undefined) return error('#REF!');
-    return arrayOf(claim.rows.map((row) => [...row]));
+    const cell = sheet?.cells.get(key);
+    if (cell?.f === undefined) return error('#REF!');
+    const id = idOf(sheetId, key);
+    const settled = this.settle(id);
+    const claim = this.claims.get(id);
+    if (claim !== undefined) return arrayOf(claim.rows.map((row) => [...row]));
+    if (isError(settled)) return settled;
+    if (this.#dynamicResults.has(id) || cell.D === true || cell.F !== undefined) {
+      return arrayOf([[settled]]);
+    }
+    return error('#REF!');
   }
 
   #fromClaim(id: string, claimId: string): Item {
@@ -188,14 +244,21 @@ class Pass {
     const owner = this.owners.get(id);
     if (owner !== undefined) return this.#fromClaim(id, owner);
 
-    // The model remembers which anchor filled this cell last time: it has to run first.
+    // The model or an earlier pass remembers which anchor filled this cell: it has to run first.
     const hinted = this.#hints.get(id);
     if (hinted !== undefined && hinted !== id) {
-      // The anchor is being calculated, and is asking for what it would fill: a cycle.
-      if (this.#running.has(hinted)) return error('#CALC!');
+      if (this.#running.has(hinted)) {
+        // A confirmed spill in the current calculation is a genuine cycle; a stale remembered
+        // hint whose formula may no longer spill is read as blank first and rechecked if it does.
+        if (this.#confirmedHints.get(id) === hinted) return error('#CALC!');
+        this.readBlank.add(id);
+        return null;
+      }
       this.settle(hinted);
       const found = this.owners.get(id);
-      return found === undefined ? null : this.#fromClaim(id, found);
+      if (found !== undefined) return this.#fromClaim(id, found);
+      this.readBlank.add(id);
+      return null;
     }
 
     const cell = sheet.cells.get(key);
@@ -219,12 +282,14 @@ class Pass {
 
     this.#running.add(id);
     try {
-      const tree = this.parse(cell.f);
+      const at = parseCellKey(key);
+      const expanded = this.#calculator.expandFormula(cell.f, sheet, at);
+      const tree = this.parse(expanded);
       if (tree instanceof FormulaSyntaxError) {
         this.failures.push({ sheetId, key, reason: tree.message });
         return this.#store(id, error('#NAME?'));
       }
-      return this.#place(id, sheet, key, cell, evaluate(tree, this.context(sheetId)));
+      return this.#place(id, sheet, key, cell, evaluate(tree, this.context(sheetId, at)));
     } finally {
       this.#running.delete(id);
     }
@@ -237,23 +302,30 @@ class Pass {
 
   #place(id: string, sheet: SheetModel, key: CellKey, cell: CellModel, value: Value): Item {
     if (isLambda(value)) return this.#store(id, error('#CALC!'));
-    if (!isArray(value) || (value.rows.length === 1 && value.rows[0]?.length === 1)) {
+    if (isArray(value) && value.singleRef !== true) this.#dynamicResults.add(id);
+
+    // A legacy array formula fills the range it was entered over, broadcasting scalars/vectors and padding with `#N/A`.
+    const fixed = cell.F !== undefined && cell.D !== true ? parseRange(cell.F) : undefined;
+    if (fixed !== undefined) {
+      const height = fixed.end.row - fixed.start.row + 1;
+      const width = fixed.end.col - fixed.start.col + 1;
+      if (height * width > MAX_ARRAY_CELLS) return this.#store(id, error('#NUM!'));
+      if (height * width === 1) {
+        return this.#store(id, isArray(value) ? (value.rows[0]?.[0] ?? null) : value);
+      }
+      const source = toRows(value);
+      const rows = Array.from({ length: height }, (_, r) =>
+        Array.from({ length: width }, (_, c) => itemAt(source, r, c) ?? error('#N/A')),
+      );
+      return this.#claim(id, sheet.id, key, { row: fixed.start.row, col: fixed.start.col }, rows, false);
+    }
+
+    if (!isMultiCellArray(value)) {
       return this.#store(id, isArray(value) ? (value.rows[0]?.[0] ?? null) : value);
     }
 
     const origin = parseCellKey(key);
     if (origin === undefined) return this.#store(id, error('#REF!'));
-
-    // A legacy array formula fills the range it was entered over, no more and no less.
-    const fixed = cell.F !== undefined && cell.D !== true ? parseRange(cell.F) : undefined;
-    if (fixed !== undefined) {
-      const height = fixed.end.row - fixed.start.row + 1;
-      const width = fixed.end.col - fixed.start.col + 1;
-      const rows = Array.from({ length: height }, (_, r) =>
-        Array.from({ length: width }, (_, c) => value.rows[r]?.[c] ?? error('#N/A')),
-      );
-      return this.#claim(id, sheet.id, key, { row: fixed.start.row, col: fixed.start.col }, rows, false);
-    }
 
     const height = value.rows.length;
     const width = value.rows[0]?.length ?? 0;
@@ -274,7 +346,7 @@ class Pass {
       if (id === anchorId) return;
       const owner = this.owners.get(id);
       const existing = sheet.cells.get(key);
-      const constant = existing !== undefined && existing.t !== 'z' && existing.v !== undefined && !this.#hints.has(id);
+      const constant = existing !== undefined && existing.t !== 'z' && existing.v !== undefined && !this.#remembered.has(id);
       if ((owner !== undefined && owner !== anchorId) || existing?.f !== undefined || constant) {
         blocked = true;
         return false;
@@ -306,6 +378,8 @@ export class WorkbookCalculator {
   readonly #workbook: WorkbookModel;
   readonly #byId = new Map<string, SheetModel>();
   readonly #byName = new Map<string, SheetModel>();
+  readonly #globalNames = new Map<string, DefinedNameModel>();
+  readonly #sheetNames = new Map<string, Map<string, DefinedNameModel>>();
 
   /**
    * @param workbook Workbook to calculate; it is read, never written.
@@ -314,8 +388,49 @@ export class WorkbookCalculator {
     this.#workbook = workbook;
     for (const sheet of workbook.sheets) {
       this.#byId.set(sheet.id, sheet);
-      this.#byName.set(sheet.name.toLocaleLowerCase(), sheet);
+      this.#byName.set(sheet.name.toLowerCase(), sheet);
     }
+    for (const defined of workbook.definedNames) {
+      const key = defined.name.toUpperCase();
+      if (defined.sheetId === undefined) {
+        this.#globalNames.set(key, defined);
+      } else {
+        let map = this.#sheetNames.get(defined.sheetId);
+        if (map === undefined) {
+          map = new Map();
+          this.#sheetNames.set(defined.sheetId, map);
+        }
+        map.set(key, defined);
+      }
+    }
+  }
+
+  /**
+   * Resolves a defined name in the given worksheet scope (sheet-scoped before workbook-scoped).
+   *
+   * @param sheetId Current worksheet identifier.
+   * @param upperName Upper-cased defined name.
+   * @returns The defined name entry, if any.
+   */
+  definedName(sheetId: string, upperName: string): DefinedNameModel | undefined {
+    return this.#sheetNames.get(sheetId)?.get(upperName) ?? this.#globalNames.get(upperName);
+  }
+
+  /**
+   * Rewrites structured table references (`Table1[Col]`, `[@Col]`) into A1 ranges
+   * when brackets are present in the formula.
+   *
+   * @param formula Formula text, with or without leading `=`.
+   * @param sheet Worksheet containing the formula, if known.
+   * @param at Cell coordinates for row-relative specifiers (`[@Col]`), if known.
+   * @returns Formula with resolvable structured references expanded to A1.
+   */
+  expandFormula(formula: string, sheet?: SheetModel, at?: CellRef): string {
+    if (!formula.includes('[')) return formula;
+    return expandStructuredReferences(this.#workbook, formula, {
+      ...(sheet === undefined ? {} : { sheet }),
+      ...(at === undefined ? {} : { row: at.row, col: at.col }),
+    });
   }
 
   /**
@@ -331,7 +446,7 @@ export class WorkbookCalculator {
    * @returns The worksheet, if there is one.
    */
   sheetByName(name: string): SheetModel | undefined {
-    return this.#byName.get(name.toLocaleLowerCase());
+    return this.#byName.get(name.toLowerCase());
   }
 
   /** Which anchor filled which cell last time, as the model records it. */
@@ -342,6 +457,8 @@ export class WorkbookCalculator {
         if (cell.f === undefined || cell.F === undefined) continue;
         const range = parseRange(cell.F);
         if (range === undefined) continue;
+        const count = (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1);
+        if (count > MAX_ARRAY_CELLS) continue;
         const anchor = idOf(sheet.id, key);
         forEachCellInRange(range, (ref) => {
           const spilled = idOf(sheet.id, toCellKey(ref));
@@ -369,20 +486,45 @@ export class WorkbookCalculator {
     return ids;
   }
 
-  #run(): { pass: Pass; remembered: Map<string, string> } {
+  [RUN_INTERNAL](): { pass: Pass; remembered: Map<string, string>; formulaIds: string[] } {
+    const formulaIds = this.#formulaCells();
+    const { pass, remembered } = this.#run(formulaIds);
+    return { pass, remembered, formulaIds };
+  }
+
+  #run(formulaIds: readonly string[] = this.#formulaCells()): { pass: Pass; remembered: Map<string, string> } {
     const remembered = this.#remembered();
     let hints = new Map(remembered);
-    let pass = new Pass(this, hints);
+    let confirmedHints = new Map<string, string>();
     for (let attempt = 1; ; attempt += 1) {
-      pass = new Pass(this, hints);
-      for (const id of this.#formulaCells()) pass.settle(id);
-      // A spill that read as blank before it was known: run again knowing it.
-      const late = [...pass.owners].filter(([cell]) => pass.readBlank.has(cell) && !hints.has(cell));
-      if (late.length === 0 || attempt >= MAX_PASSES) break;
+      const pass = new Pass(this, hints, confirmedHints, remembered);
+      for (const id of formulaIds) pass.settle(id);
+      // A spill that read as blank before its current owner was known: run again knowing it.
+      const late = [...pass.owners].filter(
+        ([cell, anchor]) => pass.readBlank.has(cell) && confirmedHints.get(cell) !== anchor,
+      );
+      if (late.length === 0) return { pass, remembered };
+      if (attempt >= MAX_PASSES) {
+        const reported = new Set<string>();
+        for (const [, anchor] of late) {
+          if (reported.has(anchor)) continue;
+          reported.add(anchor);
+          const { sheetId, key } = splitId(anchor);
+          pass.failures.push({
+            sheetId,
+            key,
+            reason: `Spill dependencies did not converge within ${MAX_PASSES} passes`,
+          });
+        }
+        return { pass, remembered };
+      }
       hints = new Map(hints);
-      for (const [cell, anchor] of late) hints.set(cell, anchor);
+      confirmedHints = new Map(confirmedHints);
+      for (const [cell, anchor] of late) {
+        hints.set(cell, anchor);
+        confirmedHints.set(cell, anchor);
+      }
     }
-    return { pass, remembered };
   }
 
   /**
@@ -392,7 +534,7 @@ export class WorkbookCalculator {
    *   an earlier spill no longer reaches.
    */
   calculate(): Calculation {
-    const { pass, remembered } = this.#run();
+    const { pass, remembered, formulaIds } = this[RUN_INTERNAL]();
     const cells = new Map<string, Map<CellKey, ComputedCell>>();
     const into = (sheetId: string): Map<CellKey, ComputedCell> => {
       let map = cells.get(sheetId);
@@ -403,7 +545,7 @@ export class WorkbookCalculator {
       return map;
     };
 
-    for (const id of this.#formulaCells()) {
+    for (const id of formulaIds) {
       const { sheetId, key } = splitId(id);
       const cell = this.#byId.get(sheetId)?.cells.get(key);
       const computed = describeItem(sheetId, key, pass.settle(id));
@@ -461,21 +603,600 @@ export class WorkbookCalculator {
    * @throws Error when the worksheet does not exist.
    */
   evaluate(sheetId: string, formula: string, at: CellRef = { row: 0, col: 0 }): ComputedCell {
-    if (!this.#byId.has(sheetId)) throw new Error(`Unknown worksheet: ${sheetId}`);
-    const tree = parseFormula(formula);
+    const sheet = this.#byId.get(sheetId);
+    if (sheet === undefined) throw new Error(`Unknown worksheet: ${sheetId}`);
+    const expanded = this.expandFormula(formula, sheet, at);
+    const tree = parseFormula(expanded);
     const { pass } = this.#run();
-    const value = evaluate(tree, pass.context(sheetId));
+    const value = evaluate(tree, pass.context(sheetId, at));
     const key = toCellKey(at);
     const rows = isLambda(value) ? [[error('#CALC!') as Item]] : toRows(value);
-    const computed = describeItem(sheetId, key, rows[0]?.[0] ?? null);
-    computed.formula = formula.startsWith('=') ? formula.slice(1) : formula;
+    const formulaText = formula.startsWith('=') ? formula.slice(1) : formula;
     const height = rows.length;
     const width = rows[0]?.length ?? 0;
     if (height * width > 1) {
-      computed.spill = formatRangeA1({ start: at, end: { row: at.row + height - 1, col: at.col + width - 1 } });
+      const lastRow = at.row + height - 1;
+      const lastCol = at.col + width - 1;
+      if (lastRow > MAX_ROW_INDEX || lastCol > MAX_COLUMN_INDEX) {
+        const spillError = describeItem(sheetId, key, error('#SPILL!'));
+        spillError.formula = formulaText;
+        spillError.spill = key;
+        return spillError;
+      }
+      const computed = describeItem(sheetId, key, rows[0]?.[0] ?? null);
+      computed.formula = formulaText;
+      computed.spill = formatRangeA1({ start: at, end: { row: lastRow, col: lastCol } });
+      return computed;
     }
+    const computed = describeItem(sheetId, key, rows[0]?.[0] ?? null);
+    computed.formula = formulaText;
     return computed;
   }
+}
+
+/** A single cell whose value changed before an incremental recalculation. */
+export interface IncrementalChange {
+  readonly sheetId: string;
+  readonly key: CellKey;
+}
+
+interface RangeDependent {
+  readonly from: CellRef;
+  readonly to: CellRef;
+  readonly formulaId: string;
+}
+
+/**
+ * Dependency-tracked recalculator over a workbook whose formula graph stays fixed
+ * while constant cells change (such as Goal Seek and Solver probes).
+ *
+ * The first calculation builds the reverse dependency graph and caches parsed ASTs
+ * and scalar values. Subsequent {@link recalculate} calls only evaluate the
+ * transitive closure of formula cells depending on the changed cells. Workbooks
+ * containing dynamic spills or legacy array formulas safely fall back to full
+ * recalculation.
+ */
+export class IncrementalWorkbookCalculator {
+  readonly #workbook: WorkbookModel;
+  #calculator: WorkbookCalculator | undefined;
+  #initialized = false;
+  #incrementalCapable = false;
+  #formulaIds = new Set<string>();
+  #astCache = new Map<string, Node | FormulaSyntaxError>();
+  #nameAstCache = new Map<string, Node | FormulaSyntaxError>();
+  #cellDependents = new Map<string, Set<string>>();
+  #rangeDependents = new Map<string, RangeDependent[]>();
+  #cachedValues = new Map<string, Item>();
+  #cachedCells = new Map<string, Map<CellKey, ComputedCell>>();
+  #cachedFailures: CalculationFailure[] = [];
+  #lastEvaluatedFormulas = 0;
+  #totalEvaluatedFormulas = 0;
+  #lastMode: 'full' | 'incremental' = 'full';
+
+  /**
+   * @param workbook Workbook to calculate repeatedly as constant inputs vary.
+   */
+  constructor(workbook: WorkbookModel) {
+    this.#workbook = workbook;
+  }
+
+  /** Number of formula cells evaluated by the most recent calculation call. */
+  get lastEvaluatedFormulas(): number {
+    return this.#lastEvaluatedFormulas;
+  }
+
+  /** Total number of formula cell evaluations across the session's lifetime. */
+  get totalEvaluatedFormulas(): number {
+    return this.#totalEvaluatedFormulas;
+  }
+
+  /** Whether the most recent call ran incrementally or via a full pass. */
+  get lastMode(): 'full' | 'incremental' {
+    return this.#lastMode;
+  }
+
+  /** Drops the cached dependency graph and forces a full rebuild on the next call. */
+  invalidate(): void {
+    this.#initialized = false;
+    this.#incrementalCapable = false;
+    this.#calculator = undefined;
+    this.#formulaIds.clear();
+    this.#astCache.clear();
+    this.#nameAstCache.clear();
+    this.#cellDependents.clear();
+    this.#rangeDependents.clear();
+    this.#cachedValues.clear();
+    this.#cachedCells.clear();
+    this.#cachedFailures = [];
+  }
+
+  /**
+   * Recalculates the workbook after the given constant cells changed.
+   *
+   * @param changes Cells whose values changed since the previous calculation.
+   *   When omitted or before initialization, a full calculation builds the cache.
+   * @returns Immutable snapshot of the calculated workbook.
+   */
+  recalculate(changes?: readonly IncrementalChange[]): Calculation {
+    if (!this.#initialized || !this.#incrementalCapable || changes === undefined) {
+      return this.#rebuild();
+    }
+    const calculator = this.#calculator!;
+    const dirty = this.#collectDirty(changes);
+    if (dirty.size === 0) {
+      this.#lastEvaluatedFormulas = 0;
+      this.#lastMode = 'incremental';
+      return {
+        cells: this.#cachedCells,
+        failures: this.#cachedFailures,
+        released: EMPTY_RELEASED,
+      };
+    }
+
+    const freshValues = new Map<string, Item>();
+    const running = new Set<string>();
+    const resolvingNames = new Set<string>();
+    let fellBackToSpill = false;
+
+    const readItem = (sheetId: string, ref: CellRef): Item => {
+      const sheet = calculator.sheetById(sheetId);
+      if (sheet === undefined) return error('#REF!');
+      const key = toCellKey(ref);
+      const id = idOf(sheetId, key);
+      if (dirty.has(id)) return settleDirty(id);
+      if (this.#formulaIds.has(id)) return this.#cachedValues.get(id) ?? null;
+      const cell = sheet.cells.get(key);
+      if (cell === undefined || cell.t === 'z') return null;
+      return constantOf(cell);
+    };
+
+    const resolveName = (sheetId: string, upperName: string, at?: CellRef): Value | undefined => {
+      const def = calculator.definedName(sheetId, upperName);
+      if (def === undefined) return undefined;
+      const nameKey = `${def.sheetId ?? ''}\u0000${upperName}`;
+      if (resolvingNames.has(nameKey)) return error('#CALC!');
+      const evalSheetId = def.sheetId ?? sheetId;
+      const evalSheet = calculator.sheetById(evalSheetId);
+      const expanded = calculator.expandFormula(def.refersTo, evalSheet, at);
+      let tree = this.#nameAstCache.get(expanded);
+      if (tree === undefined) {
+        try {
+          tree = parseFormula(expanded);
+        } catch (caught) {
+          if (!(caught instanceof FormulaSyntaxError)) throw caught;
+          tree = caught;
+        }
+        this.#nameAstCache.set(expanded, tree);
+      }
+      if (tree instanceof FormulaSyntaxError) return error('#NAME?');
+      resolvingNames.add(nameKey);
+      try {
+        return evaluate(tree, {
+          host,
+          sheetId: evalSheetId,
+          ...(at === undefined ? {} : { at }),
+          scope: new Map(),
+          state: { depth: 0, steps: 0 },
+        });
+      } finally {
+        resolvingNames.delete(nameKey);
+      }
+    };
+
+    const host: Host = {
+      sheetId: (name) => calculator.sheetByName(name)?.id,
+      range: (sheetId, from, to) => {
+        if (from.row === to.row && from.col === to.col) {
+          return { kind: 'array', rows: [[readItem(sheetId, from)]], singleRef: true };
+        }
+        const rows: Item[][] = [];
+        for (let row = from.row; row <= to.row; row += 1) {
+          const line: Item[] = [];
+          for (let col = from.col; col <= to.col; col += 1) line.push(readItem(sheetId, { row, col }));
+          rows.push(line);
+        }
+        return { kind: 'array', rows };
+      },
+      spill: () => {
+        fellBackToSpill = true;
+        return error('#REF!');
+      },
+      resolveName,
+    };
+
+    const settleDirty = (id: string): Item => {
+      const known = freshValues.get(id);
+      if (known !== undefined) return known;
+      if (running.has(id)) return error('#CALC!');
+      const { sheetId, key } = splitId(id);
+      const tree = this.#astCache.get(id);
+      if (tree === undefined) return null;
+      if (tree instanceof FormulaSyntaxError) {
+        const err = error('#NAME?');
+        freshValues.set(id, err);
+        return err;
+      }
+      running.add(id);
+      try {
+        const at = parseCellKey(key);
+        const value = evaluate(tree, {
+          host,
+          sheetId,
+          ...(at === undefined ? {} : { at }),
+          scope: new Map(),
+          state: { depth: 0, steps: 0 },
+        });
+        if (isMultiCellArray(value)) {
+          fellBackToSpill = true;
+          return error('#SPILL!');
+        }
+        const item: Item = isLambda(value)
+          ? error('#CALC!')
+          : isArray(value)
+            ? (value.rows[0]?.[0] ?? null)
+            : value;
+        freshValues.set(id, item);
+        return item;
+      } finally {
+        running.delete(id);
+      }
+    };
+
+    for (const id of dirty) {
+      settleDirty(id);
+      if (fellBackToSpill) {
+        this.#incrementalCapable = false;
+        return this.#rebuild();
+      }
+    }
+
+    const nextCells = new Map(this.#cachedCells);
+    const clonedSheets = new Set<string>();
+    for (const [id, item] of freshValues) {
+      this.#cachedValues.set(id, item);
+      const { sheetId, key } = splitId(id);
+      let sheetMap = nextCells.get(sheetId);
+      if (!clonedSheets.has(sheetId)) {
+        sheetMap = new Map(sheetMap);
+        nextCells.set(sheetId, sheetMap);
+        clonedSheets.add(sheetId);
+      }
+      const formula = calculator.sheetById(sheetId)?.cells.get(key)?.f;
+      const computed = describeItem(sheetId, key, item);
+      if (formula !== undefined) computed.formula = formula;
+      sheetMap!.set(key, computed);
+    }
+    this.#cachedCells = nextCells;
+    this.#lastEvaluatedFormulas = dirty.size;
+    this.#totalEvaluatedFormulas += dirty.size;
+    this.#lastMode = 'incremental';
+    return {
+      cells: this.#cachedCells,
+      failures: this.#cachedFailures,
+      released: EMPTY_RELEASED,
+    };
+  }
+
+  #rebuild(): Calculation {
+    const calculator = new WorkbookCalculator(this.#workbook);
+    const { pass, remembered, formulaIds } = calculator[RUN_INTERNAL]();
+    const cells = new Map<string, Map<CellKey, ComputedCell>>();
+    const into = (sheetId: string): Map<CellKey, ComputedCell> => {
+      let map = cells.get(sheetId);
+      if (map === undefined) {
+        map = new Map();
+        cells.set(sheetId, map);
+      }
+      return map;
+    };
+
+    for (const id of formulaIds) {
+      const { sheetId, key } = splitId(id);
+      const cell = calculator.sheetById(sheetId)?.cells.get(key);
+      const computed = describeItem(sheetId, key, pass.settle(id));
+      if (cell?.f !== undefined) computed.formula = cell.f;
+      const claim = pass.claims.get(id);
+      if (pass.blocked.has(id)) computed.spill = key;
+      if (claim?.dynamic === true) {
+        const rows = claim.rows.length;
+        const cols = claim.rows[0]?.length ?? 0;
+        computed.spill = formatRangeA1({
+          start: claim.origin,
+          end: { row: claim.origin.row + rows - 1, col: claim.origin.col + cols - 1 },
+        });
+      }
+      into(sheetId).set(key, computed);
+    }
+
+    for (const [id, claim] of pass.claims) {
+      for (let r = 0; r < claim.rows.length; r += 1) {
+        for (let c = 0; c < (claim.rows[r]?.length ?? 0); c += 1) {
+          const key = toCellKey({ row: claim.origin.row + r, col: claim.origin.col + c });
+          if (idOf(claim.sheetId, key) === id) continue;
+          const spilled = describeItem(claim.sheetId, key, claim.rows[r]?.[c] ?? null);
+          spilled.spilledFrom = claim.anchor;
+          into(claim.sheetId).set(key, spilled);
+        }
+      }
+    }
+
+    const released = new Map<string, Set<CellKey>>();
+    for (const cell of remembered.keys()) {
+      if (pass.owners.has(cell)) continue;
+      const { sheetId, key } = splitId(cell);
+      let set = released.get(sheetId);
+      if (set === undefined) {
+        set = new Set();
+        released.set(sheetId, set);
+      }
+      set.add(key);
+    }
+
+    this.#calculator = calculator;
+    this.#initialized = true;
+    this.#lastEvaluatedFormulas = formulaIds.length;
+    this.#totalEvaluatedFormulas += formulaIds.length;
+    this.#lastMode = 'full';
+
+    const hasArraysOrSpills =
+      pass.claims.size > 0 || pass.blocked.size > 0 || remembered.size > 0 || released.size > 0;
+    if (hasArraysOrSpills) {
+      this.#incrementalCapable = false;
+      return { cells, failures: pass.failures, released };
+    }
+
+    this.#formulaIds = new Set(formulaIds);
+    this.#astCache.clear();
+    this.#nameAstCache.clear();
+    this.#cellDependents.clear();
+    this.#rangeDependents.clear();
+    this.#cachedValues = new Map(pass.values);
+    this.#cachedCells = cells;
+    this.#cachedFailures = pass.failures;
+
+    let capable = true;
+    for (const id of formulaIds) {
+      const { sheetId, key } = splitId(id);
+      const sheet = calculator.sheetById(sheetId);
+      const cell = sheet?.cells.get(key);
+      if (sheet === undefined || cell?.f === undefined) continue;
+      if (cell.F !== undefined || cell.D === true) {
+        capable = false;
+        break;
+      }
+      const at = parseCellKey(key);
+      const expanded = calculator.expandFormula(cell.f, sheet, at);
+      const tree = pass.parse(expanded);
+      this.#astCache.set(id, tree);
+      if (tree instanceof FormulaSyntaxError) continue;
+      if (!this.#collectNodeDependencies(tree, sheetId, id, calculator, at, new Set(), new Set())) {
+        capable = false;
+        break;
+      }
+    }
+    this.#incrementalCapable = capable;
+    return { cells, failures: pass.failures, released };
+  }
+
+  #addDirectDependent(depId: string, formulaId: string): void {
+    let set = this.#cellDependents.get(depId);
+    if (set === undefined) {
+      set = new Set();
+      this.#cellDependents.set(depId, set);
+    }
+    set.add(formulaId);
+  }
+
+  #collectNodeDependencies(
+    node: Node,
+    sheetId: string,
+    formulaId: string,
+    calculator: WorkbookCalculator,
+    at: CellRef | undefined,
+    shadowed: ReadonlySet<string>,
+    visitedNames: ReadonlySet<string>,
+  ): boolean {
+    switch (node.t) {
+      case 'num':
+      case 'str':
+      case 'bool':
+      case 'err':
+        return true;
+      case 'ref': {
+        const targetSheetId = node.sheet === undefined ? sheetId : calculator.sheetByName(node.sheet)?.id;
+        if (targetSheetId === undefined) return true;
+        const count = (node.to.row - node.from.row + 1) * (node.to.col - node.from.col + 1);
+        if (count <= DIRECT_DEP_THRESHOLD) {
+          for (let r = node.from.row; r <= node.to.row; r += 1) {
+            for (let c = node.from.col; c <= node.to.col; c += 1) {
+              this.#addDirectDependent(idOf(targetSheetId, toCellKey({ row: r, col: c })), formulaId);
+            }
+          }
+        } else {
+          let list = this.#rangeDependents.get(targetSheetId);
+          if (list === undefined) {
+            list = [];
+            this.#rangeDependents.set(targetSheetId, list);
+          }
+          list.push({ from: node.from, to: node.to, formulaId });
+        }
+        return true;
+      }
+      case 'spill':
+        return false;
+      case 'name': {
+        if (shadowed.has(node.name)) return true;
+        return this.#collectDefinedNameDependencies(node.name, sheetId, formulaId, calculator, at, visitedNames);
+      }
+      case 'unary':
+      case 'percent':
+        return this.#collectNodeDependencies(node.arg, sheetId, formulaId, calculator, at, shadowed, visitedNames);
+      case 'binary':
+        return (
+          this.#collectNodeDependencies(node.left, sheetId, formulaId, calculator, at, shadowed, visitedNames) &&
+          this.#collectNodeDependencies(node.right, sheetId, formulaId, calculator, at, shadowed, visitedNames)
+        );
+      case 'array':
+        for (const row of node.rows) {
+          for (const elem of row) {
+            if (!this.#collectNodeDependencies(elem, sheetId, formulaId, calculator, at, shadowed, visitedNames)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      case 'invoke':
+        if (!this.#collectNodeDependencies(node.callee, sheetId, formulaId, calculator, at, shadowed, visitedNames)) {
+          return false;
+        }
+        for (const arg of node.args) {
+          if (arg !== null && !this.#collectNodeDependencies(arg, sheetId, formulaId, calculator, at, shadowed, visitedNames)) {
+            return false;
+          }
+        }
+        return true;
+      case 'call': {
+        if (node.name === 'ANCHORARRAY') return false;
+        if (node.name === 'LET') {
+          const nextShadowed = new Set(shadowed);
+          for (let i = 0; i < node.args.length - 1; i += 2) {
+            const expr = node.args[i + 1];
+            if (expr !== null && expr !== undefined) {
+              if (!this.#collectNodeDependencies(expr, sheetId, formulaId, calculator, at, nextShadowed, visitedNames)) {
+                return false;
+              }
+            }
+            const nameNode = node.args[i];
+            if (nameNode !== null && nameNode !== undefined && nameNode.t === 'name') {
+              nextShadowed.add(nameNode.name);
+            }
+          }
+          const body = node.args[node.args.length - 1];
+          return (
+            body === null ||
+            body === undefined ||
+            this.#collectNodeDependencies(body, sheetId, formulaId, calculator, at, nextShadowed, visitedNames)
+          );
+        }
+        if (node.name === 'LAMBDA') {
+          const nextShadowed = new Set(shadowed);
+          for (let i = 0; i < node.args.length - 1; i += 1) {
+            const param = node.args[i];
+            if (param !== null && param !== undefined && param.t === 'name') nextShadowed.add(param.name);
+          }
+          const body = node.args[node.args.length - 1];
+          return (
+            body === null ||
+            body === undefined ||
+            this.#collectNodeDependencies(body, sheetId, formulaId, calculator, at, nextShadowed, visitedNames)
+          );
+        }
+        if (!shadowed.has(node.name)) {
+          if (!this.#collectDefinedNameDependencies(node.name, sheetId, formulaId, calculator, at, visitedNames)) {
+            return false;
+          }
+        }
+        for (const arg of node.args) {
+          if (arg !== null && !this.#collectNodeDependencies(arg, sheetId, formulaId, calculator, at, shadowed, visitedNames)) {
+            return false;
+          }
+        }
+        return true;
+      }
+    }
+  }
+
+  #collectDefinedNameDependencies(
+    upperName: string,
+    sheetId: string,
+    formulaId: string,
+    calculator: WorkbookCalculator,
+    at: CellRef | undefined,
+    visitedNames: ReadonlySet<string>,
+  ): boolean {
+    const def = calculator.definedName(sheetId, upperName);
+    if (def === undefined) return true;
+    const key = `${def.sheetId ?? ''}\u0000${upperName}`;
+    if (visitedNames.has(key)) return true;
+    const evalSheetId = def.sheetId ?? sheetId;
+    const evalSheet = calculator.sheetById(evalSheetId);
+    const expanded = calculator.expandFormula(def.refersTo, evalSheet, at);
+    let tree = this.#nameAstCache.get(expanded);
+    if (tree === undefined) {
+      try {
+        tree = parseFormula(expanded);
+      } catch (caught) {
+        if (!(caught instanceof FormulaSyntaxError)) throw caught;
+        tree = caught;
+      }
+      this.#nameAstCache.set(expanded, tree);
+    }
+    if (tree instanceof FormulaSyntaxError) return true;
+    const nextVisited = new Set(visitedNames);
+    nextVisited.add(key);
+    return this.#collectNodeDependencies(tree, evalSheetId, formulaId, calculator, at, new Set(), nextVisited);
+  }
+
+  #collectDirty(changes: readonly IncrementalChange[]): Set<string> {
+    const dirty = new Set<string>();
+    const queue: string[] = [];
+    const seen = new Set<string>();
+    for (const change of changes) {
+      const id = idOf(change.sheetId, change.key);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      queue.push(id);
+      if (this.#formulaIds.has(id)) dirty.add(id);
+    }
+    for (let head = 0; head < queue.length; head += 1) {
+      const current = queue[head]!;
+      const direct = this.#cellDependents.get(current);
+      if (direct !== undefined) {
+        for (const dep of direct) {
+          if (!dirty.has(dep)) {
+            dirty.add(dep);
+            if (!seen.has(dep)) {
+              seen.add(dep);
+              queue.push(dep);
+            }
+          }
+        }
+      }
+      const { sheetId, key } = splitId(current);
+      const ranges = this.#rangeDependents.get(sheetId);
+      if (ranges !== undefined && ranges.length > 0) {
+        const ref = parseCellKey(key);
+        if (ref !== undefined) {
+          for (const entry of ranges) {
+            if (
+              !dirty.has(entry.formulaId) &&
+              ref.row >= entry.from.row &&
+              ref.row <= entry.to.row &&
+              ref.col >= entry.from.col &&
+              ref.col <= entry.to.col
+            ) {
+              dirty.add(entry.formulaId);
+              if (!seen.has(entry.formulaId)) {
+                seen.add(entry.formulaId);
+                queue.push(entry.formulaId);
+              }
+            }
+          }
+        }
+      }
+    }
+    return dirty;
+  }
+}
+
+/**
+ * Builds an incremental dependency-tracked recalculator over a workbook.
+ *
+ * @param workbook Workbook to recalculate repeatedly as constant inputs change.
+ * @returns A fresh {@link IncrementalWorkbookCalculator}.
+ */
+export function createIncrementalCalculator(workbook: WorkbookModel): IncrementalWorkbookCalculator {
+  return new IncrementalWorkbookCalculator(workbook);
 }
 
 /**
@@ -488,11 +1209,19 @@ export function calculateWorkbook(workbook: WorkbookModel): Calculation {
   return new WorkbookCalculator(workbook).calculate();
 }
 
-/** Empties a cell a spill left behind, keeping the format it was given. */
+/** Empties a cell a spill left behind, keeping the format and hyperlink it was given. */
 function clearValue(sheet: SheetModel, key: CellKey, cell: CellModel): void {
   const style = cell.s === 0 ? undefined : cell.s;
-  if (style === undefined && cell.z === undefined) sheet.cells.delete(key);
-  else sheet.cells.set(key, { t: 'z', ...(style === undefined ? {} : { s: style }), ...(cell.z === undefined ? {} : { z: cell.z }) });
+  if (style === undefined && cell.z === undefined && cell.l === undefined) {
+    sheet.cells.delete(key);
+  } else {
+    sheet.cells.set(key, {
+      t: 'z',
+      ...(style === undefined ? {} : { s: style }),
+      ...(cell.z === undefined ? {} : { z: cell.z }),
+      ...(cell.l === undefined ? {} : { l: cell.l }),
+    });
+  }
 }
 
 /**
@@ -527,14 +1256,14 @@ export function applyCalculation(workbook: WorkbookModel, calculation: Calculati
         if (computed.value !== undefined) next.v = computed.value;
         if (cell?.s !== undefined && cell.s !== 0) next.s = cell.s;
         if (cell?.z !== undefined) next.z = cell.z;
+        if (cell?.l !== undefined) next.l = cell.l;
         sheet.cells.set(key, next);
         continue;
       }
       if (cell === undefined) continue;
 
-      const next: CellModel = { ...cell, t: type };
-      if (computed.value === undefined) delete next.v;
-      else next.v = computed.value;
+      const next: CellModel = { ...cell, t: type, v: computed.value };
+      delete next.w;
       if (computed.spill !== undefined) {
         next.F = computed.spill;
         next.D = true;

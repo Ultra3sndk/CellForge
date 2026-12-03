@@ -267,7 +267,7 @@ describe('web fetching', () => {
       }
     });
     try {
-      const host: QueryHost = { fetchText: createWebFetcher() };
+      const host: QueryHost = { fetchText: createWebFetcher({ allowPrivateHosts: true }) };
       const workbook = createEmptyWorkbook();
       addQuery(
         workbook,
@@ -283,18 +283,29 @@ describe('web fetching', () => {
       expect(sheetByName(workbook, 'Web')!.cells.get('B3')).toEqual({ t: 's', v: 'Nantes' });
       expect(served[0]).toContain('/orders.json|');
 
-      await expect(createWebFetcher()(`${site.url}/missing`)).rejects.toThrow(/answered 404/);
+      await expect(createWebFetcher({ allowPrivateHosts: true })(`${site.url}/missing`)).rejects.toThrow(/answered 404/);
     } finally {
       await site.close();
     }
   });
 
-  it('refuses other schemes, credentials and bodies over the limit, and times out', async () => {
+  it('refuses other schemes, credentials, private hosts, and bodies over the limit, and times out', async () => {
     const fetcher = createWebFetcher();
     await expect(fetcher('file:///etc/passwd')).rejects.toThrow(/only http and https/);
     await expect(fetcher('ftp://exemple.test/a.csv')).rejects.toThrow(/only http and https/);
     await expect(fetcher('http://user:pw@exemple.test/')).rejects.toThrow(/user name or password/);
     await expect(fetcher('pas une adresse')).rejects.toThrow(/not a valid address/);
+    await expect(fetcher('http://127.0.0.1/data.csv')).rejects.toThrow(/private or local/);
+    await expect(fetcher('http://localhost/data.csv')).rejects.toThrow(/private or local/);
+    await expect(fetcher('http://169.254.169.254/latest/meta-data/')).rejects.toThrow(/private or local/);
+    await expect(fetcher('http://[::1]/data.csv')).rejects.toThrow(/private or local/);
+    await expect(fetcher('http://[::ffff:127.0.0.1]/data.csv')).rejects.toThrow(/private or local/);
+    await expect(
+      createWebFetcher({
+        fetch: (async () =>
+          new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } })) as unknown as typeof fetch,
+      })('https://exemple.test/redirect'),
+    ).rejects.toThrow(/private or local/);
 
     const site = await serve((_request, response) => {
       response.write('x'.repeat(5000));
@@ -302,8 +313,10 @@ describe('web fetching', () => {
       response.end();
     });
     try {
-      await expect(createWebFetcher({ maxCharacters: 6000 })(site.url)).rejects.toThrow(/larger than the limit/);
-      expect((await createWebFetcher({ maxCharacters: 20_000 })(site.url)).length).toBe(10_000);
+      await expect(createWebFetcher({ allowPrivateHosts: true, maxCharacters: 6000 })(site.url)).rejects.toThrow(
+        /larger than the limit/,
+      );
+      expect((await createWebFetcher({ allowPrivateHosts: true, maxCharacters: 20_000 })(site.url)).length).toBe(10_000);
     } finally {
       await site.close();
     }
@@ -312,7 +325,7 @@ describe('web fetching', () => {
       // Never answers.
     });
     try {
-      await expect(createWebFetcher({ timeoutMs: 50 })(slow.url)).rejects.toThrow(/timed out/);
+      await expect(createWebFetcher({ allowPrivateHosts: true, timeoutMs: 50 })(slow.url)).rejects.toThrow(/timed out/);
     } finally {
       slow.close().catch(() => undefined);
     }

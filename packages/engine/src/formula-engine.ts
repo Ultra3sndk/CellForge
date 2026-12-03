@@ -23,6 +23,7 @@ function agrees(cell: CellModel | undefined, computed: ComputedCell, anchorOf?: 
   if (cell.t !== computed.type && !(cell.t === 'd' && computed.type === 'n')) return false;
   if (cell.v !== computed.value) return false;
   if (computed.spill !== undefined && (cell.D !== true || cell.F !== computed.spill)) return false;
+  if (computed.spill === undefined && cell.D === true && cell.F !== computed.key) return false;
   return anchorOf === undefined || cell.f === undefined;
 }
 
@@ -98,6 +99,18 @@ export class FormulaEngine implements IEnginePort {
         computed.push(cell);
       }
     }
+    for (const [sheetId, keys] of calculation.released) {
+      const sheet = workbook.sheets.find((candidate) => candidate.id === sheetId);
+      const sheetComputed = calculation.cells.get(sheetId);
+      for (const key of keys) {
+        if (sheetComputed?.has(key)) continue;
+        const stored = sheet?.cells.get(key);
+        if (stored !== undefined && stored.f !== undefined) continue;
+        const wasEdited = edited.has(`${sheetId}\u0000${key}`);
+        if (!wasEdited && (stored === undefined || (stored.t === 'z' && stored.v === undefined))) continue;
+        computed.push({ sheetId, key, type: 'z', display: '' });
+      }
+    }
     return {
       computed,
       failures: calculation.failures.map((failure) => ({ ...failure })),
@@ -116,6 +129,11 @@ export class FormulaEngine implements IEnginePort {
   async evaluate(request: EvaluateRequest): Promise<ComputedCell | undefined> {
     this.#assertOpen();
     return new WorkbookCalculator(this.#loaded()).evaluate(request.sheetId, request.formula, request.at);
+  }
+
+  /** Whether {@link dispose} has been called on this engine. */
+  get disposed(): boolean {
+    return this.#disposed;
   }
 
   /** Releases the workbook; further calls throw. */

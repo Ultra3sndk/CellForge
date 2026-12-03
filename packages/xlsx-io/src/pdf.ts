@@ -4,28 +4,33 @@
  * The pages come from `computePrintLayout`, so the PDF breaks where the preview
  * says it does. Each page draws what Excel prints and a reader would miss: the
  * cell text with its alignment, bold and italic, size and colour, solid fills,
- * gridlines and headings when the sheet asks for them, merged cells, the rows and
- * columns repeated on every page, and the header and footer.
+ * cell borders (solid, medium, thick, dashed, dotted, double with colour),
+ * vector charts anchored on the sheet, gridlines and headings when the sheet
+ * asks for them, merged cells, the rows and columns repeated on every page, and
+ * the header and footer.
  *
- * What it does not do, so nobody finds out in a PDF viewer: it uses the standard
- * Helvetica faces whatever font the workbook names (the widths below are
- * Helvetica's, so text is positioned correctly but looks like Helvetica); it
- * draws no borders, pictures or charts; it prints a cell's *stored* text (`w`, or
- * the value), without applying number formats the file did not already cache; and
- * it covers the Latin-1 and Windows-1252 characters — others print as `?`.
+ * Uses standard Type1 Helvetica faces (isomorphic, zero browser/font binary
+ * dependency), WinAnsi encoding with clean Unicode normalization/transliteration
+ * for math/typographic symbols and Latin-Extended letters, and UTF-16BE metadata.
  */
 
 import { strToU8, zlibSync } from 'fflate';
 import {
+  cellDisplayText,
+  cellNumericValue,
   columnIndexToName,
   columnWidthPoints,
   computePrintLayout,
-  cellDisplayText,
+  forEachCellInRange,
+  parseRange,
   resolveStyle,
   rowHeightPoints,
+  sheetByName,
   toCellKey,
+  type BorderEdgeModel,
   type CellModel,
   type CellRange,
+  type ChartModel,
   type PrintLayout,
   type PrintPage,
   type PrintWarning,
@@ -85,7 +90,7 @@ const HELVETICA_BOLD = [
 ];
 
 /** Accented letters measure like the letter they are built on. */
-const LATIN1_BASE = 'AAAAAA\u00c6CEEEEIIII\u00d0NOOOOO\u00d7\u00d8UUUUY\u00de\u00dfaaaaaa\u00e6ceeeeiiii\u00f0nooooo\u00f7\u00f8uuuuy\u00feY';
+const LATIN1_BASE = 'AAAAAA\u00c6CEEEEIIII\u00d0NOOOOO\u00d7\u00d8UUUUY\u00de\u00dfaaaaaa\u00e6ceeeeiiii\u00f0nooooo\u00f7\u00f8uuuuy\u00fey';
 
 /** Widths of the Latin-1 characters that are not accented letters (regular and bold are alike). */
 const LATIN1_OTHER: Record<number, number> = {
@@ -109,20 +114,92 @@ const CP1252_WIDTH: Record<number, number> = {
   0x9c: 944, 0x9e: 500, 0x9f: 667,
 };
 
+/** Clean ASCII/WinAnsi transliterations for common Unicode characters outside Windows-1252. */
+const UNICODE_FALLBACKS: Readonly<Record<number, string>> = {
+  0x2009: ' ', // thin space
+  0x202f: ' ', // narrow no-break space (French thousands separator!)
+  0x2002: ' ',
+  0x2003: ' ',
+  0x2212: '-', // minus sign
+  0x2010: '-',
+  0x2011: '-',
+  0x2032: "'",
+  0x2033: '"',
+  0x2264: '<=',
+  0x2265: '>=',
+  0x2260: '!=',
+  0x2248: '~',
+  0x2192: '->',
+  0x2190: '<-',
+  0x2194: '<->',
+  0x221e: 'inf',
+  0x221a: 'sqrt',
+  0x2211: 'SUM',
+  0x03c0: 'pi',
+  0x03b1: 'alpha',
+  0x03b2: 'beta',
+  0x03b3: 'gamma',
+  0x03b4: 'delta',
+  0x03a9: 'Ohm',
+  0x03bc: '\u00b5',
+  0x2070: '0',
+  0x2074: '4',
+  0x2075: '5',
+  0x2076: '6',
+  0x2077: '7',
+  0x2078: '8',
+  0x2079: '9',
+  0x0141: 'L',
+  0x0142: 'l',
+  0x2713: 'v',
+  0x2714: 'v',
+  0x2717: 'x',
+  0x2718: 'x',
+};
+
 /**
- * Converts text to Windows-1252 bytes.
+ * Converts text to Windows-1252 bytes with Unicode normalization & clean fallbacks.
  *
  * @param text Text to convert.
- * @returns One byte per character; what the encoding lacks becomes `?`, and tabs and line breaks become spaces.
+ * @returns One byte per encoded glyph; unmappable symbols become `?`, and tabs/line breaks become spaces.
  */
 function toWinAnsi(text: string): number[] {
   const bytes: number[] = [];
+  const pushDirect = (code: number): boolean => {
+    if (code === 9 || code === 10 || code === 13) {
+      bytes.push(0x20);
+      return true;
+    }
+    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+      bytes.push(code);
+      return true;
+    }
+    const cp = CP1252[code];
+    if (cp !== undefined) {
+      bytes.push(cp);
+      return true;
+    }
+    return false;
+  };
   for (const character of text) {
     const code = character.codePointAt(0)!;
-    if (code === 9 || code === 10 || code === 13) bytes.push(0x20);
-    else if (code >= 0x20 && code <= 0x7e) bytes.push(code);
-    else if (code >= 0xa0 && code <= 0xff) bytes.push(code);
-    else bytes.push(CP1252[code] ?? 0x3f);
+    if (pushDirect(code)) continue;
+    const mapped = UNICODE_FALLBACKS[code];
+    if (mapped !== undefined) {
+      for (const ch of mapped) {
+        if (!pushDirect(ch.codePointAt(0)!)) bytes.push(0x3f);
+      }
+      continue;
+    }
+    // Strip combining marks for Latin-Extended characters (e.g. č → c, ę → e, ő → o).
+    const stripped = character.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (stripped.length > 0 && stripped !== character) {
+      for (const ch of stripped) {
+        if (!pushDirect(ch.codePointAt(0)!)) bytes.push(0x3f);
+      }
+      continue;
+    }
+    bytes.push(0x3f);
   }
   return bytes;
 }
@@ -293,6 +370,45 @@ function wrap(bytes: readonly number[], width: number, size: number, bold: boole
   return lines;
 }
 
+/** Maximum `#` overflow markers drawn in one cell. */
+const MAX_HASH_COUNT = 256;
+
+/** Normalized merge bounds, precomputed once per sheet. */
+interface NormalizedMerge {
+  minRow: number;
+  maxRow: number;
+  minCol: number;
+  maxCol: number;
+}
+
+/** Precomputed merge index of a sheet so pages never iterate full-sheet ranges. */
+interface SheetMergeIndex {
+  merges: NormalizedMerge[];
+  anchors: Map<string, NormalizedMerge>;
+}
+
+/**
+ * Normalizes every merge range of a worksheet once before drawing its pages.
+ *
+ * @param merges Raw merge ranges from the sheet.
+ * @returns Normalized list and anchor lookup.
+ */
+function buildMergeIndex(merges: readonly CellRange[]): SheetMergeIndex {
+  const normalized: NormalizedMerge[] = [];
+  const anchors = new Map<string, NormalizedMerge>();
+  for (const merge of merges) {
+    const entry: NormalizedMerge = {
+      minRow: Math.min(merge.start.row, merge.end.row),
+      maxRow: Math.max(merge.start.row, merge.end.row),
+      minCol: Math.min(merge.start.col, merge.end.col),
+      maxCol: Math.max(merge.start.col, merge.end.col),
+    };
+    normalized.push(entry);
+    anchors.set(toCellKey({ row: entry.minRow, col: entry.minCol }), entry);
+  }
+  return { merges: normalized, anchors };
+}
+
 /**
  * Draws one page of a sheet.
  *
@@ -300,11 +416,18 @@ function wrap(bytes: readonly number[], width: number, size: number, bold: boole
  * @param sheet Worksheet being printed.
  * @param layout Layout of the sheet.
  * @param page Page to draw.
+ * @param mergeIndex Precomputed normalized merges of the sheet.
  * @returns The content stream.
  */
-function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayout, page: PrintPage): string {
+function drawPage(
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  layout: PrintLayout,
+  page: PrintPage,
+  mergeIndex: SheetMergeIndex,
+): string {
   const out: string[] = [];
-  const scale = layout.scale / 100;
+  const baseScale = Number.isFinite(layout.scale) && layout.scale > 0 ? layout.scale / 100 : 1;
   const paperWidth = layout.paper.widthPoints;
   const paperHeight = layout.paper.heightPoints;
   const left = layout.margins.left * 72;
@@ -312,23 +435,44 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
   const printableWidth = paperWidth - (layout.margins.left + layout.margins.right) * 72;
   const printableHeight = paperHeight - (layout.margins.top + layout.margins.bottom) * 72;
 
-  const headingWidth = layout.printHeadings ? 26 * scale : 0;
-  const headingHeight = layout.printHeadings ? 14 * scale : 0;
+  const measureTracks = (scaleFactor: number) => ({
+    headingWidth: layout.printHeadings ? 26 * scaleFactor : 0,
+    headingHeight: layout.printHeadings ? 14 * scaleFactor : 0,
+    columns: lay(
+      page.titleColumns,
+      { first: page.range.start.col, last: page.range.end.col },
+      (index) => columnWidthPoints(sheet, index),
+      scaleFactor,
+      0,
+    ),
+    rows: lay(
+      page.titleRows,
+      { first: page.range.start.row, last: page.range.end.row },
+      (index) => rowHeightPoints(sheet, index),
+      scaleFactor,
+      0,
+    ),
+  });
 
-  const columns = lay(
-    page.titleColumns,
-    { first: page.range.start.col, last: page.range.end.col },
-    (index) => columnWidthPoints(sheet, index),
-    scale,
-    0,
-  );
-  const rows = lay(
-    page.titleRows,
-    { first: page.range.start.row, last: page.range.end.row },
-    (index) => rowHeightPoints(sheet, index),
-    scale,
-    0,
-  );
+  let scale = baseScale;
+  let tracks = measureTracks(scale);
+  if (
+    layout.printHeadings &&
+    printableWidth > 0 &&
+    printableHeight > 0 &&
+    (tracks.headingWidth + tracks.columns.length > printableWidth ||
+      tracks.headingHeight + tracks.rows.length > printableHeight)
+  ) {
+    const fitWidth = printableWidth / (tracks.headingWidth + tracks.columns.length);
+    const fitHeight = printableHeight / (tracks.headingHeight + tracks.rows.length);
+    const fit = Math.min(1, fitWidth, fitHeight);
+    if (Number.isFinite(fit) && fit > 0 && fit < 1) {
+      scale = baseScale * fit;
+      tracks = measureTracks(scale);
+    }
+  }
+
+  const { headingWidth, headingHeight, columns, rows } = tracks;
   const totalWidth = headingWidth + columns.length;
   const totalHeight = headingHeight + rows.length;
   const originX = left + (layout.centerHorizontally ? Math.max(0, (printableWidth - totalWidth) / 2) : 0);
@@ -337,23 +481,40 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
   const x = (track: Track): number => originX + headingWidth + track.start;
   const y = (track: Track): number => originY - headingHeight - track.start; // top edge of the row
 
-  // Merged cells: the anchor draws the whole block; the others draw nothing.
-  const anchors = new Map<string, CellRange>();
+  // Merged cells clamped to the tracks actually drawn on this page (prevents OOM on A1:A1048576).
+  const { anchors, merges } = mergeIndex;
   const covered = new Set<string>();
-  for (const merge of sheet.merges) {
-    anchors.set(toCellKey(merge.start), merge);
-    for (let row = merge.start.row; row <= merge.end.row; row += 1) {
-      for (let column = merge.start.col; column <= merge.end.col; column += 1) {
-        if (row !== merge.start.row || column !== merge.start.col) covered.add(toCellKey({ row, col: column }));
+  if (merges.length > 0 && rows.tracks.length > 0 && columns.tracks.length > 0) {
+    let pageMinRow = rows.tracks[0]!.index;
+    let pageMaxRow = pageMinRow;
+    for (const track of rows.tracks) {
+      if (track.index < pageMinRow) pageMinRow = track.index;
+      if (track.index > pageMaxRow) pageMaxRow = track.index;
+    }
+    let pageMinCol = columns.tracks[0]!.index;
+    let pageMaxCol = pageMinCol;
+    for (const track of columns.tracks) {
+      if (track.index < pageMinCol) pageMinCol = track.index;
+      if (track.index > pageMaxCol) pageMaxCol = track.index;
+    }
+    for (const merge of merges) {
+      if (merge.maxRow < pageMinRow || merge.minRow > pageMaxRow || merge.maxCol < pageMinCol || merge.minCol > pageMaxCol) {
+        continue;
+      }
+      for (const r of rows.tracks) {
+        if (r.index < merge.minRow || r.index > merge.maxRow) continue;
+        for (const c of columns.tracks) {
+          if (c.index < merge.minCol || c.index > merge.maxCol) continue;
+          if (r.index !== merge.minRow || c.index !== merge.minCol) {
+            covered.add(toCellKey({ row: r.index, col: c.index }));
+          }
+        }
       }
     }
   }
 
-  const columnByIndex = new Map(columns.tracks.map((track) => [track.index, track]));
-  const rowByIndex = new Map(rows.tracks.map((track) => [track.index, track]));
-
   // Fills first, so no fill covers the text of its neighbour.
-  const cells: { key: string; cell: CellModel; column: Track; row: Track; width: number; height: number }[] = [];
+  const cells: { key: string; cell: CellModel; column: Track; row: Track; width: number; height: number; merged: boolean }[] = [];
   for (const row of rows.tracks) {
     for (const column of columns.tracks) {
       const key = toCellKey({ row: row.index, col: column.index });
@@ -366,16 +527,21 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
       if (merge !== undefined) {
         width = 0;
         height = 0;
-        for (let index = merge.start.col; index <= merge.end.col; index += 1) width += columnByIndex.get(index)?.size ?? 0;
-        for (let index = merge.start.row; index <= merge.end.row; index += 1) height += rowByIndex.get(index)?.size ?? 0;
+        for (const colTrack of columns.tracks) {
+          if (colTrack.index >= merge.minCol && colTrack.index <= merge.maxCol) width += colTrack.size;
+        }
+        for (const rowTrack of rows.tracks) {
+          if (rowTrack.index >= merge.minRow && rowTrack.index <= merge.maxRow) height += rowTrack.size;
+        }
       }
-      cells.push({ key, cell, column, row, width, height });
+      cells.push({ key, cell, column, row, width, height, merged: merge !== undefined });
     }
   }
 
   for (const { cell, column, row, width, height } of cells) {
-    const fill = resolveStyle(workbook, cell.s).fill;
-    const color = fill?.pattern === 'solid' && fill.gradient === undefined ? rgb(fill.fgColor) : undefined;
+    const styleIdx = cell.s ?? sheet.rowStyles?.get(row.index) ?? sheet.colStyles?.get(column.index);
+    const fill = resolveStyle(workbook, styleIdx).fill;
+    const color = fill?.pattern === 'solid' && fill.gradient === undefined ? rgb(fill.fgColor ?? fill.bgColor) : undefined;
     if (color !== undefined) {
       out.push(`${color} rg ${n(x(column))} ${n(y(row) - height)} ${n(width)} ${n(height)} re f`);
     }
@@ -395,13 +561,16 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
       }
     }
   }
+
+  // Explicit cell borders (drawn above fills & gridlines, below text).
+  drawCellBorders(out, workbook, sheet, cells, x, y, scale);
   if (layout.printHeadings) {
     const size = 9 * scale;
     out.push('0.93 g');
     out.push(`${n(originX)} ${n(originY - headingHeight)} ${n(headingWidth + columns.length)} ${n(headingHeight)} re f`);
     out.push(`${n(originX)} ${n(originY - headingHeight - rows.length)} ${n(headingWidth)} ${n(rows.length)} re f`);
     out.push('0.62 G 0.5 w');
-    out.push(`${n(originX)} ${n(originY - headingHeight)} ${n(headingWidth + columns.length)} ${n(headingHeight + rows.length)} re S`);
+    out.push(`${n(originX)} ${n(originY - headingHeight - rows.length)} ${n(headingWidth + columns.length)} ${n(headingHeight + rows.length)} re S`);
     out.push('0 g');
     for (const column of columns.tracks) {
       const bytes = toWinAnsi(columnIndexToName(column.index));
@@ -415,15 +584,18 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
     }
   }
 
-  // Text. A left-aligned text may run over the empty cells on its right, as it does in Excel.
+  // Text. A left-aligned text may run over the empty unmerged cells on its right, as it does in Excel.
   const occupied = (rowIndex: number, columnIndex: number): boolean => {
-    const other = sheet.cells.get(toCellKey({ row: rowIndex, col: columnIndex }));
+    const key = toCellKey({ row: rowIndex, col: columnIndex });
+    if (covered.has(key) || anchors.has(key)) return true;
+    const other = sheet.cells.get(key);
     return other !== undefined && cellDisplayText(other) !== '';
   };
-  for (const { cell, column, row, width, height } of cells) {
+  for (const { cell, column, row, width, height, merged } of cells) {
     const { text, numeric } = textOf(cell);
     if (text === '') continue;
-    const style = resolveStyle(workbook, cell.s);
+    const styleIdx = cell.s ?? sheet.rowStyles?.get(row.index) ?? sheet.colStyles?.get(column.index);
+    const style = resolveStyle(workbook, styleIdx);
     const font = style.font;
     const bold = font?.bold === true;
     const italic = font?.italic === true;
@@ -440,40 +612,51 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
             ? 'center'
             : 'left';
     const wrapped = alignment?.wrapText === true && !numeric;
-    let bytes = toWinAnsi(text);
     const available = Math.max(0, width - 2 * pad);
 
-    // A number that does not fit is shown as hashes, as Excel does, never cut to a wrong value.
-    if (numeric && measure(bytes, size, bold) > available) {
-      const hash = measure([0x23], size, bold);
-      bytes = Array.from({ length: Math.max(1, Math.floor(available / hash)) }, () => 0x23);
+    let lines: number[][];
+    if (numeric) {
+      let bytes = toWinAnsi(text);
+      // A number that does not fit is shown as hashes, as Excel does, never cut to a wrong value.
+      if (measure(bytes, size, bold) > available) {
+        const hash = measure([0x23], size, bold);
+        const hashCount = hash > 0 ? Math.min(MAX_HASH_COUNT, Math.max(1, Math.floor(available / hash))) : 1;
+        bytes = Array.from({ length: hashCount }, () => 0x23);
+      }
+      lines = [bytes];
+    } else {
+      // Split explicit line breaks before converting to WinAnsi so manual newlines survive.
+      const paragraphs = text.split(/\r\n|\r|\n/);
+      lines = wrapped
+        ? paragraphs.flatMap((paragraph) => wrap(toWinAnsi(paragraph), available, size, bold))
+        : paragraphs.map((paragraph) => toWinAnsi(paragraph));
     }
 
-    const lines = wrapped ? wrap(bytes, available, size, bold) : [bytes];
     const lineHeight = size * 1.15;
     const blockHeight = lines.length * lineHeight;
-    const vertical = wrapped ? 'top' : (alignment?.vertical ?? 'bottom');
+    const vertical = alignment?.vertical ?? (wrapped ? 'top' : 'bottom');
     const topEdge = y(row);
     const firstBaseline =
       vertical === 'top' || vertical === 'justify'
         ? topEdge - pad - size * 0.8
-        : vertical === 'center'
+        : vertical === 'middle' || vertical === 'center'
           ? topEdge - (height - blockHeight) / 2 - size * 0.8
           : topEdge - height + pad + (lines.length - 1) * lineHeight + size * 0.22;
 
     // Room the text may use: its cell, plus the empty cells it can spill over.
     const clipLeft = x(column);
     let clipRight = x(column) + width;
-    if (!wrapped && !numeric && horizontal === 'left') {
+    if (!wrapped && !numeric && !merged && horizontal === 'left') {
       for (const next of columns.tracks.filter((track) => track.index > column.index)) {
         if (occupied(row.index, next.index) || next.title !== column.title) break;
         clipRight = x(next) + next.size;
       }
     }
 
+    const fontColor = rgb(font?.color) ?? '0 0 0';
     out.push('q');
     out.push(`${n(clipLeft)} ${n(topEdge - height)} ${n(clipRight - clipLeft)} ${n(height)} re W n`);
-    out.push(`${rgb(font?.color) ?? '0 0 0'} rg`);
+    out.push(`${fontColor} rg`);
     lines.forEach((line, lineIndex) => {
       const lineWidth = measure(line, size, bold);
       const startX =
@@ -484,10 +667,27 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
             : x(column) + pad + (alignment?.indent ?? 0) * 3 * scale;
       out.push(`BT /F${faceIndex + 1} ${n(size)} Tf ${n(startX)} ${n(firstBaseline - lineIndex * lineHeight)} Td ${literal(line)} Tj ET`);
       if (font?.underline === true) {
-        out.push(`${n(size * 0.06)} w ${n(startX)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} m ${n(startX + lineWidth)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} l S`);
+        out.push(`${fontColor} RG ${n(size * 0.06)} w ${n(startX)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} m ${n(startX + lineWidth)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} l S`);
       }
     });
     out.push('Q');
+  }
+
+  // Vector charts anchored on this page.
+  if (sheet.charts !== undefined && sheet.charts.length > 0) {
+    drawPageCharts(
+      out,
+      workbook,
+      sheet,
+      page,
+      originX + headingWidth,
+      originY - headingHeight,
+      scale,
+      left,
+      paperHeight - top,
+      printableWidth,
+      printableHeight,
+    );
   }
 
   // Header and footer, at the margins the sheet states, never scaled.
@@ -510,6 +710,509 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
 }
 
 // ---------------------------------------------------------------------------
+// Cell borders & vector charts
+// ---------------------------------------------------------------------------
+
+/** English Metric Units per PDF point (914400 EMU/in ÷ 72 pt/in). */
+const EMU_PER_POINT = 12_700;
+
+/** PDF RGB palette matching the UI chart palette. */
+const PDF_CHART_PALETTE = [
+  '0.298 0.471 0.659', // #4c78a8
+  '0.961 0.522 0.094', // #f58518
+  '0.894 0.341 0.337', // #e45756
+  '0.447 0.718 0.698', // #72b7b2
+  '0.329 0.635 0.294', // #54a24b
+  '0.933 0.792 0.231', // #eeca3b
+  '0.698 0.475 0.635', // #b279a2
+];
+
+function borderStrokeSpec(
+  edge: BorderEdgeModel | undefined,
+  scale: number,
+): { width: number; dash: string; double: boolean; color: string } | undefined {
+  const style = edge?.style;
+  if (style === undefined || style === 'none') return undefined;
+  const color = rgb(edge?.color) ?? '0 0 0';
+  switch (style) {
+    case 'hair':
+      return { width: 0.35 * scale, dash: '[] 0 d', double: false, color };
+    case 'thin':
+      return { width: 0.6 * scale, dash: '[] 0 d', double: false, color };
+    case 'medium':
+      return { width: 1.2 * scale, dash: '[] 0 d', double: false, color };
+    case 'thick':
+      return { width: 2.0 * scale, dash: '[] 0 d', double: false, color };
+    case 'dashed':
+      return { width: 0.6 * scale, dash: `[${n(3 * scale)} ${n(2 * scale)}] 0 d`, double: false, color };
+    case 'mediumDashed':
+      return { width: 1.2 * scale, dash: `[${n(4 * scale)} ${n(2 * scale)}] 0 d`, double: false, color };
+    case 'dotted':
+      return { width: 0.6 * scale, dash: `[${n(1 * scale)} ${n(1.5 * scale)}] 0 d`, double: false, color };
+    case 'dashDot':
+    case 'slantDashDot':
+      return { width: 0.6 * scale, dash: `[${n(4 * scale)} ${n(1.5 * scale)} ${n(1 * scale)} ${n(1.5 * scale)}] 0 d`, double: false, color };
+    case 'mediumDashDot':
+      return { width: 1.2 * scale, dash: `[${n(4 * scale)} ${n(1.5 * scale)} ${n(1 * scale)} ${n(1.5 * scale)}] 0 d`, double: false, color };
+    case 'dashDotDot':
+      return { width: 0.6 * scale, dash: `[${n(4 * scale)} ${n(1.2 * scale)} ${n(1 * scale)} ${n(1.2 * scale)} ${n(1 * scale)} ${n(1.2 * scale)}] 0 d`, double: false, color };
+    case 'mediumDashDotDot':
+      return { width: 1.2 * scale, dash: `[${n(4 * scale)} ${n(1.2 * scale)} ${n(1 * scale)} ${n(1.2 * scale)} ${n(1 * scale)} ${n(1.2 * scale)}] 0 d`, double: false, color };
+    case 'double':
+      return { width: 0.45 * scale, dash: '[] 0 d', double: true, color };
+    default:
+      return { width: 0.6 * scale, dash: '[] 0 d', double: false, color };
+  }
+}
+
+function strokeBorderLine(
+  out: string[],
+  spec: { width: number; dash: string; double: boolean; color: string },
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  nx: number,
+  ny: number,
+  scale: number,
+): void {
+  out.push(`${spec.color} RG ${n(spec.width)} w ${spec.dash}`);
+  if (!spec.double) {
+    out.push(`${n(x1)} ${n(y1)} m ${n(x2)} ${n(y2)} l S`);
+    return;
+  }
+  const off = 0.75 * scale;
+  out.push(`${n(x1 - nx * off)} ${n(y1 - ny * off)} m ${n(x2 - nx * off)} ${n(y2 - ny * off)} l S`);
+  out.push(`${n(x1 + nx * off)} ${n(y1 + ny * off)} m ${n(x2 + nx * off)} ${n(y2 + ny * off)} l S`);
+}
+
+function drawCellBorders(
+  out: string[],
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  cells: readonly { cell: CellModel; column: Track; row: Track; width: number; height: number }[],
+  x: (track: Track) => number,
+  y: (track: Track) => number,
+  scale: number,
+): void {
+  let opened = false;
+  const open = (): void => {
+    if (!opened) {
+      out.push('q');
+      opened = true;
+    }
+  };
+  for (const { cell, column, row, width, height } of cells) {
+    const styleIdx = cell.s ?? sheet.rowStyles?.get(row.index) ?? sheet.colStyles?.get(column.index);
+    const border = resolveStyle(workbook, styleIdx).border;
+    if (border === undefined) continue;
+    const leftX = x(column);
+    const rightX = leftX + width;
+    const topY = y(row);
+    const bottomY = topY - height;
+
+    const top = borderStrokeSpec(border.top, scale);
+    if (top !== undefined) {
+      open();
+      strokeBorderLine(out, top, leftX, topY, rightX, topY, 0, 1, scale);
+    }
+    const bottom = borderStrokeSpec(border.bottom, scale);
+    if (bottom !== undefined) {
+      open();
+      strokeBorderLine(out, bottom, leftX, bottomY, rightX, bottomY, 0, 1, scale);
+    }
+    const leftSpec = borderStrokeSpec(border.left, scale);
+    if (leftSpec !== undefined) {
+      open();
+      strokeBorderLine(out, leftSpec, leftX, topY, leftX, bottomY, 1, 0, scale);
+    }
+    const rightSpec = borderStrokeSpec(border.right, scale);
+    if (rightSpec !== undefined) {
+      open();
+      strokeBorderLine(out, rightSpec, rightX, topY, rightX, bottomY, 1, 0, scale);
+    }
+  }
+  if (opened) out.push('Q');
+}
+
+function resolveRefValues(workbook: WorkbookModel, fallbackSheet: SheetModel, ref: string | undefined): CellModel[] {
+  if (ref === undefined || ref.trim() === '') return [];
+  const trimmed = ref.trim();
+  let targetSheet: SheetModel | undefined = fallbackSheet;
+  let rangeText = trimmed;
+  const bang = trimmed.lastIndexOf('!');
+  if (bang >= 0) {
+    let sheetName = trimmed.slice(0, bang).trim();
+    if (sheetName.startsWith("'") && sheetName.endsWith("'")) {
+      sheetName = sheetName.slice(1, -1).replace(/''/g, "'");
+    }
+    targetSheet = sheetByName(workbook, sheetName);
+    rangeText = trimmed.slice(bang + 1).trim();
+  }
+  if (targetSheet === undefined) return [];
+  const parsed = parseRange(rangeText);
+  if (parsed === undefined) return [];
+  const list: CellModel[] = [];
+  forEachCellInRange(parsed, (coord) => {
+    const cell = targetSheet!.cells.get(toCellKey(coord));
+    list.push(cell ?? { t: 'z' });
+  });
+  return list;
+}
+
+function offsetBetweenCols(sheet: SheetModel, fromCol: number, toCol: number): number {
+  if (toCol === fromCol) return 0;
+  let total = 0;
+  if (toCol > fromCol) {
+    for (let c = fromCol; c < toCol; c += 1) total += columnWidthPoints(sheet, c);
+  } else {
+    for (let c = toCol; c < fromCol; c += 1) total -= columnWidthPoints(sheet, c);
+  }
+  return total;
+}
+
+function offsetBetweenRows(sheet: SheetModel, fromRow: number, toRow: number): number {
+  if (toRow === fromRow) return 0;
+  let total = 0;
+  if (toRow > fromRow) {
+    for (let r = fromRow; r < toRow; r += 1) total += rowHeightPoints(sheet, r);
+  } else {
+    for (let r = toRow; r < fromRow; r += 1) total -= rowHeightPoints(sheet, r);
+  }
+  return total;
+}
+
+function chartRectOnPage(
+  sheet: SheetModel,
+  page: PrintPage,
+  chart: ChartModel,
+  gridOriginX: number,
+  gridOriginY: number,
+  scale: number,
+): { x: number; y: number; w: number; h: number } {
+  const titleColsW =
+    page.titleColumns === undefined
+      ? 0
+      : offsetBetweenCols(sheet, page.titleColumns.start, page.titleColumns.end + 1) * scale;
+  const titleRowsH =
+    page.titleRows === undefined
+      ? 0
+      : offsetBetweenRows(sheet, page.titleRows.start, page.titleRows.end + 1) * scale;
+
+  const anchor = chart.anchor;
+  const fromX =
+    gridOriginX +
+    titleColsW +
+    (offsetBetweenCols(sheet, page.range.start.col, anchor.from.col) + anchor.from.colOff / EMU_PER_POINT) * scale;
+  const fromTopY =
+    gridOriginY -
+    titleRowsH -
+    (offsetBetweenRows(sheet, page.range.start.row, anchor.from.row) + anchor.from.rowOff / EMU_PER_POINT) * scale;
+
+  let width: number;
+  let height: number;
+  if (anchor.kind === 'twoCell' && anchor.to !== undefined) {
+    const toX =
+      gridOriginX +
+      titleColsW +
+      (offsetBetweenCols(sheet, page.range.start.col, anchor.to.col) + anchor.to.colOff / EMU_PER_POINT) * scale;
+    const toTopY =
+      gridOriginY -
+      titleRowsH -
+      (offsetBetweenRows(sheet, page.range.start.row, anchor.to.row) + anchor.to.rowOff / EMU_PER_POINT) * scale;
+    width = Math.max(40, toX - fromX);
+    height = Math.max(30, fromTopY - toTopY);
+  } else {
+    width = Math.max(40, ((anchor.ext?.cx ?? 5_400_000) / EMU_PER_POINT) * scale);
+    height = Math.max(30, ((anchor.ext?.cy ?? 2_743_200) / EMU_PER_POINT) * scale);
+  }
+  return { x: fromX, y: fromTopY - height, w: width, h: height };
+}
+
+function pdfRegression(values: readonly number[]): { slope: number; intercept: number } | undefined {
+  const count = values.length;
+  if (count < 2) return undefined;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXY = 0;
+  let sumXX = 0;
+  for (let i = 0; i < count; i += 1) {
+    const v = values[i] ?? 0;
+    sumX += i;
+    sumY += v;
+    sumXY += i * v;
+    sumXX += i * i;
+  }
+  const denom = count * sumXX - sumX * sumX;
+  if (denom === 0) return undefined;
+  const slope = (count * sumXY - sumX * sumY) / denom;
+  const intercept = (sumY - slope * sumX) / count;
+  return { slope, intercept };
+}
+
+function drawPageCharts(
+  out: string[],
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  page: PrintPage,
+  gridOriginX: number,
+  gridOriginY: number,
+  scale: number,
+  printLeft: number,
+  printTop: number,
+  printWidth: number,
+  printHeight: number,
+): void {
+  const printBottom = printTop - printHeight;
+  const printRight = printLeft + printWidth;
+
+  for (const chart of sheet.charts ?? []) {
+    const rect = chartRectOnPage(sheet, page, chart, gridOriginX, gridOriginY, scale);
+    // Skip charts that do not intersect this page's printable area.
+    if (rect.x + rect.w <= printLeft || rect.x >= printRight || rect.y + rect.h <= printBottom || rect.y >= printTop) {
+      continue;
+    }
+
+    const resolved = chart.series.map((ser, idx) => {
+      const vals = resolveRefValues(workbook, sheet, ser.values).map((c) => cellNumericValue(c) ?? 0);
+      const cats = resolveRefValues(workbook, sheet, ser.categories).map((c) => cellDisplayText(c));
+      const xVals = resolveRefValues(workbook, sheet, ser.xValues).map((c) => cellNumericValue(c) ?? 0);
+      let label = ser.title ?? `S${idx + 1}`;
+      if (ser.title !== undefined && ser.title.includes('!')) {
+        const refCells = resolveRefValues(workbook, sheet, ser.title);
+        if (refCells[0] !== undefined) {
+          const text = cellDisplayText(refCells[0]);
+          if (text !== '') label = text;
+        }
+      }
+      return { label, values: vals, categories: cats, xValues: xVals };
+    });
+
+    out.push('q');
+    // Clip to printable area and chart frame.
+    out.push(`${n(printLeft)} ${n(printBottom)} ${n(printWidth)} ${n(printHeight)} re W n`);
+    out.push(`${n(rect.x)} ${n(rect.y)} ${n(rect.w)} ${n(rect.h)} re W n`);
+    // White panel + light border.
+    out.push(`1 1 1 rg ${n(rect.x)} ${n(rect.y)} ${n(rect.w)} ${n(rect.h)} re f`);
+    out.push(`0.816 0.843 0.871 RG 0.75 w [] 0 d ${n(rect.x + 0.4)} ${n(rect.y + 0.4)} ${n(rect.w - 0.8)} ${n(rect.h - 0.8)} re S`);
+
+    const padTop = chart.title ? 20 * scale : 8 * scale;
+    const padBottom = 16 * scale;
+    const padLeft = 18 * scale;
+    const padRight = chart.showLegend ? Math.min(rect.w * 0.3, 68 * scale) : 10 * scale;
+    const plotX = rect.x + padLeft;
+    const plotY = rect.y + padBottom;
+    const plotW = Math.max(12, rect.w - padLeft - padRight);
+    const plotH = Math.max(12, rect.h - padTop - padBottom);
+
+    // Chart title.
+    if (chart.title !== undefined && chart.title !== '') {
+      const titleSize = Math.max(6, 10 * scale);
+      const bytes = toWinAnsi(chart.title);
+      const tw = measure(bytes, titleSize, true);
+      out.push(
+        `0.11 0.122 0.137 rg BT /F2 ${n(titleSize)} Tf ${n(rect.x + (rect.w - tw) / 2)} ${n(rect.y + rect.h - padTop * 0.7)} Td ${literal(bytes)} Tj ET`,
+      );
+    }
+
+    const type = chart.type ?? 'col';
+    const grouping = chart.grouping ?? 'clustered';
+    const isStacked = grouping === 'stacked' || grouping === 'percentStacked';
+    const showLabels = chart.showDataLabels === true;
+    const showTrend = chart.trendline === true;
+
+    if (type === 'pie' || type === 'doughnut') {
+      const vals = (resolved[0]?.values ?? []).map((v) => Math.max(0, v));
+      const total = vals.reduce((acc, v) => acc + v, 0) || 1;
+      const cx = plotX + plotW / 2;
+      const cy = plotY + plotH / 2;
+      const radius = Math.max(6, Math.min(plotW, plotH) * 0.44);
+      let startAngle = Math.PI / 2;
+      vals.forEach((v, idx) => {
+        const sweep = (v / total) * Math.PI * 2;
+        if (sweep <= 0) return;
+        const steps = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * 48));
+        const color = PDF_CHART_PALETTE[idx % PDF_CHART_PALETTE.length]!;
+        const parts = [`${color} rg ${n(cx)} ${n(cy)} m`];
+        for (let s = 0; s <= steps; s += 1) {
+          const angle = startAngle - (sweep * s) / steps;
+          parts.push(`${n(cx + Math.cos(angle) * radius)} ${n(cy + Math.sin(angle) * radius)} l`);
+        }
+        parts.push('h f');
+        out.push(parts.join(' '));
+        startAngle -= sweep;
+      });
+      if (type === 'doughnut') {
+        const innerR = radius * 0.5;
+        const steps = 36;
+        const parts = [`1 1 1 rg ${n(cx + innerR)} ${n(cy)} m`];
+        for (let s = 1; s <= steps; s += 1) {
+          const angle = (s / steps) * Math.PI * 2;
+          parts.push(`${n(cx + Math.cos(angle) * innerR)} ${n(cy + Math.sin(angle) * innerR)} l`);
+        }
+        parts.push('h f');
+        out.push(parts.join(' '));
+      }
+    } else if (type === 'line' || type === 'area' || type === 'scatter') {
+      // Axes.
+      out.push(`0.773 0.792 0.827 RG 0.6 w [] 0 d ${n(plotX)} ${n(plotY)} m ${n(plotX + plotW)} ${n(plotY)} l ${n(plotX)} ${n(plotY)} m ${n(plotX)} ${n(plotY + plotH)} l S`);
+      const cats = Math.max(1, ...resolved.map((s) => s.values.length));
+      const totals = Array.from({ length: cats }, (_, cat) =>
+        resolved.reduce((acc, s) => acc + Math.max(0, s.values[cat] ?? 0), 0),
+      );
+      const cumulative = new Array<number>(cats).fill(0);
+      const plottedSeries = resolved.map((s) =>
+        Array.from({ length: cats }, (_, cat) => {
+          const raw = s.values[cat] ?? 0;
+          if (!isStacked || type === 'scatter') return raw;
+          const share = grouping === 'percentStacked' ? Math.max(0, raw) / (totals[cat] || 1) : Math.max(0, raw);
+          cumulative[cat] = (cumulative[cat] ?? 0) + share;
+          return cumulative[cat]!;
+        }),
+      );
+      const allY = plottedSeries.flat();
+      const maxY = grouping === 'percentStacked' && type !== 'scatter' ? 1 : Math.max(1, ...allY);
+      const minY = isStacked && type !== 'scatter' ? 0 : Math.min(0, ...allY);
+      const spanY = maxY - minY || 1;
+      const allX = type === 'scatter' ? resolved.flatMap((s) => s.xValues) : [];
+      const minX = allX.length > 0 ? Math.min(...allX) : 0;
+      const maxX = allX.length > 0 ? Math.max(...allX) : Math.max(1, cats - 1);
+      const spanX = maxX - minX || 1;
+
+      resolved.forEach((s, seriesIndex) => {
+        const color = PDF_CHART_PALETTE[seriesIndex % PDF_CHART_PALETTE.length]!;
+        const ys = plottedSeries[seriesIndex]!;
+        const pts = ys.map((val, i) => {
+          const xv = type === 'scatter' ? (s.xValues[i] ?? i) : i;
+          const px =
+            type === 'scatter'
+              ? plotX + ((xv - minX) / spanX) * plotW
+              : plotX + (cats === 1 ? plotW / 2 : (i / (cats - 1)) * plotW);
+          const py = plotY + ((val - minY) / spanY) * plotH;
+          return { px, py, raw: s.values[i] ?? 0 };
+        });
+        if (pts.length === 0) return;
+        if (type === 'area') {
+          const poly = [`${color} rg ${n(plotX)} ${n(plotY)} m`];
+          for (const pt of pts) poly.push(`${n(pt.px)} ${n(pt.py)} l`);
+          poly.push(`${n(pts[pts.length - 1]!.px)} ${n(plotY)} l h f`);
+          out.push(poly.join(' '));
+        }
+        const strokeParts = [`${color} RG ${n(1.4 * scale)} w [] 0 d ${n(pts[0]!.px)} ${n(pts[0]!.py)} m`];
+        for (let i = 1; i < pts.length; i += 1) strokeParts.push(`${n(pts[i]!.px)} ${n(pts[i]!.py)} l`);
+        strokeParts.push('S');
+        out.push(strokeParts.join(' '));
+        if (showLabels) {
+          const lblSize = Math.max(5, 6.5 * scale);
+          for (const pt of pts) {
+            const bytes = toWinAnsi(String(Number(pt.raw.toFixed(2))));
+            const lw = measure(bytes, lblSize, false);
+            out.push(`0.11 0.122 0.137 rg BT /F1 ${n(lblSize)} Tf ${n(pt.px - lw / 2)} ${n(pt.py + 2.5 * scale)} Td ${literal(bytes)} Tj ET`);
+          }
+        }
+        if (showTrend && !isStacked) {
+          const fit = pdfRegression(s.values);
+          if (fit !== undefined) {
+            const y1 = plotY + ((fit.intercept - minY) / spanY) * plotH;
+            const y2 = plotY + ((fit.intercept + fit.slope * (s.values.length - 1) - minY) / spanY) * plotH;
+            out.push(`${color} RG ${n(1 * scale)} w [${n(3 * scale)} ${n(2 * scale)}] 0 d ${n(plotX)} ${n(y1)} m ${n(plotX + plotW)} ${n(y2)} l S`);
+          }
+        }
+      });
+    } else {
+      // Column / Bar (and fallback for radar/bubble/surface).
+      const horizontal = type === 'bar';
+      out.push(`0.773 0.792 0.827 RG 0.6 w [] 0 d ${n(plotX)} ${n(plotY)} m ${n(plotX + plotW)} ${n(plotY)} l ${n(plotX)} ${n(plotY)} m ${n(plotX)} ${n(plotY + plotH)} l S`);
+      const group = Math.max(1, ...resolved.map((s) => Math.max(s.categories.length, s.values.length)));
+      const catTotals = Array.from({ length: group }, (_, cat) =>
+        resolved.reduce((acc, s) => acc + Math.max(0, s.values[cat] ?? 0), 0),
+      );
+      const max =
+        grouping === 'percentStacked'
+          ? 1
+          : isStacked
+            ? Math.max(1, ...catTotals)
+            : Math.max(1, ...resolved.flatMap((s) => s.values));
+
+      for (let cat = 0; cat < group; cat += 1) {
+        const total = catTotals[cat] || 1;
+        let stackOffset = 0;
+        resolved.forEach((s, seriesIndex) => {
+          const rawVal = s.values[cat] ?? 0;
+          const val = grouping === 'percentStacked' ? Math.max(0, rawVal) / total : Math.max(0, rawVal);
+          const color = PDF_CHART_PALETTE[seriesIndex % PDF_CHART_PALETTE.length]!;
+          if (horizontal) {
+            const slot = plotH / group;
+            const barH = isStacked ? slot * 0.65 : slot / (resolved.length + 1);
+            const barY = isStacked
+              ? plotY + plotH - (cat + 1) * slot + (slot - barH) / 2
+              : plotY + plotH - cat * slot - (seriesIndex + 1) * barH - barH * 0.4;
+            const startX = isStacked ? plotX + (stackOffset / max) * plotW : plotX;
+            const barW = (val / max) * plotW;
+            if (isStacked) stackOffset += val;
+            out.push(`${color} rg ${n(startX)} ${n(barY)} ${n(barW)} ${n(Math.max(1.5, isStacked ? barH : barH * 0.8))} re f`);
+            if (showLabels) {
+              const lblSize = Math.max(5, 6.5 * scale);
+              const text = grouping === 'percentStacked' ? `${Math.round(val * 100)}%` : String(Number(rawVal.toFixed(2)));
+              const bytes = toWinAnsi(text);
+              out.push(`0.11 0.122 0.137 rg BT /F1 ${n(lblSize)} Tf ${n(startX + barW + 2)} ${n(barY + 1)} Td ${literal(bytes)} Tj ET`);
+            }
+          } else {
+            const slot = plotW / group;
+            const barW = isStacked ? slot * 0.65 : slot / (resolved.length + 1);
+            const barX = isStacked
+              ? plotX + cat * slot + (slot - barW) / 2
+              : plotX + cat * slot + seriesIndex * barW + barW / 2;
+            const barH = (val / max) * plotH;
+            const startY = isStacked ? plotY + (stackOffset / max) * plotH : plotY;
+            if (isStacked) stackOffset += val;
+            const drawW = Math.max(1.5, isStacked ? barW : barW * 0.8);
+            out.push(`${color} rg ${n(barX)} ${n(startY)} ${n(drawW)} ${n(barH)} re f`);
+            if (showLabels) {
+              const lblSize = Math.max(5, 6.5 * scale);
+              const text = grouping === 'percentStacked' ? `${Math.round(val * 100)}%` : String(Number(rawVal.toFixed(2)));
+              const bytes = toWinAnsi(text);
+              const lw = measure(bytes, lblSize, false);
+              out.push(`0.11 0.122 0.137 rg BT /F1 ${n(lblSize)} Tf ${n(barX + (drawW - lw) / 2)} ${n(startY + barH + 2 * scale)} Td ${literal(bytes)} Tj ET`);
+            }
+          }
+        });
+      }
+      if (showTrend && !horizontal && !isStacked) {
+        const slot = plotW / group;
+        resolved.forEach((s, seriesIndex) => {
+          const fit = pdfRegression(s.values);
+          if (fit === undefined) return;
+          const color = PDF_CHART_PALETTE[seriesIndex % PDF_CHART_PALETTE.length]!;
+          const x1 = plotX + slot / 2;
+          const x2 = plotX + (group - 1) * slot + slot / 2;
+          const y1 = plotY + (Math.max(0, fit.intercept) / max) * plotH;
+          const y2 = plotY + (Math.max(0, fit.intercept + fit.slope * (s.values.length - 1)) / max) * plotH;
+          out.push(`${color} RG ${n(1 * scale)} w [${n(3 * scale)} ${n(2 * scale)}] 0 d ${n(x1)} ${n(y1)} m ${n(x2)} ${n(y2)} l S`);
+        });
+      }
+    }
+
+    // Legend.
+    if (chart.showLegend && resolved.length > 0) {
+      const legX = plotX + plotW + 6 * scale;
+      let legY = rect.y + rect.h - padTop - 4 * scale;
+      const legSize = Math.max(5, 7 * scale);
+      resolved.forEach((s, idx) => {
+        const color = PDF_CHART_PALETTE[idx % PDF_CHART_PALETTE.length]!;
+        const box = 5 * scale;
+        out.push(`${color} rg ${n(legX)} ${n(legY - box + 1)} ${n(box)} ${n(box)} re f`);
+        const bytes = toWinAnsi(s.label.slice(0, 14));
+        out.push(`0.2 0.22 0.25 rg BT /F1 ${n(legSize)} Tf ${n(legX + box + 3 * scale)} ${n(legY - box + 1.5)} Td ${literal(bytes)} Tj ET`);
+        legY -= 11 * scale;
+      });
+    }
+
+    out.push('Q');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The document
 // ---------------------------------------------------------------------------
 
@@ -520,8 +1223,36 @@ function drawPage(workbook: WorkbookModel, sheet: SheetModel, layout: PrintLayou
  * @returns Text such as `D:20260203040506Z`.
  */
 function pdfDate(date: Date): string {
+  const safe = Number.isNaN(date.getTime()) ? new Date(0) : date;
   const p = (value: number, width = 2): string => String(value).padStart(width, '0');
-  return `D:${p(date.getUTCFullYear(), 4)}${p(date.getUTCMonth() + 1)}${p(date.getUTCDate())}${p(date.getUTCHours())}${p(date.getUTCMinutes())}${p(date.getUTCSeconds())}Z`;
+  return `D:${p(safe.getUTCFullYear(), 4)}${p(safe.getUTCMonth() + 1)}${p(safe.getUTCDate())}${p(safe.getUTCHours())}${p(safe.getUTCMinutes())}${p(safe.getUTCSeconds())}Z`;
+}
+
+/**
+ * Encodes a PDF metadata text string (such as `/Title`).
+ *
+ * Plain printable ASCII stays a literal string; anything outside ASCII (such as
+ * `€`, `’`, accents or non-Latin scripts) is written as UTF-16BE with a BOM so
+ * viewers never misinterpret Windows-1252 bytes as PDFDocEncoding.
+ *
+ * @param text String to encode.
+ * @returns PDF string token (`(...)` or `<FEFF...>`).
+ */
+function pdfTextString(text: string): string {
+  let asciiOnly = true;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) {
+      asciiOnly = false;
+      break;
+    }
+  }
+  if (asciiOnly) return literal(toWinAnsi(text));
+  let hex = 'FEFF';
+  for (let i = 0; i < text.length; i += 1) {
+    hex += text.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0');
+  }
+  return `<${hex}>`;
 }
 
 /**
@@ -552,7 +1283,8 @@ function chooseSheets(model: WorkbookModel, which: PdfExportOptions['sheets']): 
  * @throws PdfExportError when there is nothing to print.
  */
 export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = {}): PdfExport {
-  const now = options.now ?? new Date();
+  const rawNow = options.now ?? new Date();
+  const now = Number.isNaN(rawNow.getTime()) ? new Date(0) : rawNow;
   const fileName = options.fileName ?? '';
   const chosen = chooseSheets(model, options.sheets);
   if (chosen.length === 0) throw new PdfExportError('There is no sheet to print.');
@@ -575,10 +1307,11 @@ export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = 
   const warnings: PdfExport['warnings'] = [];
   for (const sheet of chosen) {
     const layout = computePrintLayout(model, sheet, { fileName, now });
+    const mergeIndex = buildMergeIndex(sheet.merges);
     for (const warning of layout.warnings) warnings.push({ sheet: sheet.name, warning });
     summary.push({ name: sheet.name, pages: layout.pageCount, scale: layout.scale });
     for (const page of layout.pages) {
-      const content = zlibSync(strToU8(drawPage(model, sheet, layout, page)));
+      const content = zlibSync(strToU8(drawPage(model, sheet, layout, page, mergeIndex)));
       const header = encoder.encode(`<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`);
       const footer = encoder.encode('\nendstream');
       const stream = new Uint8Array(header.length + content.length + footer.length);
@@ -599,7 +1332,7 @@ export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = 
   objects[catalog - 1] = encoder.encode(`<< /Type /Catalog /Pages ${pagesRoot} 0 R >>`);
   objects[pagesRoot - 1] = encoder.encode(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
   objects[info - 1] = encoder.encode(
-    `<< /Producer ${literal(toWinAnsi('CellForge'))} /CreationDate (${pdfDate(now)})${title === undefined ? '' : ` /Title ${literal(toWinAnsi(title))}`} >>`,
+    `<< /Producer ${literal(toWinAnsi('CellForge'))} /CreationDate (${pdfDate(now)})${title === undefined ? '' : ` /Title ${pdfTextString(title)}`} >>`,
   );
 
   // Assemble: header, objects, cross-reference table, trailer.

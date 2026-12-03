@@ -66,11 +66,23 @@ export function goalSeek(f: (x: number) => number, options: GoalSeekOptions): Go
   const { target } = options;
   const min = options.min ?? Number.NEGATIVE_INFINITY;
   const max = options.max ?? Number.POSITIVE_INFINITY;
-  if (!Number.isFinite(target) || !Number.isFinite(options.guess) || min > max) {
-    return { converged: false, x: options.guess, value: Number.NaN, error: Number.NaN, evaluations: 0, method: 'none', reason: 'invalid-function' };
-  }
   const tolerance = options.tolerance ?? 1e-9 * Math.max(1, Math.abs(target));
   const budget = options.maxEvaluations ?? 2000;
+  if (
+    !Number.isFinite(target) ||
+    !Number.isFinite(options.guess) ||
+    Number.isNaN(min) ||
+    Number.isNaN(max) ||
+    min === Number.POSITIVE_INFINITY ||
+    max === Number.NEGATIVE_INFINITY ||
+    min > max ||
+    !Number.isFinite(tolerance) ||
+    tolerance < 0 ||
+    !Number.isFinite(budget) ||
+    budget < 0
+  ) {
+    return { converged: false, x: options.guess, value: Number.NaN, error: Number.NaN, evaluations: 0, method: 'none', reason: 'invalid-function' };
+  }
   const method = options.method ?? 'auto';
   const clamp = (x: number): number => Math.min(max, Math.max(min, x));
 
@@ -97,16 +109,18 @@ export function goalSeek(f: (x: number) => number, options: GoalSeekOptions): Go
     };
   };
 
+  let activeMethod: 'newton' | 'bisection' = method === 'bisection' ? 'bisection' : 'newton';
   try {
     if (method !== 'bisection') {
       if (newton(evaluate, target, clamp(options.guess), clamp, tolerance) || method === 'newton') {
         return done('newton');
       }
     }
+    activeMethod = 'bisection';
     bisect(evaluate, target, clamp(options.guess), min, max, tolerance);
     return done('bisection');
   } catch (error) {
-    if (error instanceof BudgetSpent) return done(method === 'bisection' ? 'bisection' : 'newton', 'max-evaluations');
+    if (error instanceof BudgetSpent) return done(activeMethod, 'max-evaluations');
     throw error;
   }
 }

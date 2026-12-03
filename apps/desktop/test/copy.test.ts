@@ -47,7 +47,7 @@ const SOURCE_ROOTS = ['apps/desktop/src', 'packages/grid-ui/src', 'packages/mode
  * Lists the source files under a directory.
  *
  * @param directory Directory to walk.
- * @returns The `.ts` and `.tsx` files it holds, as paths relative to the root.
+ * @returns The `.ts`, `.tsx`, and `.cts` files it holds, as paths relative to the root.
  */
 function sourceFiles(directory: string): string[] {
   const found: string[] = [];
@@ -57,7 +57,7 @@ function sourceFiles(directory: string): string[] {
       found.push(...sourceFiles(relative));
       continue;
     }
-    if (relative.endsWith('.ts') || relative.endsWith('.tsx')) found.push(relative);
+    if (relative.endsWith('.ts') || relative.endsWith('.tsx') || relative.endsWith('.cts')) found.push(relative);
   }
   return found;
 }
@@ -112,5 +112,7 @@ describe('the product’s sentences', () => {
     // nothing.
     expect(files.length).toBeGreaterThan(30);
     for (const dictionary of DICTIONARIES) expect(files, dictionary).toContain(dictionary);
+    expect(files).toContain(path.join('apps', 'desktop', 'src', 'preload', 'preload.cts'));
+    expect(files).toContain(path.join('apps', 'desktop', 'src', 'shared', 'ipc.cts'));
   });
 });

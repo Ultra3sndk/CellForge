@@ -41,19 +41,52 @@ function daysBetween(from: DateParts, to: DateParts): number {
 }
 
 /**
+ * Validates calendar fields against the target date system.
+ *
+ * Rejects non-integer / non-finite fields, years before the system epoch (which
+ * also prevents `Date.UTC`'s 0..99 → 1900..1999 mapping), and non-existent
+ * calendar dates such as 2023-02-29 or 1900-02-30. The sole exception is
+ * 1900-02-29 in the 1900 system, which maps to Excel's phantom serial 60.
+ */
+function assertValidParts(parts: DateParts, minYear: number, allowPhantomLeapDay: boolean): void {
+  const { year, month, day } = parts;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    throw new RangeError(`Invalid calendar date: ${formatParts(parts)}`);
+  }
+  if (year < minYear) {
+    throw new RangeError(`Date precedes the ${minYear} epoch: ${formatParts(parts)}`);
+  }
+  if (allowPhantomLeapDay && year === 1900 && month === 2 && day === 29) return;
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new RangeError(`Invalid calendar date: ${formatParts(parts)}`);
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(check.getTime()) ||
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    throw new RangeError(`Invalid calendar date: ${formatParts(parts)}`);
+  }
+}
+
+/**
  * Converts calendar fields to an Excel serial number.
  *
  * @param parts Calendar date to convert.
  * @param system Date system of the target workbook.
  * @returns The serial number Excel would display for that date.
- * @throws RangeError when the date precedes the epoch of the system.
+ * @throws RangeError when the date precedes the epoch of the system or is not a valid calendar date.
  */
 export function partsToSerial(parts: DateParts, system: DateSystem): number {
   if (system === '1904') {
+    assertValidParts(parts, 1904, false);
     const days = daysBetween({ year: 1904, month: 1, day: 1 }, parts);
     if (days < 0) throw new RangeError(`Date precedes the 1904 epoch: ${formatParts(parts)}`);
     return days;
   }
+  assertValidParts(parts, 1900, true);
   if (parts.year === 1900 && parts.month === 2 && parts.day === 29) {
     return PHANTOM_LEAP_DAY_SERIAL;
   }
@@ -70,18 +103,20 @@ export function partsToSerial(parts: DateParts, system: DateSystem): number {
  * @param system Date system of the workbook.
  * @returns Calendar fields; serial 60 of the 1900 system returns 29 February 1900,
  *   and serial 0 returns day 0 of January 1900, matching how Excel labels them.
- * @throws RangeError when the serial is negative or not an integer.
+ * @throws RangeError when the serial is negative, not an integer, or outside representable bounds.
  */
 export function serialToParts(serial: number, system: DateSystem): DateParts {
-  if (!Number.isInteger(serial)) throw new RangeError(`Serial dates must be whole numbers, received ${serial}`);
+  if (!Number.isFinite(serial) || !Number.isInteger(serial)) {
+    throw new RangeError(`Serial dates must be whole numbers, received ${serial}`);
+  }
   if (serial < 0) throw new RangeError(`Serial dates cannot be negative, received ${serial}`);
   if (system === '1904') {
-    return fromUtcMs(Date.UTC(1904, 0, 1) + serial * MS_PER_DAY);
+    return fromUtcMs(Date.UTC(1904, 0, 1) + serial * MS_PER_DAY, serial);
   }
   if (serial === PHANTOM_LEAP_DAY_SERIAL) return { year: 1900, month: 2, day: 29 };
   if (serial === 0) return { year: 1900, month: 1, day: 0 };
   const base = serial < PHANTOM_LEAP_DAY_SERIAL ? Date.UTC(1899, 11, 31) : Date.UTC(1899, 11, 30);
-  return fromUtcMs(base + serial * MS_PER_DAY);
+  return fromUtcMs(base + serial * MS_PER_DAY, serial);
 }
 
 /**
@@ -90,8 +125,12 @@ export function serialToParts(serial: number, system: DateSystem): DateParts {
  * @param date Date whose local calendar fields are converted.
  * @param system Date system of the target workbook.
  * @returns The serial number.
+ * @throws RangeError when `date` is invalid or precedes the system epoch.
  */
 export function dateToSerial(date: Date, system: DateSystem): number {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('Invalid Date');
+  }
   return partsToSerial(
     { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() },
     system,
@@ -110,25 +149,49 @@ export function dateToSerial(date: Date, system: DateSystem): number {
  */
 export function serialToDate(serial: number, system: DateSystem): Date {
   const parts = serialToParts(serial, system);
-  return new Date(parts.year, parts.month - 1, parts.day);
+  const date = new Date(parts.year, parts.month - 1, parts.day);
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError(`Serial date out of range: ${serial}`);
+  }
+  return date;
 }
 
 /**
  * Tests whether a number format code renders its value as a date or time.
  *
- * Literals (`"..."`), colour and condition sections (`[...]`), and escaped
- * characters (`\x`) are removed before looking for date tokens, so a format such
- * as `0" m"` is correctly reported as numeric.
+ * Literals (`"..."`), escaped characters (`\x`), spacing/fill markers (`_x`,
+ * `*x`), and non-duration bracket sections (`[...]`) are skipped before looking
+ * for date tokens, while elapsed duration brackets (`[h]`, `[m]`, `[s]`) are
+ * recognized as time formats.
  *
  * @param code Number format code, or `undefined` for the default `General`.
  * @returns `true` when the code contains date or time tokens.
  */
 export function isDateFormatCode(code: string | undefined): boolean {
   if (code === undefined || code === '') return false;
-  const stripped = code
-    .replace(/\\./g, '')
-    .replace(/"[^"]*"/g, '')
-    .replace(/\[[^\]]*\]/g, '');
+  let stripped = '';
+  for (let index = 0; index < code.length; index += 1) {
+    const ch = code[index]!;
+    if (ch === '"') {
+      const close = code.indexOf('"', index + 1);
+      if (close < 0) break;
+      index = close;
+      continue;
+    }
+    if (ch === '\\' || ch === '_' || ch === '*') {
+      index += 1;
+      continue;
+    }
+    if (ch === '[') {
+      const close = code.indexOf(']', index + 1);
+      if (close < 0) break;
+      const bracketed = code.slice(index + 1, close);
+      if (/^(?:h+|m+|s+)$/i.test(bracketed)) return true;
+      index = close;
+      continue;
+    }
+    stripped += ch;
+  }
   return /[ymdhs]/i.test(stripped);
 }
 
@@ -148,9 +211,12 @@ function formatParts(parts: DateParts): string {
  * Reads the calendar fields of a UTC millisecond timestamp.
  *
  * @param ms Milliseconds since the Unix epoch, in UTC.
+ * @param serial Original serial, for error messages.
  * @returns The UTC calendar date of that instant.
  */
-function fromUtcMs(ms: number): DateParts {
+function fromUtcMs(ms: number, serial: number): DateParts {
+  if (!Number.isFinite(ms)) throw new RangeError(`Serial date out of range: ${serial}`);
   const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) throw new RangeError(`Serial date out of range: ${serial}`);
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }

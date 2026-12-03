@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   EDITABLE_CHART_TYPES,
+  MAX_COLUMN_INDEX,
+  MAX_ROW_INDEX,
   addChart,
   cloneChart,
   createChart,
@@ -13,8 +15,10 @@ import {
   defaultView3D,
   removeChart,
   seriesFromRange,
+  setCell,
   setCellValue,
   supportsView3D,
+  toCellKey,
   updateChart,
 } from '../src/index.js';
 import { parseRange } from '../src/address.js';
@@ -57,15 +61,46 @@ describe('seriesFromRange', () => {
     expect(series[0]!.xValues).toContain('$A$2:$A$3');
     expect(series[0]!.values).toContain('$B$2:$B$3');
   });
+
+  it('guards bottom-row ranges and ignores styled empty cells as headers', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Data' });
+    const sheet = workbook.sheets[0]!;
+    // Single row at MAX_ROW_INDEX with text header must not compute row MAX_ROW_INDEX + 1.
+    setCellValue(sheet, toCellKey({ row: MAX_ROW_INDEX, col: 0 }), 'Cat');
+    setCellValue(sheet, toCellKey({ row: MAX_ROW_INDEX, col: 1 }), 'Header');
+    const bottomSeries = seriesFromRange(
+      sheet,
+      { start: { row: MAX_ROW_INDEX, col: 0 }, end: { row: MAX_ROW_INDEX, col: 1 } },
+      'col',
+    );
+    expect(bottomSeries).toHaveLength(1);
+
+    // Styled empty cell (t: 'z') on row 1 must not be mistaken for a header row.
+    setCellValue(sheet, 'A1', 'Jan');
+    setCell(sheet, 'B1', { t: 'z', s: 1 });
+    setCellValue(sheet, 'A2', 'Feb');
+    setCellValue(sheet, 'B2', 10);
+    const noHeader = seriesFromRange(sheet, parseRange('A1:B2')!, 'col');
+    expect(noHeader[0]!.values).toBe('Data!$B$1:$B$2');
+    expect(noHeader[0]!.categories).toBe('Data!$A$1:$A$2');
+  });
 });
 
 describe('createChart / update / remove', () => {
-  it('inserts, updates, and removes a chart on a sheet', () => {
+  it('inserts, updates, removes, clamps default anchor column, and clones caller anchor', () => {
     const workbook = createEmptyWorkbook({ firstSheetName: 'S' });
     const sheet = workbook.sheets[0]!;
     setCellValue(sheet, 'A1', 1);
     setCellValue(sheet, 'A2', 2);
-    const chart = createChart(sheet, { type: 'line', title: 'L', dataRange: 'A1:A2' });
+    const callerAnchor = {
+      kind: 'oneCell' as const,
+      from: { col: 3, row: 1, colOff: 0, rowOff: 0 },
+      ext: { cx: 1000, cy: 1000 },
+    };
+    const chart = createChart(sheet, { type: 'line', title: 'L', dataRange: 'A1:A2', anchor: callerAnchor });
+    callerAnchor.from.col = 99;
+    expect(chart.anchor.from.col).toBe(3);
+
     addChart(sheet, chart);
     expect(sheet.charts).toHaveLength(1);
 
@@ -75,6 +110,12 @@ describe('createChart / update / remove', () => {
 
     expect(removeChart(sheet, chart.id)).toBe(true);
     expect(sheet.charts).toBeUndefined();
+
+    const rightEdge = createChart(sheet, {
+      type: 'col',
+      dataRange: { start: { row: 0, col: MAX_COLUMN_INDEX - 1 }, end: { row: 1, col: MAX_COLUMN_INDEX } },
+    });
+    expect(rightEdge.anchor.from.col).toBe(MAX_COLUMN_INDEX);
   });
 });
 

@@ -29,11 +29,11 @@ nothing about the writer being audited. It is compared, not assumed.
 requires the audit to reject it: a verifier that cannot fail certifies nothing.
 """
 
-import os
+import posixpath
 import sys
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
 CONTENT_TYPES = "{http://schemas.openxmlformats.org/package/2006/content-types}"
@@ -108,7 +108,7 @@ def audit(path, original=None):
 
         # 3. every relationship resolves.
         for name in sorted(n for n in names if n.endswith(".rels")):
-            base = Path(name).parent.parent
+            base = PurePosixPath(name).parent.parent
             root = ElementTree.fromstring(archive.read(name))
             for child in root:
                 if child.tag != f"{RELATIONSHIPS}Relationship":
@@ -119,11 +119,10 @@ def audit(path, original=None):
                 if target.startswith("/"):
                     resolved = target.lstrip("/")
                 else:
-                    resolved = str((base / target))
-                # `..` has to be collapsed: a relationship of `xl/_rels/workbook.xml.rels`
-                # to `../customXml/item1.xml` is the part `customXml/item1.xml`, and
-                # comparing the raw text reported three files as broken that were not.
-                resolved = os.path.normpath(resolved)
+                    resolved = str(base / target)
+                # `..` has to be collapsed using POSIX semantics (ZIP archive paths
+                # always use forward slashes, even when audited on Windows).
+                resolved = posixpath.normpath(resolved)
                 if resolved not in names:
                     fail(f"{path.name}: {name} names a missing part: {target}")
 
@@ -165,8 +164,12 @@ def main():
         return 0
 
     for path in files:
-        original = None if originals is None else originals / path.name
-        audit(path, original if original is not None and original.is_file() else None)
+        relative = path.relative_to(directory)
+        original = None if originals is None else originals / relative
+        if original is not None and not original.is_file():
+            fallback = originals / path.name
+            original = fallback if fallback.is_file() else None
+        audit(path, original)
 
     if "--self-test" in sys.argv:
         with tempfile.TemporaryDirectory() as scratch:

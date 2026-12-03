@@ -75,29 +75,125 @@ interface Relaxation {
   iterations: number;
 }
 
+function integerGcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const remainder = x % y;
+    x = y;
+    y = remainder;
+  }
+  return x;
+}
+
+function mostFractionalInteger(x: readonly number[], integer: readonly boolean[]): number {
+  let best = -1;
+  let bestDist = 0;
+  for (let i = 0; i < x.length; i += 1) {
+    if (integer[i] !== true) continue;
+    const dist = Math.abs(x[i]! - Math.round(x[i]!));
+    if (dist > bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function findFeasibleInteger(
+  problem: LinearProgram,
+  lower: readonly number[],
+  upper: readonly number[],
+  integer: readonly boolean[],
+  isFeasible: (x: readonly number[], lo: readonly number[], hi: readonly number[]) => boolean,
+  options: LpOptions,
+  nodeBudget: number,
+): { status: 'feasible' | 'infeasible' | 'iteration-limit'; iterations: number; nodes: number } {
+  const zeroProblem: LinearProgram = {
+    ...problem,
+    sense: 'min',
+    c: new Array<number>(problem.c.length).fill(0),
+    constant: 0,
+  };
+  const integerTolerance = options.integerTolerance ?? 1e-6;
+  const stack: { lower: number[]; upper: number[] }[] = [{ lower: [...lower], upper: [...upper] }];
+  let iterations = 0;
+  let nodes = 0;
+  let limited = false;
+  while (stack.length > 0) {
+    if (nodes >= nodeBudget) {
+      limited = true;
+      break;
+    }
+    const node = stack.pop()!;
+    nodes += 1;
+    const relaxed = relax(zeroProblem, node.lower, node.upper, options);
+    iterations += relaxed.iterations;
+    if (relaxed.status === 'iteration-limit') {
+      limited = true;
+      continue;
+    }
+    if (relaxed.status !== 'optimal') continue;
+    const fractional = relaxed.x.findIndex(
+      (entry, index) => integer[index] === true && Math.abs(entry - Math.round(entry)) > integerTolerance,
+    );
+    let splitIndex = fractional;
+    if (splitIndex < 0) {
+      const rounded = relaxed.x.map((entry, index) => (integer[index] === true ? Math.round(entry) : entry));
+      if (isFeasible(rounded, node.lower, node.upper)) {
+        return { status: 'feasible', iterations, nodes };
+      }
+      splitIndex = mostFractionalInteger(relaxed.x, integer);
+      if (splitIndex < 0) continue;
+    }
+    const split = relaxed.x[splitIndex]!;
+    const down = { lower: [...node.lower], upper: [...node.upper] };
+    down.upper[splitIndex] = Math.floor(split);
+    const up = { lower: [...node.lower], upper: [...node.upper] };
+    up.lower[splitIndex] = Math.ceil(split);
+    if (split - Math.floor(split) > 0.5) {
+      if (down.lower[splitIndex]! <= down.upper[splitIndex]!) stack.push(down);
+      if (up.lower[splitIndex]! <= up.upper[splitIndex]!) stack.push(up);
+    } else {
+      if (up.lower[splitIndex]! <= up.upper[splitIndex]!) stack.push(up);
+      if (down.lower[splitIndex]! <= down.upper[splitIndex]!) stack.push(down);
+    }
+  }
+  return { status: limited ? 'iteration-limit' : 'infeasible', iterations, nodes };
+}
+
 /**
  * Solves a linear program.
  *
  * @param problem Objective, constraints, bounds and integrality.
  * @param options Limits and tolerances.
  * @returns The outcome; for integer programs, the best integer solution found.
- * @throws RangeError when a coefficient is not a finite number.
+ * @throws RangeError when a coefficient or constant is not a finite number, or a bound is `NaN`.
  */
 export function solveLinearProgram(problem: LinearProgram, options: LpOptions = {}): LpResult {
   const n = problem.c.length;
+  const constant = problem.constant ?? 0;
+  if (!Number.isFinite(constant)) throw new RangeError('Linear program constant must be a finite number');
   for (const value of [...problem.c, ...problem.constraints.flatMap((row) => [...row.a, row.b])]) {
     if (!Number.isFinite(value)) throw new RangeError('Linear program coefficients must be finite numbers');
   }
   for (const row of problem.constraints) {
     if (row.a.length !== n) throw new RangeError('Every constraint needs one coefficient per variable');
   }
-  const constant = problem.constant ?? 0;
   const integer = problem.integer ?? [];
   const tolerance = options.tolerance ?? 1e-9;
   const integerTolerance = options.integerTolerance ?? 1e-6;
   const maxNodes = options.maxNodes ?? 5000;
   const lower0 = Array.from({ length: n }, (_, index) => problem.lower?.[index] ?? 0);
   const upper0 = Array.from({ length: n }, (_, index) => problem.upper?.[index] ?? Number.POSITIVE_INFINITY);
+  for (let index = 0; index < n; index += 1) {
+    const lo = lower0[index]!;
+    const hi = upper0[index]!;
+    if (Number.isNaN(lo) || Number.isNaN(hi)) throw new RangeError('Linear program bounds must not be NaN');
+    if (lo === Number.POSITIVE_INFINITY || hi === Number.NEGATIVE_INFINITY || lo > hi) {
+      return { status: 'infeasible', x: [], objective: Number.NaN, iterations: 0, nodes: 1 };
+    }
+  }
   const objectiveAt = (x: readonly number[]): number => constant + x.reduce((total, value, index) => total + problem.c[index]! * value, 0);
 
   if (!integer.some(Boolean)) {
@@ -110,6 +206,49 @@ export function solveLinearProgram(problem: LinearProgram, options: LpOptions = 
       nodes: 1,
     };
   }
+
+  // Necessary integrality check (GCD test) on pure-integer equality rows, e.g. `x1 - x2 = 0.5`.
+  for (const row of problem.constraints) {
+    if (row.op !== '=') continue;
+    let pureInt = true;
+    let gcd = 0;
+    for (let i = 0; i < n; i += 1) {
+      const coeff = row.a[i]!;
+      if (coeff === 0) continue;
+      if (integer[i] !== true || !Number.isSafeInteger(coeff)) {
+        pureInt = false;
+        break;
+      }
+      gcd = integerGcd(gcd, coeff);
+    }
+    if (pureInt && gcd > 0) {
+      const scaled = row.b / gcd;
+      if (Math.abs(scaled - Math.round(scaled)) > tolerance * Math.max(1, Math.abs(scaled))) {
+        return { status: 'infeasible', x: [], objective: Number.NaN, iterations: 0, nodes: 1 };
+      }
+    }
+  }
+
+  const isFeasible = (x: readonly number[], lo: readonly number[], hi: readonly number[]): boolean => {
+    for (let i = 0; i < n; i += 1) {
+      const value = x[i]!;
+      if (!Number.isFinite(value)) return false;
+      const lowBound = Math.max(lower0[i]!, lo[i]!);
+      const highBound = Math.min(upper0[i]!, hi[i]!);
+      const boundTol = tolerance * Math.max(1, Number.isFinite(lowBound) ? Math.abs(lowBound) : 0, Number.isFinite(highBound) ? Math.abs(highBound) : 0);
+      if (Number.isFinite(lowBound) && value < lowBound - boundTol) return false;
+      if (Number.isFinite(highBound) && value > highBound + boundTol) return false;
+    }
+    for (const row of problem.constraints) {
+      let lhs = 0;
+      for (let i = 0; i < n; i += 1) lhs += row.a[i]! * x[i]!;
+      const tol = tolerance * Math.max(1, Math.abs(row.b), Math.abs(lhs));
+      if (row.op === '<=' && lhs > row.b + tol) return false;
+      if (row.op === '>=' && lhs < row.b - tol) return false;
+      if (row.op === '=' && Math.abs(lhs - row.b) > tol) return false;
+    }
+    return true;
+  };
 
   // Depth-first branch and bound; the incumbent prunes nodes that cannot beat it.
   const better = (candidate: number, incumbent: number): boolean =>
@@ -130,8 +269,16 @@ export function solveLinearProgram(problem: LinearProgram, options: LpOptions = 
     const relaxed = relax(problem, node.lower, node.upper, options);
     iterations += relaxed.iterations;
     if (relaxed.status === 'unbounded') {
-      unbounded = true;
-      break;
+      // An unbounded LP relaxation does not imply the MIP is unbounded unless a feasible integer point exists.
+      const check = findFeasibleInteger(problem, node.lower, node.upper, integer, isFeasible, options, Math.max(1, maxNodes - nodes));
+      iterations += check.iterations;
+      nodes += check.nodes;
+      if (check.status === 'feasible') {
+        unbounded = true;
+        break;
+      }
+      if (check.status === 'iteration-limit') limited = true;
+      continue;
     }
     if (relaxed.status === 'iteration-limit') {
       limited = true;
@@ -141,13 +288,21 @@ export function solveLinearProgram(problem: LinearProgram, options: LpOptions = 
     const value = objectiveAt(relaxed.x);
     if (incumbent !== undefined && !better(value, incumbent.objective)) continue;
 
-    const fractional = relaxed.x.findIndex(
+    let fractional = relaxed.x.findIndex(
       (entry, index) => integer[index] === true && Math.abs(entry - Math.round(entry)) > integerTolerance,
     );
     if (fractional < 0) {
       const rounded = relaxed.x.map((entry, index) => (integer[index] === true ? Math.round(entry) : entry));
-      incumbent = { x: rounded, objective: objectiveAt(rounded) };
-      continue;
+      if (isFeasible(rounded, node.lower, node.upper)) {
+        const roundedObj = objectiveAt(rounded);
+        if (incumbent === undefined || better(roundedObj, incumbent.objective)) {
+          incumbent = { x: rounded, objective: roundedObj };
+        }
+        continue;
+      }
+      // Rounding within `integerTolerance` violated a constraint or bound: branch on the fractional variable.
+      fractional = mostFractionalInteger(relaxed.x, integer);
+      if (fractional < 0) continue;
     }
     const split = relaxed.x[fractional]!;
     const down = { lower: [...node.lower], upper: [...node.upper] };
@@ -155,8 +310,13 @@ export function solveLinearProgram(problem: LinearProgram, options: LpOptions = 
     const up = { lower: [...node.lower], upper: [...node.upper] };
     up.lower[fractional] = Math.ceil(split);
     // The branch nearer the relaxed value is explored first: it is popped last-in.
-    if (split - Math.floor(split) > 0.5) stack.push(down, up);
-    else stack.push(up, down);
+    if (split - Math.floor(split) > 0.5) {
+      if (down.lower[fractional]! <= down.upper[fractional]!) stack.push(down);
+      if (up.lower[fractional]! <= up.upper[fractional]!) stack.push(up);
+    } else {
+      if (up.lower[fractional]! <= up.upper[fractional]!) stack.push(up);
+      if (down.lower[fractional]! <= down.upper[fractional]!) stack.push(down);
+    }
   }
 
   if (unbounded) return { status: 'unbounded', x: [], objective: Number.NaN, iterations, nodes };
@@ -193,10 +353,12 @@ function relax(
   for (let index = 0; index < n; index += 1) {
     const low = lower[index]!;
     const high = upper[index]!;
-    if (low > high + tolerance) return { status: 'infeasible', x: [], iterations: 0 };
+    if (low === Number.POSITIVE_INFINITY || high === Number.NEGATIVE_INFINITY || low > high + tolerance) {
+      return { status: 'infeasible', x: [], iterations: 0 };
+    }
     if (Number.isFinite(low)) {
       mappings.push({ offset: low, terms: [{ column: columns, coefficient: 1 }] });
-      if (Number.isFinite(high)) boundRows.push({ column: columns, limit: high - low });
+      if (Number.isFinite(high)) boundRows.push({ column: columns, limit: Math.max(0, high - low) });
       columns += 1;
     } else if (Number.isFinite(high)) {
       mappings.push({ offset: high, terms: [{ column: columns, coefficient: -1 }] });
@@ -311,12 +473,24 @@ function relax(
     });
     const phase = run(reduced, width);
     if (phase === 'iteration-limit') return { status: 'iteration-limit', x: [], iterations };
-    const scale = Math.max(1, ...rows.map((row) => Math.abs(row.rhs)));
+    let scale = 1;
+    for (const row of rows) {
+      const abs = Math.abs(row.rhs);
+      if (abs > scale) scale = abs;
+    }
     if (-reduced[width]! > 1e-7 * scale) return { status: 'infeasible', x: [], iterations };
-    // An artificial column still basic (at zero) is exchanged for a real one, or its row is redundant.
+    // An artificial column still basic (at zero) is exchanged for the best-conditioned real column, or its row is redundant.
     for (let index = tableau.length - 1; index >= 0; index -= 1) {
       if (basis[index]! < firstArtificial) continue;
-      const column = tableau[index]!.slice(0, firstArtificial).findIndex((value) => Math.abs(value) > 1e-7);
+      let column = -1;
+      let bestAbs = 1e-7;
+      for (let c = 0; c < firstArtificial; c += 1) {
+        const abs = Math.abs(tableau[index]![c]!);
+        if (abs > bestAbs) {
+          bestAbs = abs;
+          column = c;
+        }
+      }
       if (column >= 0) {
         pivot(tableau, reduced, index, column);
         basis[index] = column;

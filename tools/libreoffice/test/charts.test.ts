@@ -50,7 +50,11 @@ describe.runIf(soffice !== undefined)('LibreOffice chart round-trip', () => {
     const { model } = await readWorkbook(bytes);
     const charts = model.sheets[0]?.charts ?? [];
     expect(charts.map((chart) => chart.type).sort()).toEqual([...TYPES].sort());
-    expect(charts.every((chart) => chart.editable)).toBe(true);
+    const nonEditable = charts.filter((chart) => !chart.editable).map((chart) => ({
+      type: chart.type,
+      rawXml: chart.rawXml,
+    }));
+    expect(nonEditable).toEqual([]);
   });
 });
 

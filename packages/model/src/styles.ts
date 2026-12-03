@@ -64,7 +64,7 @@ export function styleKey(style: CellStyleModel): string {
           style.fill.bgColor ?? null,
           themeKey(style.fill.fgTheme),
           themeKey(style.fill.bgTheme),
-          style.fill.gradient === undefined ? null : JSON.stringify(style.fill.gradient),
+          gradientKey(style.fill.gradient),
         ],
     style.border === undefined
       ? null
@@ -89,6 +89,9 @@ export function styleKey(style: CellStyleModel): string {
           style.alignment.readingOrder ?? null,
         ],
     style.numFmt ?? null,
+    style.protection === undefined
+      ? null
+      : [style.protection.locked ?? null, style.protection.hidden ?? null],
   ]);
 }
 
@@ -157,6 +160,7 @@ export function cloneStyle(style: CellStyleModel): CellStyleModel {
   }
   if (style.alignment !== undefined) copy.alignment = { ...style.alignment };
   if (style.numFmt !== undefined) copy.numFmt = style.numFmt;
+  if (style.protection !== undefined) copy.protection = { ...style.protection };
   return copy;
 }
 
@@ -178,6 +182,23 @@ function edgeKey(edge: BorderEdgeModel | undefined): string {
  */
 function themeKey(reference: ThemeColorModel | undefined): string | null {
   return reference === undefined ? null : `${reference.theme}/${reference.tint ?? 0}`;
+}
+
+/**
+ * Canonicalizes a gradient so property order, implicit `linear` type, and zero
+ * tints on stop themes produce identical keys.
+ */
+function gradientKey(gradient: GradientFillModel | undefined): unknown {
+  if (gradient === undefined) return null;
+  return [
+    gradient.type ?? 'linear',
+    gradient.degree ?? null,
+    gradient.left ?? null,
+    gradient.right ?? null,
+    gradient.top ?? null,
+    gradient.bottom ?? null,
+    gradient.stops.map((stop) => [stop.position, stop.color ?? null, themeKey(stop.theme)]),
+  ];
 }
 
 function cloneFont(font: FontModel): FontModel {
@@ -221,7 +242,7 @@ function cloneEdge(edge: BorderEdgeModel): BorderEdgeModel {
 export function withFontThemeColor(workbook: WorkbookModel, font: FontModel, reference: ThemeColorModel): FontModel {
   const theme = normalizeThemeColor(reference);
   const color = theme === undefined ? undefined : resolveWorkbookThemeColor(workbook, theme);
-  if (theme === undefined || color === undefined) return { ...font };
+  if (theme === undefined || color === undefined) return cloneFont(font);
   return { ...cloneFont(font), color, colorTheme: theme };
 }
 
@@ -252,6 +273,7 @@ export function themeFill(workbook: WorkbookModel, reference: ThemeColorModel): 
 export function gradientFill(workbook: WorkbookModel, gradient: GradientFillModel): FillModel {
   const stops = gradient.stops
     .map((stop) => {
+      if (!Number.isFinite(stop.position)) return undefined;
       const theme = stop.theme === undefined ? undefined : normalizeThemeColor(stop.theme);
       const color = theme === undefined ? stop.color : resolveWorkbookThemeColor(workbook, theme);
       if (color === undefined) return undefined;
@@ -276,7 +298,8 @@ export function gradientFill(workbook: WorkbookModel, gradient: GradientFillMode
  * a theme reference is only meaningful beside the colour it resolves to, so when
  * the patch sets a colour without the reference, the old reference is dropped —
  * recolouring a themed cell must not leave it pointing at the old slot.
- * The same holds for a gradient when the patch sets a flat foreground colour.
+ * The same holds for a gradient when the patch sets a flat foreground colour,
+ * and for pattern fields when the patch sets a gradient.
  *
  * @param base Style to start from; not mutated.
  * @param patch Properties to set.
@@ -289,10 +312,7 @@ export function patchStyle(base: CellStyleModel, patch: CellStyleModel): CellSty
     if (patch.font.color !== undefined && patch.font.colorTheme === undefined) delete font.colorTheme;
     // A line style belongs to an underline: switching the underline off or to a
     // plain one must not leave a stale "double" behind.
-    if ('underline' in patch.font && patch.font.underline !== true && patch.font.underlineStyle === undefined) {
-      delete font.underlineStyle;
-    }
-    if ('underline' in patch.font && patch.font.underline === true && patch.font.underlineStyle === undefined) {
+    if ('underline' in patch.font && patch.font.underlineStyle === undefined) {
       delete font.underlineStyle;
     }
     result.font = font;
@@ -301,7 +321,12 @@ export function patchStyle(base: CellStyleModel, patch: CellStyleModel): CellSty
     const fill = { ...(result.fill ?? {}), ...cloneFill(patch.fill) };
     if (patch.fill.fgColor !== undefined && patch.fill.fgTheme === undefined) delete fill.fgTheme;
     if (patch.fill.bgColor !== undefined && patch.fill.bgTheme === undefined) delete fill.bgTheme;
-    if (patch.fill.gradient === undefined && (patch.fill.fgColor !== undefined || patch.fill.pattern !== undefined)) {
+    if (patch.fill.gradient !== undefined) {
+      delete fill.pattern;
+      delete fill.bgColor;
+      delete fill.bgTheme;
+      if (patch.fill.fgTheme === undefined) delete fill.fgTheme;
+    } else if (patch.fill.fgColor !== undefined || patch.fill.pattern !== undefined) {
       delete fill.gradient;
     }
     result.fill = fill;
@@ -321,5 +346,6 @@ export function patchStyle(base: CellStyleModel, patch: CellStyleModel): CellSty
   }
   if (patch.alignment !== undefined) result.alignment = { ...(result.alignment ?? {}), ...patch.alignment };
   if (patch.numFmt !== undefined) result.numFmt = patch.numFmt;
+  if (patch.protection !== undefined) result.protection = { ...(result.protection ?? {}), ...patch.protection };
   return result;
 }

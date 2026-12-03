@@ -13,11 +13,13 @@
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import {
   cellDisplayText,
+  columnIndexToName,
   nextTableId,
   parseRange,
   tableRange,
   toCellKey,
   uniqueColumnNames,
+  type CellRange,
   type SheetModel,
   type TableColumnModel,
   type TableModel,
@@ -25,7 +27,7 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { safeUnzip } from './archive.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
 import {
   addRelationship,
   ensureContentType,
@@ -48,7 +50,7 @@ import {
   worksheetChildren,
 } from './package-parts.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
-import { attributeOf, childElement, childElements, decodeText, findElement } from './xml-text.js';
+import { attributeOf, childElement, childElements, decodeText, findElement, replaceElement } from './xml-text.js';
 
 const REL_TABLE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/table';
 const CT_TABLE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml';
@@ -90,11 +92,16 @@ export function workbookHasTables(model: WorkbookModel): boolean {
 export function serializeTable(table: Omit<TableModel, 'id'>, id: number): string {
   const range = parseRange(table.ref);
   if (range === undefined) throw new Error(`Table ${table.name} has an invalid range: ${table.ref}`);
+  const expectedColumns = range.end.col - range.start.col + 1;
+  if (table.columns.length !== expectedColumns) {
+    throw new Error(
+      `Table ${table.name} declares ${String(table.columns.length)} columns for width ${String(expectedColumns)} (${table.ref})`,
+    );
+  }
   const first = range.start.row;
   const last = range.end.row;
-  const dataEnd = last - (table.totalsRow ? 1 : 0);
-  const columnName = (col: number): string => toCellKey({ row: 0, col }).replace(/\d+$/, '');
-  const filterRef = `${columnName(range.start.col)}${first + 1}:${columnName(range.end.col)}${dataEnd + 1}`;
+  const dataEnd = Math.max(first, last - (table.totalsRow ? 1 : 0));
+  const filterRef = `${columnIndexToName(range.start.col)}${first + 1}:${columnIndexToName(range.end.col)}${dataEnd + 1}`;
 
   const attributes =
     `id="${id}" name="${escapeAttr(table.name)}" displayName="${escapeAttr(table.name)}" ref="${table.ref}"` +
@@ -148,7 +155,8 @@ export function parseTable(xml: string): { id: number; table: Omit<TableModel, '
   const name = attributeOf(open, 'name');
   const ref = attributeOf(open, 'ref');
   if (!Number.isInteger(id) || name === undefined || ref === undefined) return undefined;
-  if (parseRange(ref) === undefined) return undefined;
+  const parsedRef = parseRange(ref);
+  if (parsedRef === undefined) return undefined;
 
   const headerRow = (attributeOf(open, 'headerRowCount') ?? '1') !== '0';
   const totalsRow = (attributeOf(open, 'totalsRowCount') ?? '0') !== '0';
@@ -170,6 +178,7 @@ export function parseTable(xml: string): { id: number; table: Omit<TableModel, '
       ...(formula === undefined ? {} : { totalsRowFormula: decodeText(formula) }),
     });
   }
+  if (columns.length !== parsedRef.end.col - parsedRef.start.col + 1) return undefined;
 
   const styleElement = childElement(root.body, 'tableStyleInfo');
   const styleName = styleElement === undefined ? undefined : attributeOf(styleElement, 'name');
@@ -243,17 +252,16 @@ export function extractTables(model: WorkbookModel): void {
 }
 
 /**
- * Returns a copy of the table whose column names match the header cells.
- *
- * Excel repairs a file whose header cells differ from the column names, and the
- * header cells are what the user edits in the grid: they win.
- *
- * @param sheet Worksheet that holds the table.
- * @param table Table to read.
- * @returns The table as it must be written.
+ * Returns a copy of the table whose column names match the header cells, along
+ * with any header cells that must be synchronized in `sheetN.xml` so `tableN.xml`
+ * and `sheetN.xml` never disagree (which makes Excel repair the file).
  */
-function withHeaderNames(sheet: SheetModel, table: TableModel): TableModel {
-  if (!table.headerRow) return table;
+function withHeaderNames(
+  sheet: SheetModel,
+  table: TableModel,
+): { table: TableModel; headerUpdates: Map<string, string> } {
+  const headerUpdates = new Map<string, string>();
+  if (!table.headerRow) return { table, headerUpdates };
   const range = tableRange(table);
   const names = table.columns.map((column, index) => {
     const cell = sheet.cells.get(toCellKey({ row: range.start.row, col: range.start.col + index }));
@@ -261,27 +269,128 @@ function withHeaderNames(sheet: SheetModel, table: TableModel): TableModel {
     return text === '' ? column.name : text;
   });
   const unique = uniqueColumnNames(names);
-  return { ...table, columns: table.columns.map((column, index) => ({ ...column, name: unique[index]! })) };
+  for (let index = 0; index < unique.length; index += 1) {
+    const ref = toCellKey({ row: range.start.row, col: range.start.col + index });
+    const cell = sheet.cells.get(ref);
+    const desired = unique[index]!;
+    if (cell === undefined || cell.t !== 's' || cell.v !== desired) {
+      headerUpdates.set(ref, desired);
+    }
+  }
+  return {
+    table: { ...table, columns: table.columns.map((column, index) => ({ ...column, name: unique[index]! })) },
+    headerUpdates,
+  };
 }
 
 /**
- * Writes modelled tables into a package after the hybrid patches.
- *
- * Tables the file already carries are left as they are; ours are added next to
- * them — ids and names are chosen so they cannot collide, and a table whose
- * cells a carried table already covers is not written (and is reported).
- *
- * @param bytes Package produced by the hybrid writer.
- * @param model Workbook owning the tables.
- * @param report Report receiving a degradation when a table had to be dropped.
- * @returns The package with the table parts attached.
+ * Updates or inserts inline-string header cells inside `<sheetData>` so table
+ * header cells match `<tableColumn name="..."/>` verbatim.
  */
-export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
-  if (!workbookHasTables(model)) return bytes;
-  const archive = safeUnzip(bytes);
+function syncHeaderCellsInSheetXml(sheetXml: string, updates: ReadonlyMap<string, string>): string {
+  if (updates.size === 0) return sheetXml;
+  const sheetData = findElement(sheetXml, 'sheetData');
+  if (sheetData === undefined) return sheetXml;
+
+  // Group updates by 1-based row number.
+  const byRow = new Map<number, { col: number; ref: string; text: string }[]>();
+  for (const [ref, text] of updates) {
+    const parsed = parseRange(ref);
+    if (parsed === undefined) continue;
+    const rowNum = parsed.start.row + 1;
+    const list = byRow.get(rowNum) ?? [];
+    list.push({ col: parsed.start.col, ref, text });
+    byRow.set(rowNum, list);
+  }
+  for (const list of byRow.values()) list.sort((a, b) => a.col - b.col);
+
+  const inlineCell = (ref: string, text: string, styleAttr: string): string =>
+    `<c r="${ref}"${styleAttr} t="inlineStr"><is><t xml:space="preserve">${escapeBody(text)}</t></is></c>`;
+
+  const patchRow = (rowXml: string, rowUpdates: { col: number; ref: string; text: string }[]): string => {
+    const rowEl = findElement(rowXml, 'row');
+    if (rowEl === undefined) return rowXml;
+    const pending = new Map(rowUpdates.map((entry) => [entry.ref, entry]));
+    const existingCells = childElements(rowEl.body, 'c');
+    const entries: { col: number; xml: string }[] = [];
+    for (const cellXml of existingCells) {
+      const ref = attributeOf(cellXml, 'r')?.toUpperCase();
+      const parsed = ref === undefined ? undefined : parseRange(ref);
+      const col = parsed?.start.col ?? Number.MAX_SAFE_INTEGER;
+      const update = ref === undefined ? undefined : pending.get(ref);
+      if (update !== undefined) {
+        pending.delete(ref!);
+        const s = attributeOf(cellXml, 's');
+        const styleAttr = s === undefined ? '' : ` s="${s}"`;
+        entries.push({ col, xml: inlineCell(update.ref, update.text, styleAttr) });
+      } else {
+        entries.push({ col, xml: cellXml });
+      }
+    }
+    for (const update of pending.values()) {
+      entries.push({ col: update.col, xml: inlineCell(update.ref, update.text, '') });
+    }
+    entries.sort((a, b) => a.col - b.col);
+    return `<row${rowEl.attributes}>${entries.map((entry) => entry.xml).join('')}</row>`;
+  };
+
+  const rows = childElements(sheetData.body, 'row');
+  const outRows: string[] = [];
+  const remainingRows = new Map(byRow);
+
+  const flushBefore = (limit: number): void => {
+    for (const rowNum of [...remainingRows.keys()].filter((r) => r < limit).sort((a, b) => a - b)) {
+      const rowUpdates = remainingRows.get(rowNum)!;
+      remainingRows.delete(rowNum);
+      outRows.push(
+        `<row r="${rowNum}">${rowUpdates.map((u) => inlineCell(u.ref, u.text, '')).join('')}</row>`,
+      );
+    }
+  };
+
+  for (const rowXml of rows) {
+    const rowNum = Number(attributeOf(rowXml, 'r'));
+    if (Number.isInteger(rowNum)) {
+      flushBefore(rowNum);
+      const rowUpdates = remainingRows.get(rowNum);
+      if (rowUpdates !== undefined) {
+        remainingRows.delete(rowNum);
+        outRows.push(patchRow(rowXml, rowUpdates));
+        continue;
+      }
+    }
+    outRows.push(rowXml);
+  }
+  flushBefore(Number.POSITIVE_INFINITY);
+
+  return replaceElement(sheetXml, sheetData, `<sheetData${sheetData.attributes}>${outRows.join('')}</sheetData>`);
+}
+
+function rangesOverlap(a: CellRange, b: CellRange): boolean {
+  return (
+    a.start.row <= b.end.row &&
+    b.start.row <= a.end.row &&
+    a.start.col <= b.end.col &&
+    b.start.col <= a.end.col
+  );
+}
+
+/**
+ * Applies modelled tables directly onto an already-decompressed archive map.
+ *
+ * @param archive Package entries, edited in place.
+ * @param model Workbook owning the tables.
+ * @param report Report receiving degradations when a table is dropped or renamed.
+ * @returns `true` when at least one table was written.
+ */
+export function applyTablesArchive(
+  archive: Record<string, Uint8Array>,
+  model: WorkbookModel,
+  report?: CompatibilityReport,
+): boolean {
+  if (!workbookHasTables(model)) return false;
   const sheetParts = sheetPartPaths(archive);
 
-  // What the carried tables already use.
   const usedIds = new Set<number>();
   const usedNames = new Set<string>();
   for (const [name, content] of Object.entries(archive)) {
@@ -300,6 +409,7 @@ export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: Co
 
   let partIndex = nextIndex([...Object.keys(archive), ...model.preservedParts.keys()], TABLE_PART);
   let nextId = Math.max(0, ...usedIds) + 1;
+  let changed = false;
 
   model.sheets.forEach((sheet, sheetIndex) => {
     const tables = sheet.tables;
@@ -307,36 +417,38 @@ export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: Co
     if (tables === undefined || tables.length === 0 || sheetPart === undefined) return;
 
     const relationships = readRelationships(archive, sheetPart);
-    const foreignRanges = relationships
+    const occupiedRanges: CellRange[] = relationships
       .filter((entry) => entry.type === REL_TABLE && entry.part !== undefined && archive[entry.part] !== undefined)
       .map((entry) => {
         const root = findElement(strFromU8(archive[entry.part!]!), 'table');
         return root === undefined ? undefined : parseRange(attributeOf(`<x ${root.attributes}>`, 'ref') ?? '');
       })
-      .filter((range): range is NonNullable<typeof range> => range !== undefined);
+      .filter((range): range is CellRange => range !== undefined);
 
     const written: string[] = [];
+    const headerUpdates = new Map<string, string>();
     let filterConflict = false;
     for (const modelled of tables) {
-      const table = withHeaderNames(sheet, modelled);
-      const range = tableRange(table);
-      const overlaps = foreignRanges.some(
-        (other) =>
-          other.start.row <= range.end.row &&
-          range.start.row <= other.end.row &&
-          other.start.col <= range.end.col &&
-          range.start.col <= other.end.col,
-      );
-      if (overlaps) {
+      const parsedRef = parseRange(modelled.ref);
+      if (parsedRef === undefined || modelled.columns.length !== parsedRef.end.col - parsedRef.start.col + 1) {
         if (report !== undefined) reportDegradation(report, 'tables');
         continue;
       }
+      const { table, headerUpdates: tableHeaders } = withHeaderNames(sheet, modelled);
+      const range = tableRange(table);
+      if (occupiedRanges.some((other) => rangesOverlap(other, range))) {
+        if (report !== undefined) reportDegradation(report, 'tables');
+        continue;
+      }
+      occupiedRanges.push(range);
+      for (const [ref, text] of tableHeaders) headerUpdates.set(ref, text);
 
       let name = table.name;
       if (usedNames.has(name.toLowerCase())) {
         let suffix = 2;
         while (usedNames.has(`${table.name}_${suffix}`.toLowerCase())) suffix += 1;
         name = `${table.name}_${suffix}`;
+        if (report !== undefined) reportDegradation(report, 'tables');
       }
       usedNames.add(name.toLowerCase());
 
@@ -356,19 +468,16 @@ export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: Co
       });
       written.push(`<tablePart r:id="${relationshipId}"/>`);
 
-      if (
-        sheet.autoFilter !== undefined &&
-        sheet.autoFilter.start.row <= range.end.row &&
-        range.start.row <= sheet.autoFilter.end.row &&
-        sheet.autoFilter.start.col <= range.end.col &&
-        range.start.col <= sheet.autoFilter.end.col
-      ) {
+      if (sheet.autoFilter !== undefined && rangesOverlap(sheet.autoFilter, range)) {
         filterConflict = true;
       }
     }
     if (written.length === 0) return;
 
     let sheetXml = strFromU8(archive[sheetPart]!);
+    if (headerUpdates.size > 0) {
+      sheetXml = syncHeaderCellsInSheetXml(sheetXml, headerUpdates);
+    }
     // A sheet-level filter over a table is a second filter on the same cells;
     // Excel repairs the file. The table's own filter replaces it.
     if (filterConflict) sheetXml = removeWorksheetChildren(sheetXml, 'autoFilter');
@@ -382,7 +491,30 @@ export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: Co
         : `${sheetXml.slice(0, existing.start)}${element}${sheetXml.slice(existing.end)}`;
     sheetXml = ensureRootNamespace(sheetXml, 'r', NS_R);
     archive[sheetPart] = strToU8(sheetXml);
+    changed = true;
   });
 
+  return changed;
+}
+
+/**
+ * Writes modelled tables into a package after the hybrid patches.
+ *
+ * @param bytes Package produced by the hybrid writer.
+ * @param model Workbook owning the tables.
+ * @param report Report receiving a degradation when a table had to be dropped or renamed.
+ * @returns The package with the table parts attached.
+ */
+export function applyTables(bytes: Uint8Array, model: WorkbookModel, report?: CompatibilityReport): Uint8Array {
+  if (!workbookHasTables(model)) return bytes;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = safeUnzip(bytes);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    if (report !== undefined) reportDegradation(report, 'tables');
+    return bytes;
+  }
+  if (!applyTablesArchive(archive, model, report)) return bytes;
   return zipSync(archive, { level: 6 });
 }

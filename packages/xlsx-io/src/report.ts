@@ -86,39 +86,39 @@ export interface InventoryOptions {
   scanSheetXml?: boolean;
 }
 
+/** Namespace URI used to identify CellForge query definitions in `customXml`. */
+const QUERIES_XML_MARKER = 'urn:cellforge:queries:1';
+
+/** Parts carrying VBA macro code or signatures, dropped because `.xlsx` is macro-free. */
+const MACRO_PARTS = new Set(['xl/vbaProject.bin', 'xl/vbaData.xml', 'xl/vbaProjectSignature.bin']);
+
+/** Patterns detecting worksheet-inline features with or without namespace prefixes. */
+const CONDITIONAL_FORMATTING_TAG = /<(?:\w+:)?conditionalFormatting(?=[\s/>])/;
+const DATA_VALIDATION_TAG = /<(?:\w+:)?dataValidation(?=[\s/>])/;
+const SHEET_PROTECTION_TAG = /<(?:\w+:)?sheetProtection(?=[\s/>])/;
+
 /**
- * Reports whether a file is written in the strict OOXML namespaces.
+ * Reports whether a workbook part uses strict OOXML namespaces (`purl.oclc.org`).
  *
- * Read from the workbook part rather than from every part: a strict package is
- * strict throughout, and one part is enough to say so.
- *
- * @param bytes Content of the file.
- * @returns True when the workbook part states the ISO namespaces.
+ * @param workbookXml Bytes of `xl/workbook.xml`, when present.
+ * @returns True when the workbook part states the ISO strict namespaces.
  */
-function holdsStrictNamespaces(bytes: Uint8Array): boolean {
-  try {
-    const part = safeUnzip(bytes, { filter: (file) => file.name === 'xl/workbook.xml' })['xl/workbook.xml'];
-    return part !== undefined && strFromU8(part).includes('purl.oclc.org');
-  } catch (error) {
-    if (error instanceof ArchiveLimitError) throw error;
-    return false;
-  }
+function holdsStrictNamespaces(workbookXml: Uint8Array | undefined): boolean {
+  return workbookXml !== undefined && strFromU8(workbookXml).includes('purl.oclc.org');
 }
 
 /**
  * Classifies the ZIP parts of a workbook.
  *
- * A feature is reported as preserved only when the package can carry it *and*
- * reach it: a chart is named from the sheet through a drawing, and a comment
- * through a relationship, so both survive. A pivot cache or a macro project is
- * named from `workbook.xml`, which this writer regenerates, so those are still
- * lost — and saying otherwise would be the kind of claim this file exists to
- * avoid.
- *
  * @param parts Entry names found in the archive.
+ * @param archive Decompressed parts (at least `xl/workbook.xml` and `customXml/item*.xml`).
  * @param report Report being filled.
  */
-function classifyParts(parts: readonly string[], report: CompatibilityReport): void {
+function classifyParts(
+  parts: readonly string[],
+  archive: Readonly<Record<string, Uint8Array>>,
+  report: CompatibilityReport,
+): void {
   const add = (bucket: CompatibilityFinding[], feature: ReportFeature): void => {
     if (!bucket.some((existing) => existing.feature === feature)) bucket.push({ feature });
   };
@@ -127,7 +127,7 @@ function classifyParts(parts: readonly string[], report: CompatibilityReport): v
     if (part.startsWith('xl/charts/')) add(report.preserved, 'charts');
     if (part.startsWith('xl/pivotTables/') || part.startsWith('xl/pivotCache/')) add(report.preserved, 'pivotTables');
     if (part.startsWith('xl/media/')) add(report.preserved, 'images');
-    if (part === 'xl/vbaProject.bin') add(report.dropped, 'macros');
+    if (MACRO_PARTS.has(part)) add(report.dropped, 'macros');
     // A cache, not content: any edit makes it wrong and Excel rebuilds it on
     // load. Dropping it is right; dropping it **without saying so** is what this
     // entry is for — the corpus harness found it on the first real file it was
@@ -138,6 +138,12 @@ function classifyParts(parts: readonly string[], report: CompatibilityReport): v
     if (part.startsWith('xl/comment') || part.startsWith('xl/threadedComments/')) add(report.preserved, 'comments');
     if (part.startsWith('xl/externalLinks/')) add(report.preserved, 'externalLinks');
     if (part.startsWith('xl/drawings/')) add(report.preserved, 'drawings');
+    if (/^customXml\/item\d+\.xml$/i.test(part)) {
+      const content = archive[part];
+      if (content !== undefined && strFromU8(content).includes(QUERIES_XML_MARKER)) {
+        add(report.preserved, 'queries');
+      }
+    }
   }
 }
 
@@ -151,7 +157,7 @@ function classifyParts(parts: readonly string[], report: CompatibilityReport): v
  * @param archive Decompressed archive entries.
  * @param report Report being filled.
  */
-function classifySheetXml(archive: Record<string, Uint8Array>, report: CompatibilityReport): void {
+function classifySheetXml(archive: Readonly<Record<string, Uint8Array>>, report: CompatibilityReport): void {
   let conditionalFormatting = false;
   let dataValidation = false;
   let protection = false;
@@ -159,9 +165,9 @@ function classifySheetXml(archive: Record<string, Uint8Array>, report: Compatibi
   for (const [name, content] of Object.entries(archive)) {
     if (!name.startsWith('xl/worksheets/') || !name.endsWith('.xml')) continue;
     const xml = strFromU8(content);
-    if (xml.includes('<conditionalFormatting')) conditionalFormatting = true;
-    if (xml.includes('<dataValidation')) dataValidation = true;
-    if (xml.includes('<sheetProtection')) protection = true;
+    if (CONDITIONAL_FORMATTING_TAG.test(xml)) conditionalFormatting = true;
+    if (DATA_VALIDATION_TAG.test(xml)) dataValidation = true;
+    if (SHEET_PROTECTION_TAG.test(xml)) protection = true;
   }
 
   if (conditionalFormatting) {
@@ -176,6 +182,38 @@ function classifySheetXml(archive: Record<string, Uint8Array>, report: Compatibi
 }
 
 /**
+ * Inventories an already-decompressed archive (internal fast path used by `readWorkbook`
+ * to avoid decompressing the ZIP multiple times).
+ *
+ * @param archive Decompressed archive entries.
+ * @param options Inspection depth.
+ * @returns The report for that archive.
+ */
+export function inventoryArchive(
+  archive: Readonly<Record<string, Uint8Array>>,
+  options: InventoryOptions = {},
+): CompatibilityReport {
+  const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
+  report.parts = Object.keys(archive).sort();
+  classifyParts(report.parts, archive, report);
+  if (holdsStrictNamespaces(archive['xl/workbook.xml'])) {
+    report.degraded.push({ feature: 'strictNamespaces' });
+  }
+  if (options.scanSheetXml === true) classifySheetXml(archive, report);
+
+  report.preserved.push(
+    { feature: 'cells' },
+    { feature: 'formulas' },
+    { feature: 'numberFormats' },
+    { feature: 'cellStyles' },
+    { feature: 'layout' },
+    { feature: 'definedNames' },
+  );
+
+  return report;
+}
+
+/**
  * Inventories a workbook without building a model.
  *
  * @param bytes Content of an `.xlsx` file.
@@ -186,22 +224,25 @@ export function inventoryWorkbook(bytes: Uint8Array, options: InventoryOptions =
   const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
   const parts: string[] = [];
 
-  let archive: Record<string, Uint8Array> = {};
+  let archive: Record<string, Uint8Array>;
   try {
     archive = safeUnzip(bytes, {
       filter: (file) => {
         parts.push(file.name);
+        if (file.name === 'xl/workbook.xml') return true;
+        if (/^customXml\/item\d+\.xml$/i.test(file.name)) return true;
         return options.scanSheetXml === true && file.name.startsWith('xl/worksheets/') && file.name.endsWith('.xml');
       },
     });
   } catch (error) {
     if (error instanceof ArchiveLimitError) throw error;
-    // A file that is not a ZIP cannot be inspected; the reader reports the error.
+    // A file that is not a valid ZIP carries no preserved features.
+    return report;
   }
 
   report.parts = parts.sort();
-  classifyParts(report.parts, report);
-  if (holdsStrictNamespaces(bytes)) {
+  classifyParts(report.parts, archive, report);
+  if (holdsStrictNamespaces(archive['xl/workbook.xml'])) {
     // The strict flavour of the format (ISO 29500) states every namespace with a
     // `purl.oclc.org` URI; this writer produces the transitional one. Both are
     // Excel formats and every reader accepts both, but the file comes back a

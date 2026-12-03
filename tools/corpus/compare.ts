@@ -66,7 +66,7 @@ function withoutDefaults(style: CellStyleModel): CellStyleModel {
   // An object that states nothing says the same as no object at all: a style
   // record can hold an empty `<alignment/>` or an empty `<border/>`, and what the
   // cell displays does not depend on whether it was written.
-  for (const key of ['font', 'fill', 'border', 'alignment'] as const) {
+  for (const key of ['font', 'fill', 'border', 'alignment', 'protection'] as const) {
     const nested = copy[key];
     if (nested !== undefined && Object.values(nested).every((value) => value === undefined)) delete copy[key];
   }
@@ -163,8 +163,11 @@ function compareCell(
   if (leftFormat !== rightFormat) {
     into.push({ where, detail: `number format ${describe(leftFormat)} became ${describe(rightFormat)}` });
   }
-  if (left.l?.target !== right.l?.target) {
-    into.push({ where, detail: `hyperlink ${describe(left.l?.target)} became ${describe(right.l?.target)}` });
+  if (left.l?.target !== right.l?.target || left.l?.tooltip !== right.l?.tooltip) {
+    into.push({
+      where,
+      detail: `hyperlink ${describe(left.l?.target)}${left.l?.tooltip === undefined ? '' : ` (${describe(left.l.tooltip)})`} became ${describe(right.l?.target)}${right.l?.tooltip === undefined ? '' : ` (${describe(right.l.tooltip)})`}`,
+    });
   }
 
   const leftStyle = styleKey(withoutDefaults(resolveStyle(leftModel, left.s)));
@@ -193,7 +196,13 @@ const UNCONTROLLED_SETTINGS = [
   'thickBottom',
 ] as const satisfies readonly (keyof SheetModel)[];
 
-function compareStructure(left: SheetModel, right: SheetModel, into: Difference[]): void {
+function compareStructure(
+  left: SheetModel,
+  right: SheetModel,
+  leftModel: WorkbookModel,
+  rightModel: WorkbookModel,
+  into: Difference[],
+): void {
   const where = (label: string): string => `${left.name} (${label})`;
 
   if (left.name !== right.name) into.push({ where: 'sheet', detail: `name ${left.name} became ${right.name}` });
@@ -277,6 +286,24 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
   maps('rowHeights', left.rowHeights, right.rowHeights);
   maps('rowLevels', left.rowLevels, right.rowLevels);
   maps('colLevels', left.colLevels, right.colLevels);
+  const styleMapKey = (model: WorkbookModel, map: Map<number, number> | undefined): string =>
+    JSON.stringify(
+      [...(map ?? [])]
+        .sort(([a], [b]) => a - b)
+        .map(([index, styleIndex]) => [index, styleKey(withoutDefaults(resolveStyle(model, styleIndex)))]),
+    );
+  if (styleMapKey(leftModel, left.colStyles) !== styleMapKey(rightModel, right.colStyles)) {
+    into.push({
+      where: where('colStyles'),
+      detail: `${styleMapKey(leftModel, left.colStyles)} became ${styleMapKey(rightModel, right.colStyles)}`,
+    });
+  }
+  if (styleMapKey(leftModel, left.rowStyles) !== styleMapKey(rightModel, right.rowStyles)) {
+    into.push({
+      where: where('rowStyles'),
+      detail: `${styleMapKey(leftModel, left.rowStyles)} became ${styleMapKey(rightModel, right.rowStyles)}`,
+    });
+  }
   sets('hiddenCols', left.hiddenCols, right.hiddenCols);
   sets('hiddenRows', left.hiddenRows, right.hiddenRows);
 
@@ -307,6 +334,9 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
     JSON.stringify(
       (sheet.charts ?? []).map((chart) => ({
         type: chart.type,
+        grouping: chart.grouping,
+        showDataLabels: chart.showDataLabels,
+        trendline: chart.trendline,
         title: chart.title,
         showLegend: chart.showLegend,
         legendPosition: chart.legendPosition,
@@ -430,7 +460,7 @@ function compareStructure(left: SheetModel, right: SheetModel, into: Difference[
       if (id !== undefined) targets.set(id, entry.partName ?? 'external');
     }
     const resolve = (xml: string): string =>
-      xml.replace(/\br:id="([^"]*)"/g, (match, id: string) => `r:id="${targets.get(id) ?? id}"`);
+      xml.replace(/\br:id="([^"]*)"/g, (_match, id: string) => `r:id="${targets.get(id) ?? id}"`);
     return JSON.stringify(
       [...sheet.preservedElements].map(([name, parts]) => [name, parts.map(resolve).sort()]).sort(),
     );
@@ -517,16 +547,16 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   // document properties, the theme — so comparing both ways would report a gain as
   // a difference on every workbook, and an excuse broad enough to hide that would
   // hide a part that really went missing.
-  const parts = (model: WorkbookModel): Map<string, number> =>
-    new Map([...model.preservedParts].map(([name, bytes]) => [name, bytes.length]));
+  const parts = (model: WorkbookModel): Map<string, { size: number; hash: string }> =>
+    new Map([...model.preservedParts].map(([name, bytes]) => [name, { size: bytes.length, hash: fingerprint(bytes) }]));
   const carried = parts(left);
   const returned = parts(right);
-  for (const [name, size] of carried) {
+  for (const [name, before] of carried) {
     const after = returned.get(name);
-    if (after !== size) {
+    if (after === undefined || after.size !== before.size || after.hash !== before.hash) {
       into.push({
         where: 'workbook (preservedParts)',
-        detail: `${name} (${size} bytes) became ${after === undefined ? 'absent' : `${after} bytes`}`,
+        detail: `${name} (${before.size} bytes) became ${after === undefined ? 'absent' : after.size === before.size ? `${after.size} bytes (content changed)` : `${after.size} bytes`}`,
       });
     }
   }
@@ -547,7 +577,7 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   const elements = (model: WorkbookModel): Map<string, string[]> => {
     const targets = workbookTargets(model);
     const resolve = (xml: string): string =>
-      xml.replace(/\br:id="([^"]*)"/g, (match, id: string) => `r:id="${targets.get(id) ?? id}"`);
+      xml.replace(/\br:id="([^"]*)"/g, (_match, id: string) => `r:id="${targets.get(id) ?? id}"`);
     return new Map([...model.preservedWorkbookElements].map(([name, parts]) => [name, parts.map(resolve)]));
   };
   const beforeElements = elements(left);
@@ -679,7 +709,7 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   for (let index = 0; index < count; index += 1) {
     const first = left.sheets[index]!;
     const second = right.sheets[index]!;
-    compareStructure(first, second, into);
+    compareStructure(first, second, left, right, into);
     for (const key of new Set([...first.cells.keys(), ...second.cells.keys()])) {
       compareCell(`${first.name}!${key}`, first.cells.get(key), second.cells.get(key), left, right, into);
     }

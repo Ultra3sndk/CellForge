@@ -127,6 +127,16 @@ describe('filterRows', () => {
   it('refuses a comparison with nothing to compare to', () => {
     expect(() => run({ kind: 'filterRows', column: 'Qty', op: 'gt' })).toThrow(/needs a value/);
   });
+
+  it('keeps eq and ge/le consistent on numeric strings', () => {
+    const table: QueryTable = { columns: ['Code'], rows: [['010'], ['10']] };
+    const eq = applyQuerySteps(table, [{ kind: 'filterRows', column: 'Code', op: 'eq', value: '10' }]).rows;
+    const ge = applyQuerySteps(table, [{ kind: 'filterRows', column: 'Code', op: 'ge', value: '10' }]).rows;
+    const le = applyQuerySteps(table, [{ kind: 'filterRows', column: 'Code', op: 'le', value: '10' }]).rows;
+    expect(eq).toEqual([['10']]);
+    expect(ge).toEqual([['10']]);
+    expect(le).toEqual([['010'], ['10']]);
+  });
 });
 
 describe('row steps', () => {
@@ -169,10 +179,25 @@ describe('changeType', () => {
     ).toEqual([[true], [false], [true], [false], [true]]);
   });
 
-  it('refuses a value that does not convert, naming it and its row', () => {
+  it('refuses non-finite numbers and ambiguous comma thousands, handles blanks and empty strings', () => {
     expect(() => applyQuerySteps({ columns: ['v'], rows: [['1'], ['abc']] }, [{ kind: 'changeType', column: 'v', to: 'number' }])).toThrow(
       /Step 1: "abc" in column "v" \(row 2\) is not a number/,
     );
+    expect(() => applyQuerySteps({ columns: ['v'], rows: [['1e500']] }, [{ kind: 'changeType', column: 'v', to: 'number' }])).toThrow(
+      /is not a number/,
+    );
+    expect(() => applyQuerySteps({ columns: ['v'], rows: [['1,000']] }, [{ kind: 'changeType', column: 'v', to: 'number' }])).toThrow(
+      /is not a number/,
+    );
+    expect(
+      applyQuerySteps({ columns: ['v'], rows: [['   '], [''], ['0,125']] }, [{ kind: 'changeType', column: 'v', to: 'number' }]).rows,
+    ).toEqual([[null], [null], [0.125]]);
+    expect(
+      applyQuerySteps({ columns: ['v'], rows: [['   '], ['']] }, [{ kind: 'changeType', column: 'v', to: 'boolean' }]).rows,
+    ).toEqual([[null], [null]]);
+    expect(
+      applyQuerySteps({ columns: ['v'], rows: [[''], ['   '], [null]] }, [{ kind: 'changeType', column: 'v', to: 'text' }]).rows,
+    ).toEqual([[''], ['   '], [null]]);
   });
 });
 
@@ -221,12 +246,21 @@ describe('the list of queries', () => {
     expect(() => removeQuery(workbook, 'Ventes')).toThrow(QueryError);
   });
 
-  it('keeps what the last load wrote when a definition is replaced', () => {
+  it('keeps what the last load wrote unless the destination moved', () => {
     const workbook = createEmptyWorkbook();
     const query = addQuery(workbook, definition());
     loadQueryTable(workbook, query, SALES);
     replaceQuery(workbook, 'Ventes', definition({ steps: [{ kind: 'keepRows', count: 1 }] }));
     expect(getQuery(workbook, 'Ventes')?.loaded?.range).toBe('A1:D6');
+
+    replaceQuery(workbook, 'Ventes', definition({ load: { sheet: 'Import', anchor: 'B2' } }));
+    expect(getQuery(workbook, 'Ventes')?.loaded).toBeUndefined();
+
+    const moved = getQuery(workbook, 'Ventes')!;
+    loadQueryTable(workbook, moved, SALES);
+    expect(moved.loaded?.range).toBe('B2:E7');
+    replaceQuery(workbook, 'Ventes', { ...cloneQuery(moved), load: { sheet: 'Autre', anchor: 'B2' } });
+    expect(getQuery(workbook, 'Ventes')?.loaded).toBeUndefined();
   });
 
   it('stores a copy and clones with the workbook', () => {
@@ -260,6 +294,19 @@ describe('validateQuery', () => {
     expect(problems.join('\n')).toMatch(/valid worksheet name/);
     expect(problems.join('\n')).toMatch(/anchor/);
     expect(() => createQuery({ name: 'x', source: bad.source })).toThrow(QueryError);
+
+    // Malformed null/non-string JSON fields never crash validation.
+    const malformed = {
+      name: 'Bad',
+      source: { kind: 'web', location: '  https://example.com/data.csv  ', format: 'csv', delimiter: null },
+      steps: [{ kind: 'renameColumns', renames: [null] }],
+      load: { sheet: 'Import', anchor: 123 },
+    } as unknown as QueryModel;
+    const malformedProblems = validateQuery(malformed);
+    expect(malformedProblems.join('\n')).toMatch(/delimiter/);
+    expect(malformedProblems.join('\n')).toMatch(/Step 1/);
+    expect(malformedProblems.join('\n')).toMatch(/anchor/);
+    expect(malformedProblems.join('\n')).not.toMatch(/http:\/\//);
   });
 
   it('defaults the destination to a sheet named like the query', () => {
@@ -285,12 +332,17 @@ describe('loadQueryTable', () => {
     expect(readLoadedTable(workbook, query)).toEqual(SALES);
   });
 
-  it('can leave the header out', () => {
+  it('can leave the header out, and clears everything when reloading 0 rows without header', () => {
     const workbook = createEmptyWorkbook();
     const query = addQuery(workbook, definition({ load: { sheet: 'Import', header: false } }));
     expect(loadQueryTable(workbook, query, SALES).range).toBe('A1:D5');
     expect(sheetByName(workbook, 'Import')!.cells.get('A1')).toEqual({ t: 's', v: 'North' });
     expect(readLoadedTable(workbook, query)?.columns).toEqual(['Column1', 'Column2', 'Column3', 'Column4']);
+
+    const empty = loadQueryTable(workbook, query, { columns: SALES.columns, rows: [] });
+    expect(empty.range).toBe('');
+    expect(sheetByName(workbook, 'Import')!.cells.size).toBe(0);
+    expect(readLoadedTable(workbook, query)).toEqual({ columns: [], rows: [] });
   });
 
   it('clears what the previous load wrote and no more, and keeps styles it overwrites', () => {

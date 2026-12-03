@@ -15,9 +15,18 @@
 
 import {
   EXCEL_ERROR_VALUES,
+  addComment,
+  addDrawing,
+  addQuery,
   addSheet,
   applyStyleToRange,
+  createChart,
+  createComment,
   createEmptyWorkbook,
+  createQuery,
+  createShape,
+  insertTable,
+  nextExternalLinkId,
   parseRange,
   setCell,
   setCellValue,
@@ -25,6 +34,7 @@ import {
   type AlignmentModel,
   type BordersModel,
   type CellStyleModel,
+  type ChartType,
   type PreservedRelationshipModel,
   type SheetModel,
   type WorkbookModel,
@@ -32,9 +42,6 @@ import {
 
 /** Content-type namespace, for the declarations a copied part needs. */
 const CONTENT_TYPES_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/content-types';
-
-/** Relationship namespace, for the elements the layer restores. */
-const RELATIONSHIP_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
 /** Relationship types the file format names. */
 const RELATIONSHIP_TYPES = {
@@ -242,7 +249,8 @@ function fillCells(next: () => number, workbook: WorkbookModel, sheet: SheetMode
   // value for.
   if (chance(next, 0.5)) {
     const empty = `${String.fromCharCode(65 + between(next, 0, 4))}${between(next, 1, 15)}`;
-    applyStyleToRange(workbook, sheet, parseRange(empty)!, style(next));
+    const drawn = style(next);
+    if (Object.keys(drawn).length > 0) applyStyleToRange(workbook, sheet, parseRange(empty)!, drawn);
   }
 
   // A cell far down the sheet: the extent a writer declares, and the rows a
@@ -362,16 +370,19 @@ function addPreservedParts(
   workbook: WorkbookModel,
   sheet: SheetModel,
   index: number,
-): string[] {
+): { declarations: string[]; hasDrawing: boolean; hasComments: boolean } {
   const relationships: PreservedRelationshipModel[] = [];
   const declarations: string[] = [];
   const encoder = new TextEncoder();
+  let hasDrawing = false;
+  let hasComments = false;
 
   /** Draws a target the way a real writer might state it. */
   const target = (relative: string): string =>
     chance(next, 0.5) ? relative : `/${relative.replace(/^\.\.\//, 'xl/')}`;
 
-  if (chance(next, 0.5)) {
+  if (chance(next, 0.4)) {
+    hasDrawing = true;
     const name = `xl/drawings/drawing${index + 1}.xml`;
     const id = `rIdDrawing${index}`;
     workbook.preservedParts.set(name, encoder.encode('<xdr:wsDr/>'));
@@ -386,7 +397,8 @@ function addPreservedParts(
     );
   }
 
-  if (chance(next, 0.4)) {
+  if (chance(next, 0.35)) {
+    hasComments = true;
     const name = `xl/comments/comment${index + 1}.xml`;
     const vml = `xl/drawings/commentsDrawing${index + 1}.vml`;
     const id = `rIdComments${index}`;
@@ -412,7 +424,7 @@ function addPreservedParts(
     );
   }
 
-  if (chance(next, 0.4)) {
+  if (chance(next, 0.35)) {
     // An external relationship has no part to carry: it must survive all the same.
     const id = `rIdLink${index}`;
     relationships.push({
@@ -423,7 +435,89 @@ function addPreservedParts(
   }
 
   if (relationships.length > 0) sheet.preservedRelationships = relationships;
-  return declarations;
+  return { declarations, hasDrawing, hasComments };
+}
+
+/** Editable chart kinds drawn by the fuzzer. */
+const FUZZ_CHART_TYPES: readonly ChartType[] = ['col', 'bar', 'line', 'pie', 'area'];
+
+/**
+ * Adds modelled Phase 5 objects (page setup, tables, comments, charts, shapes,
+ * and cell hyperlinks) on parts not already claimed by raw preserved stubs.
+ */
+function addModelledFeatures(
+  next: () => number,
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  index: number,
+  used: { hasDrawing: boolean; hasComments: boolean },
+): void {
+  if (chance(next, 0.45)) {
+    sheet.pageSetup = {
+      orientation: chance(next, 0.5) ? 'landscape' : 'portrait',
+      paperSize: pick(next, [1, 9] as const),
+      scale: between(next, 50, 120),
+      margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+      headerFooter: { oddHeader: '&CRapport', oddFooter: '&LPage &P/&N' },
+      printGridlines: chance(next, 0.5),
+      printHeadings: chance(next, 0.4),
+      ...(chance(next, 0.4) ? { rowBreaks: [10] } : {}),
+      ...(chance(next, 0.4) ? { colBreaks: [3] } : {}),
+    };
+  }
+
+  if (chance(next, 0.35)) {
+    setCellValue(sheet, 'G1', 'Cat');
+    setCellValue(sheet, 'H1', 'Val');
+    setCellValue(sheet, 'G2', 'Alpha');
+    setCellValue(sheet, 'H2', between(next, 1, 100));
+    setCellValue(sheet, 'G3', 'Beta');
+    setCellValue(sheet, 'H3', between(next, 1, 100));
+    insertTable(workbook, sheet, {
+      name: `Table_${index + 1}`,
+      range: 'G1:H3',
+      styleName: 'TableStyleMedium2',
+    });
+  }
+
+  if (!used.hasComments && chance(next, 0.4)) {
+    addComment(
+      sheet,
+      createComment({
+        ref: `D${between(next, 1, 6)}`,
+        author: 'Fuzzer',
+        text: pick(next, TEXTS),
+        visible: chance(next, 0.3),
+      }),
+    );
+  }
+
+  if (!used.hasDrawing && chance(next, 0.35)) {
+    setCellValue(sheet, 'G5', 'Cat');
+    setCellValue(sheet, 'H5', 'S1');
+    setCellValue(sheet, 'G6', 'A');
+    setCellValue(sheet, 'H6', 12);
+    setCellValue(sheet, 'G7', 'B');
+    setCellValue(sheet, 'H7', 24);
+    const chart = createChart(sheet, {
+      type: pick(next, FUZZ_CHART_TYPES),
+      title: `Graph ${index + 1}`,
+      dataRange: 'G5:H7',
+    });
+    sheet.charts = [...(sheet.charts ?? []), chart];
+  }
+
+  if (!used.hasDrawing && chance(next, 0.35)) {
+    addDrawing(
+      sheet,
+      createShape(sheet, {
+        preset: pick(next, ['rect', 'ellipse', 'roundRect'] as const),
+        at: 'J2',
+        fill: '4472C4',
+        text: 'Forme',
+      }),
+    );
+  }
 }
 
 /**
@@ -445,11 +539,35 @@ export function randomWorkbook(seed: number): WorkbookModel {
   workbook.sheets.forEach((sheet, index) => {
     shapeSheet(next, sheet);
     fillCells(next, workbook, sheet);
-    declarations.push(...addPreservedParts(next, workbook, sheet, index));
+    const preserved = addPreservedParts(next, workbook, sheet, index);
+    declarations.push(...preserved.declarations);
+    addModelledFeatures(next, workbook, sheet, index, preserved);
     if (chance(next, 0.2)) sheet.visibility = pick(next, ['hidden', 'veryHidden'] as const);
   });
   if (declarations.length > 0) {
     workbook.preservedContentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${CONTENT_TYPES_NAMESPACE}">${declarations.join('')}</Types>`;
+  }
+
+  if (chance(next, 0.3)) {
+    workbook.externalLinks = [
+      {
+        id: nextExternalLinkId(),
+        target: 'source.xlsx',
+        sheetNames: ['Data'],
+        cache: [{ sheet: 'Data', cells: [{ ref: 'A1', t: 'n', v: between(next, 1, 999) }] }],
+      },
+    ];
+  }
+  if (chance(next, 0.3)) {
+    addQuery(
+      workbook,
+      createQuery({
+        name: 'ImportFuzz',
+        source: { kind: 'file', location: 'source.csv', format: 'csv' },
+        steps: [{ kind: 'selectColumns', columns: ['A'] }],
+        load: { sheet: workbook.sheets[0]!.name },
+      }),
+    );
   }
 
   // A hidden sheet is never the one a workbook opens on: a model that said so

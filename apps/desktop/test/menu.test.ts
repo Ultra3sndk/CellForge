@@ -86,10 +86,12 @@ describe('the shortcuts the documentation lists', () => {
       ['open', 'open', 'CmdOrCtrl+O'],
       ['save', 'save', 'CmdOrCtrl+S'],
       ['saveAs', 'save-as', 'CmdOrCtrl+Shift+S'],
+      ['pageSetupPdf', 'page-setup-pdf', 'CmdOrCtrl+P'],
       ['undo', 'undo', 'CmdOrCtrl+Z'],
       ['redo', 'redo', isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y'],
       ['find', 'find', 'CmdOrCtrl+F'],
       ['insertChart', 'insert-chart', 'CmdOrCtrl+Shift+G'],
+      ['insertTable', 'insert-table', 'CmdOrCtrl+T'],
     ];
 
     for (const locale of LOCALES) {
@@ -105,16 +107,45 @@ describe('the shortcuts the documentation lists', () => {
     }
   });
 
-  it('offers the clipboard, zoom, and window keys through Electron roles', () => {
+  it('offers the clipboard, zoom, and window keys through Electron roles with their exact labels', () => {
     // Those rows of the table are not accelerators this application declares: they
-    // are the roles whose own key bindings the documentation lists.
+    // are the roles whose own key bindings the documentation lists. Checking the
+    // label alongside the role catches copy-paste mistakes such as `minimize`
+    // displaying `Zoom out` in English.
+    const roleKeys: [MenuItemConstructorOptions['role'], keyof ReturnType<typeof menuCopyFor>][] = [
+      ['cut', 'cut'],
+      ['copy', 'copy'],
+      ['paste', 'paste'],
+      ['selectAll', 'selectAll'],
+      ['reload', 'reload'],
+      ['toggleDevTools', 'developerTools'],
+      ['resetZoom', 'actualSize'],
+      ['zoomIn', 'zoomIn'],
+      ['zoomOut', 'zoomOut'],
+      ['togglefullscreen', 'fullScreen'],
+      ['minimize', 'minimize'],
+      ['zoom', 'zoom'],
+      ['front', 'bringAllToFront'],
+      [isMac ? 'close' : 'quit', isMac ? 'closeWindow' : 'quit'],
+    ];
+
     for (const locale of LOCALES) {
-      const roles = itemsOf(applicationMenu(() => undefined, [], locale)).map((item) => item.role);
-      for (const role of ['cut', 'copy', 'paste', 'selectAll', 'reload', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen']) {
-        expect(roles, `${locale}: ${role}`).toContain(role);
+      const items = itemsOf(applicationMenu(() => undefined, [], locale));
+      const copy = menuCopyFor(locale);
+      for (const [role, key] of roleKeys) {
+        const item = items.find((candidate) => candidate.role === role);
+        expect(item, `${locale}: ${String(role)}`).toBeDefined();
+        expect(item?.label, `${locale}: ${String(role)}`).toBe(copy[key]);
       }
-      expect(roles, locale).toContain(isMac ? 'close' : 'quit');
     }
+
+    // Explicit regression guard for the minimize role in both locales.
+    expect(
+      itemsOf(applicationMenu(() => undefined, [], 'fr')).find((item) => item.role === 'minimize')?.label,
+    ).toBe('Réduire');
+    expect(
+      itemsOf(applicationMenu(() => undefined, [], 'en')).find((item) => item.role === 'minimize')?.label,
+    ).toBe('Minimize');
   });
 
   it('offers the import and export commands without a shortcut, as documented', () => {
@@ -150,7 +181,27 @@ describe('the commands the menu sends', () => {
       const commands = commandsSent([], locale).map((message) => message.command);
 
       expect([...commands].sort(), locale).toEqual(
-        ['export-csv', 'find', 'import-csv', 'insert-chart', 'new', 'open', 'redo', 'save', 'save-as', 'undo'].sort(),
+        [
+          'export-csv',
+          'find',
+          'goal-seek',
+          'import-csv',
+          'insert-chart',
+          'insert-comment',
+          'insert-drawing',
+          'insert-pivot',
+          'insert-table',
+          'manage-external-links',
+          'manage-queries',
+          'new',
+          'open',
+          'page-setup-pdf',
+          'redo',
+          'save',
+          'save-as',
+          'solver',
+          'undo',
+        ].sort(),
       );
     }
   });

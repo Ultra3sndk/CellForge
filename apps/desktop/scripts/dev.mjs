@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
 import { createServer } from 'vite';
 
+import { bundlePreload } from './bundle-preload.mjs';
+
 const appDirectory = fileURLToPath(new URL('..', import.meta.url));
 
 const compiled = spawnSync('pnpm', ['exec', 'tsc', '-p', 'tsconfig.main.json'], {
@@ -20,6 +22,10 @@ const compiled = spawnSync('pnpm', ['exec', 'tsc', '-p', 'tsconfig.main.json'], 
   shell: true,
 });
 if (compiled.status !== 0) process.exit(compiled.status ?? 1);
+
+// `tsc` emits an unbundled `dist/preload/preload.cjs` that requires sibling
+// modules; Electron's sandboxed preload refuses that, so bundle it right after.
+await bundlePreload();
 
 const server = await createServer({ configFile: `${appDirectory}/vite.config.ts` });
 await server.listen();

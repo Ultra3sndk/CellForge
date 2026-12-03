@@ -38,17 +38,23 @@ describe('createComment', () => {
 });
 
 describe('comment CRUD', () => {
-  it('adds one note per cell and finds it by any spelling of the address', () => {
+  it('adds one note per cell, canonicalizes ref, validates size, and finds it by any spelling of the address', () => {
     const { sheet } = sheetOf();
-    addComment(sheet, createComment({ ref: 'B2', text: 'un' }));
+    const raw = { id: 'c1', ref: '$b$2', text: 'un' };
+    addComment(sheet, raw);
+    expect(raw.ref).toBe('B2');
     expect(() => addComment(sheet, createComment({ ref: 'b2', text: 'deux' }))).toThrow(/already has a comment/);
+    expect(() => addComment(sheet, { id: 'c2', ref: 'C3', text: 'bad', width: -10 })).toThrow(/positive/);
+    expect(() => addComment(sheet, { id: 'c2', ref: 'C3', text: 'bad', height: Number.NaN })).toThrow(/positive/);
     expect(getComment(sheet, '$B$2')?.text).toBe('un');
     expect(getComment(sheet, 'C3')).toBeUndefined();
   });
 
-  it('setComment creates, then edits in place', () => {
+  it('setComment creates, validates sizes, then edits in place', () => {
     const { sheet } = sheetOf();
     const created = setComment(sheet, 'A1', 'premier', { author: 'Moi' });
+    expect(() => setComment(sheet, 'A1', 'should-not-apply', { width: 0 })).toThrow(/positive/);
+    expect(created.text).toBe('premier');
     const edited = setComment(sheet, 'A1', 'second', { visible: true, width: 200 });
     expect(edited).toBe(created);
     expect(sheet.comments).toHaveLength(1);
@@ -73,8 +79,11 @@ describe('comment CRUD', () => {
     expect(moveComment(sheet, first.id, 'D4')).toBe(true);
     expect(sheet.comments?.[0]?.ref).toBe('D4');
     expect(() => moveComment(sheet, first.id, 'B1')).toThrow(/already has a comment/);
-    expect(updateComment(sheet, { ...sheet.comments![0]!, text: 'x\r\ny' })).toBe(true);
+    expect(updateComment(sheet, { ...sheet.comments![0]!, text: 'x\r\ny', author: '', visible: false })).toBe(true);
     expect(sheet.comments?.[0]?.text).toBe('x\ny');
+    expect(sheet.comments?.[0]?.author).toBeUndefined();
+    expect(sheet.comments?.[0]?.visible).toBeUndefined();
+    expect(() => updateComment(sheet, { ...sheet.comments![0]!, height: -5 })).toThrow(/positive/);
     expect(moveComment(sheet, 'absent', 'A1')).toBe(false);
     expect(updateComment(sheet, { id: 'absent', ref: 'A1', text: '' })).toBe(false);
   });

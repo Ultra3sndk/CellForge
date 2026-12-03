@@ -18,7 +18,8 @@
 import {
   cloneWorkbook,
   forEachCellInRange,
-  parseRange,
+  normalizeRange,
+  parseCellKey,
   qualifyReference,
   sheetByName,
   toCellKey,
@@ -28,7 +29,13 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 
-import { applyCalculation, calculateWorkbook, type Calculation } from '../formula/calculator.js';
+import {
+  IncrementalWorkbookCalculator,
+  applyCalculation,
+  calculateWorkbook,
+  createIncrementalCalculator,
+  type Calculation,
+} from '../formula/calculator.js';
 import { goalSeek, type GoalSeekOptions, type GoalSeekResult } from './goal-seek.js';
 import { solveNonlinear } from './nonlinear.js';
 import { solveLinearProgram, type LinearConstraint, type Relation } from './simplex.js';
@@ -37,9 +44,40 @@ import { solveLinearProgram, type LinearConstraint, type Relation } from './simp
 const MAX_REFERENCE_CELLS = 5000;
 
 /** A cell of a workbook. */
-interface CellAddress {
+export interface CellAddress {
   sheet: SheetModel;
   key: CellKey;
+}
+
+function readSheetPrefix(src: string, from: number, original: string): { sheetName?: string; next: number } {
+  if (src[from] === "'") {
+    let end = from + 1;
+    let name = '';
+    for (;;) {
+      if (end >= src.length) throw new Error(`Invalid reference "${original}"`);
+      if (src[end] === "'") {
+        if (src[end + 1] === "'") {
+          name += "'";
+          end += 2;
+          continue;
+        }
+        break;
+      }
+      name += src[end];
+      end += 1;
+    }
+    if (name === '' || src[end + 1] !== '!') throw new Error(`Invalid reference "${original}"`);
+    return { sheetName: name, next: end + 2 };
+  }
+  for (let i = from; i < src.length; i += 1) {
+    if (src[i] === ':') return { next: from };
+    if (src[i] === '!') {
+      const sheetName = src.slice(from, i).trim();
+      if (sheetName === '' || sheetName.includes("'")) throw new Error(`Invalid reference "${original}"`);
+      return { sheetName, next: i + 1 };
+    }
+  }
+  return { next: from };
 }
 
 /**
@@ -53,17 +91,35 @@ interface CellAddress {
  */
 export function expandReference(workbook: WorkbookModel, text: string, defaultSheet?: string): CellAddress[] {
   const trimmed = text.trim();
-  const bang = trimmed.lastIndexOf('!');
-  let sheetName = defaultSheet;
-  let area = trimmed;
-  if (bang >= 0) {
-    sheetName = trimmed.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'");
-    area = trimmed.slice(bang + 1);
+  if (trimmed === '') throw new Error(`Invalid reference "${text}"`);
+  const firstPrefix = readSheetPrefix(trimmed, 0, text);
+  const colon = trimmed.indexOf(':', firstPrefix.next);
+  const sheetName = firstPrefix.sheetName ?? defaultSheet;
+  let startKey: string;
+  let endKey: string | undefined;
+  if (colon < 0) {
+    startKey = trimmed.slice(firstPrefix.next).trim();
+  } else {
+    startKey = trimmed.slice(firstPrefix.next, colon).trim();
+    const secondPrefix = readSheetPrefix(trimmed, colon + 1, text);
+    if (secondPrefix.sheetName !== undefined) {
+      if (
+        firstPrefix.sheetName === undefined ||
+        secondPrefix.sheetName.toLowerCase() !== firstPrefix.sheetName.toLowerCase()
+      ) {
+        throw new Error(`Invalid reference "${text}"`);
+      }
+    }
+    endKey = trimmed.slice(secondPrefix.next).trim();
+    if (endKey.includes(':')) throw new Error(`Invalid reference "${text}"`);
   }
   const sheet = sheetName === undefined ? workbook.sheets[0] : sheetByName(workbook, sheetName);
   if (sheet === undefined) throw new Error(`Unknown sheet in reference "${text}"`);
-  const range = parseRange(area.replace(/\$/g, ''));
-  if (range === undefined) throw new Error(`Invalid reference "${text}"`);
+  const start = parseCellKey(startKey);
+  if (start === undefined) throw new Error(`Invalid reference "${text}"`);
+  const end = endKey === undefined ? start : parseCellKey(endKey);
+  if (end === undefined) throw new Error(`Invalid reference "${text}"`);
+  const range = normalizeRange({ start, end });
   const cells: CellAddress[] = [];
   forEachCellInRange(range, (ref) => {
     cells.push({ sheet, key: toCellKey(ref) });
@@ -77,6 +133,7 @@ export function expandReference(workbook: WorkbookModel, text: string, defaultSh
  */
 class WorkbookProbe {
   readonly #copy: WorkbookModel;
+  readonly #calculator: IncrementalWorkbookCalculator;
   #lastInput: string | undefined;
   #last: Calculation | undefined;
   /** Recalculations performed. */
@@ -87,6 +144,7 @@ class WorkbookProbe {
    */
   constructor(workbook: WorkbookModel) {
     this.#copy = cloneWorkbook(workbook);
+    this.#calculator = createIncrementalCalculator(this.#copy);
   }
 
   /**
@@ -111,6 +169,7 @@ class WorkbookProbe {
   set(cells: readonly CellAddress[], values: readonly number[]): Calculation {
     const input = values.join(',');
     if (this.#last !== undefined && input === this.#lastInput) return this.#last;
+    const changes: { sheetId: string; key: CellKey }[] = [];
     cells.forEach((address, index) => {
       const sheet = this.#sheetOf(address);
       const cell: CellModel = { ...(sheet.cells.get(address.key) ?? { t: 'n' }), t: 'n', v: values[index]! };
@@ -119,8 +178,9 @@ class WorkbookProbe {
       delete cell.D;
       delete cell.w;
       sheet.cells.set(address.key, cell);
+      changes.push({ sheetId: sheet.id, key: address.key });
     });
-    this.#last = calculateWorkbook(this.#copy);
+    this.#last = this.#calculator.recalculate(this.#last === undefined ? undefined : changes);
     this.#lastInput = input;
     this.calculations += 1;
     return this.#last;
@@ -136,6 +196,7 @@ class WorkbookProbe {
   read(calculation: Calculation, address: CellAddress): number {
     const computed = calculation.cells.get(address.sheet.id)?.get(address.key);
     if (computed !== undefined) return numberOf(computed.type, computed.value);
+    if (calculation.released.get(address.sheet.id)?.has(address.key)) return 0;
     const stored = this.#sheetOf(address).cells.get(address.key);
     return stored === undefined ? 0 : numberOf(stored.t, stored.v);
   }
@@ -169,17 +230,36 @@ function storedNumber(address: CellAddress): number {
 /**
  * Writes numbers into the real workbook and brings every formula up to date.
  *
+ * Preserves date cell types (`t: 'd'`) and rolls back variable edits if recalculation throws.
+ *
  * @param workbook Workbook to edit.
  * @param cells Cells to write.
  * @param values Their values.
  */
 function applyValues(workbook: WorkbookModel, cells: readonly CellAddress[], values: readonly number[]): void {
-  cells.forEach((address, index) => {
-    const cell: CellModel = { ...(address.sheet.cells.get(address.key) ?? { t: 'n' }), t: 'n', v: values[index]! };
-    delete cell.w;
-    address.sheet.cells.set(address.key, cell);
-  });
-  applyCalculation(workbook, calculateWorkbook(workbook));
+  for (const value of values) {
+    if (!Number.isFinite(value)) throw new RangeError('Solver values must be finite numbers');
+  }
+  const previous = cells.map((address) => ({
+    address,
+    cell: address.sheet.cells.get(address.key),
+  }));
+  try {
+    cells.forEach((address, index) => {
+      const existing = address.sheet.cells.get(address.key);
+      const type = existing?.t === 'd' ? 'd' : 'n';
+      const cell: CellModel = { ...(existing ?? { t: type }), t: type, v: values[index]! };
+      delete cell.w;
+      address.sheet.cells.set(address.key, cell);
+    });
+    applyCalculation(workbook, calculateWorkbook(workbook));
+  } catch (caught) {
+    for (const { address, cell } of previous) {
+      if (cell === undefined) address.sheet.cells.delete(address.key);
+      else address.sheet.cells.set(address.key, cell);
+    }
+    throw caught;
+  }
 }
 
 /**
@@ -382,8 +462,8 @@ export function solveWorkbook(
         if (index === undefined) throw new Error(`${labelOf(address)} is not a variable: only variables can be integer or binary`);
         integer[index] = true;
         if (spec.op === 'bin') {
-          lower[index] = 0;
-          upper[index] = 1;
+          lower[index] = Math.max(lower[index]!, 0);
+          upper[index] = Math.min(upper[index]!, 1);
         }
       }
       continue;
@@ -400,10 +480,10 @@ export function solveWorkbook(
       const rhsCell = right === undefined ? undefined : right[right.length === 1 ? 0 : index]!;
       const constant = typeof spec.rhs === 'number' ? spec.rhs : 0;
       const variable = indexOfVariable.get(`${address.sheet.id}\u0000${address.key}`);
-      // A variable against a constant is a bound, which the solvers treat better than a row.
+      // A variable against a constant is intersected into its bounds, which the solvers treat better than a row.
       if (variable !== undefined && rhsCell === undefined) {
-        if (relation === '<=' || relation === '=') upper[variable] = constant;
-        if (relation === '>=' || relation === '=') lower[variable] = constant;
+        if (relation === '<=' || relation === '=') upper[variable] = Math.min(upper[variable]!, constant);
+        if (relation === '>=' || relation === '=') lower[variable] = Math.max(lower[variable]!, constant);
         return;
       }
       rows.push({
@@ -425,23 +505,70 @@ export function solveWorkbook(
     return probe.read(calculation, row.lhs) - (row.rhsCell === undefined ? 0 : probe.read(calculation, row.rhsCell));
   };
 
+  const boundsSatisfied = (x: readonly number[]): boolean => {
+    for (let i = 0; i < n; i += 1) {
+      const value = x[i]!;
+      if (!Number.isFinite(value)) return false;
+      const lo = lower[i]!;
+      const hi = upper[i]!;
+      const tol = 1e-6 * Math.max(1, Number.isFinite(lo) ? Math.abs(lo) : 0, Number.isFinite(hi) ? Math.abs(hi) : 0, Math.abs(value));
+      if (Number.isFinite(lo) && value < lo - tol) return false;
+      if (Number.isFinite(hi) && value > hi + tol) return false;
+      if (integer[i] === true && Math.abs(value - Math.round(value)) > 1e-6) return false;
+    }
+    return true;
+  };
+
   const finish = (
-    status: SolverStatus,
+    initialStatus: SolverStatus,
     method: 'simplex' | 'nonlinear',
     linear: boolean,
-    message: string,
+    initialMessage: string,
     x: readonly number[],
   ): SolverOutcome => {
+    let status = initialStatus;
+    let message = initialMessage;
     const hasAnswer = status === 'optimal' || status === 'limit';
     const reports: SolverConstraintReport[] = [];
     let objectiveValue = Number.NaN;
     if (hasAnswer) {
-      objectiveValue = objectiveAt(x);
+      const calculation = outputs(x);
+      objectiveValue = probe.read(calculation, objective);
       for (const row of rows) {
-        const lhs = lhsAt(row, x);
-        const slack = row.op === '<=' ? row.rhs - lhs : row.op === '>=' ? lhs - row.rhs : -Math.abs(lhs - row.rhs);
-        const slop = 1e-6 * Math.max(1, Math.abs(row.rhs));
-        reports.push({ label: row.label, lhs, op: row.op, rhs: row.rhs, satisfied: slack >= -slop, slack: Math.abs(slack) <= slop ? 0 : slack });
+        const actualLhs = probe.read(calculation, row.lhs);
+        const actualRhs = row.rhsCell === undefined ? row.rhs : probe.read(calculation, row.rhsCell);
+        const finiteSides = Number.isFinite(actualLhs) && Number.isFinite(actualRhs);
+        const slack = !finiteSides
+          ? Number.NEGATIVE_INFINITY
+          : row.op === '<='
+            ? actualRhs - actualLhs
+            : row.op === '>='
+              ? actualLhs - actualRhs
+              : -Math.abs(actualLhs - actualRhs);
+        const slop = finiteSides ? 1e-6 * Math.max(1, Math.abs(actualRhs), Math.abs(actualLhs)) : 0;
+        reports.push({
+          label: row.label,
+          lhs: actualLhs,
+          op: row.op,
+          rhs: actualRhs,
+          satisfied: finiteSides && slack >= -slop,
+          slack: finiteSides && Math.abs(slack) <= slop ? 0 : slack,
+        });
+      }
+      if (status === 'optimal') {
+        const goalSatisfied =
+          model.goal !== 'value' ||
+          (Number.isFinite(objectiveValue) &&
+            Math.abs(objectiveValue - model.value!) <= 1e-6 * Math.max(1, Math.abs(model.value!)));
+        if (
+          !Number.isFinite(objectiveValue) ||
+          !boundsSatisfied(x) ||
+          !reports.every((entry) => entry.satisfied) ||
+          !goalSatisfied
+        ) {
+          status = 'infeasible';
+          message = 'No feasible solution: the candidate does not satisfy the workbook model';
+        }
       }
     }
     const applied = options.apply === true && status === 'optimal';
@@ -451,16 +578,30 @@ export function solveWorkbook(
       method,
       linear,
       message,
-      objective: objectiveValue,
-      variables: variables.map((address, index) => ({ cell: labelOf(address), value: hasAnswer ? x[index]! : start[index]! })),
-      constraints: reports,
+      objective: status === 'optimal' || status === 'limit' ? objectiveValue : Number.NaN,
+      variables: variables.map((address, index) => ({
+        cell: labelOf(address),
+        value: status === 'optimal' || status === 'limit' ? x[index]! : start[index]!,
+      })),
+      constraints: status === 'optimal' || status === 'limit' ? reports : [],
       calculations: probe.calculations,
       applied,
     };
   };
 
   const requested = model.method ?? 'auto';
-  const lp = requested === 'nonlinear' ? undefined : measureLinear(n, objectiveAt, rows, lhsAt);
+  for (let i = 0; i < n; i += 1) {
+    const lo = lower[i]!;
+    const hi = upper[i]!;
+    const intContradiction =
+      integer[i] === true && Number.isFinite(lo) && Number.isFinite(hi) && Math.ceil(lo) > Math.floor(hi);
+    if (lo > hi || intContradiction) {
+      const method = requested === 'nonlinear' ? 'nonlinear' : 'simplex';
+      return finish('infeasible', method, method === 'simplex', 'No feasible solution: variable bounds contradict each other', start);
+    }
+  }
+
+  const lp = requested === 'nonlinear' ? undefined : measureLinear(n, start, objectiveAt, rows, lhsAt);
   if (requested === 'simplex' && lp === undefined) {
     return finish('unsupported', 'simplex', false, 'The model is not linear: the simplex cannot solve it', start);
   }
@@ -479,15 +620,41 @@ export function solveWorkbook(
     }
     const solved = solveLinearProgram({ sense, c, constant, constraints, lower, upper, integer });
     if (solved.status === 'optimal') {
-      return finish('optimal', 'simplex', true, `Optimal solution found by the simplex (${solved.iterations} pivots${solved.nodes > 1 ? `, ${solved.nodes} nodes` : ''})`, solved.x);
+      if (agreesWithLinear(lp, solved.x, objectiveAt, rows, lhsAt)) {
+        return finish(
+          'optimal',
+          'simplex',
+          true,
+          `Optimal solution found by the simplex (${solved.iterations} pivots${solved.nodes > 1 ? `, ${solved.nodes} nodes` : ''})`,
+          solved.x,
+        );
+      }
+      if (requested === 'simplex') {
+        return finish('unsupported', 'simplex', false, 'The model is not linear: the simplex cannot solve it', start);
+      }
+      // The real workbook disagreed with the affine model at the LP solution: fall through to nonlinear.
+    } else if (solved.status === 'unbounded') {
+      const probeDir = model.goal === 'max' ? 1 : -1;
+      const farPoint = lower.map((lo, i) => {
+        const dir = lp.objective.a[i]! * probeDir >= 0 ? 1 : -1;
+        return Math.min(upper[i]!, Math.max(lo, dir * 100));
+      });
+      if (agreesWithLinear(lp, farPoint, objectiveAt, rows, lhsAt)) {
+        return finish('unbounded', 'simplex', true, 'The objective is unbounded: add a constraint', start);
+      }
+      if (requested === 'simplex') {
+        return finish('unsupported', 'simplex', false, 'The model is not linear: the simplex cannot solve it', start);
+      }
+      // The model changed slope away from the origin: fall through to nonlinear.
+    } else {
+      const failures = {
+        infeasible: ['infeasible', 'No feasible solution: the constraints contradict each other'],
+        'iteration-limit': ['limit', 'The simplex stopped at its iteration limit'],
+      } as const;
+      const [status, message] = failures[solved.status as keyof typeof failures];
+      const candidate = solved.status === 'iteration-limit' && solved.x.length === n ? solved.x : start;
+      return finish(status, 'simplex', true, message, candidate);
     }
-    const failures = {
-      infeasible: ['infeasible', 'No feasible solution: the constraints contradict each other'],
-      unbounded: ['unbounded', 'The objective is unbounded: add a constraint'],
-      'iteration-limit': ['limit', 'The simplex stopped at its iteration limit'],
-    } as const;
-    const [status, message] = failures[solved.status as keyof typeof failures];
-    return finish(status, 'simplex', true, message, start);
   }
 
   if (integer.some(Boolean)) {
@@ -523,10 +690,36 @@ interface LinearForm {
   rows: { a: number[]; constant: number }[];
 }
 
+function agreesWithLinear(
+  lp: LinearForm,
+  x: readonly number[],
+  objectiveAt: (x: readonly number[]) => number,
+  rows: readonly Row[],
+  lhsAt: (row: Row, x: readonly number[]) => number,
+): boolean {
+  const predictedObjective = lp.objective.constant + lp.objective.a.reduce((total, slope, index) => total + slope * x[index]!, 0);
+  const actualObjective = objectiveAt(x);
+  if (
+    !Number.isFinite(actualObjective) ||
+    Math.abs(actualObjective - predictedObjective) > 1e-5 * Math.max(1, Math.abs(predictedObjective), Math.abs(actualObjective))
+  ) {
+    return false;
+  }
+  for (let index = 0; index < rows.length; index += 1) {
+    const predicted = lp.rows[index]!.constant + lp.rows[index]!.a.reduce((total, slope, i) => total + slope * x[i]!, 0);
+    const actual = lhsAt(rows[index]!, x);
+    if (!Number.isFinite(actual) || Math.abs(actual - predicted) > 1e-5 * Math.max(1, Math.abs(predicted), Math.abs(actual))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Measures whether the model is linear, and if so reads its coefficients.
  *
  * @param n Number of variables.
+ * @param start Starting variable values.
  * @param objectiveAt Objective as a function of the variables.
  * @param rows Constraint rows.
  * @param lhsAt Left side of a row as a function of the variables.
@@ -534,6 +727,7 @@ interface LinearForm {
  */
 function measureLinear(
   n: number,
+  start: readonly number[],
   objectiveAt: (x: readonly number[]) => number,
   rows: readonly Row[],
   lhsAt: (row: Row, x: readonly number[]) => number,
@@ -554,9 +748,14 @@ function measureLinear(
     }
   }
 
-  // Three points that are not the axes: an affine function agrees at all of them.
-  for (const offset of [0.37, 1.91, -2.43]) {
-    const point = origin.map((_, index) => offset * (index + 1) + (index % 2 === 0 ? 0.5 : -0.25));
+  // Test off-axis points plus the starting point: an affine function agrees at all of them.
+  const probes: number[][] = [0.37, 1.91, -2.43].map((offset) =>
+    origin.map((_, index) => offset * (index + 1) + (index % 2 === 0 ? 0.5 : -0.25)),
+  );
+  if (start.some((value) => Number.isFinite(value) && value !== 0)) {
+    probes.push(start.map((value) => (Number.isFinite(value) ? value : 0)));
+  }
+  for (const point of probes) {
     for (const [at, fn] of functions.entries()) {
       const expected = base[at]! + slopes[at]!.reduce((total, slope, index) => total + slope * point[index]!, 0);
       const actual = fn(point);

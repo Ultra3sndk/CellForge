@@ -40,10 +40,21 @@ describe('1900 date system', () => {
     expect(serialToParts(0, '1900')).toEqual({ year: 1900, month: 1, day: 0 });
   });
 
-  it('refuses dates before the epoch', () => {
+  it('refuses dates before the epoch, non-existent calendar dates, and invalid numbers', () => {
     expect(() => partsToSerial({ year: 1899, month: 12, day: 29 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 50, month: 1, day: 1 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 1900, month: 1, day: 1 }, '1904')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 2023, month: 2, day: 29 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 1900, month: 2, day: 30 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 2024, month: 4, day: 31 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 2024, month: 13, day: 1 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: Number.NaN, month: 1, day: 1 }, '1900')).toThrow(RangeError);
+    expect(() => partsToSerial({ year: 2024, month: 1.5, day: 1 }, '1900')).toThrow(RangeError);
     expect(() => serialToParts(-1, '1900')).toThrow(RangeError);
     expect(() => serialToParts(1.5, '1900')).toThrow(RangeError);
+    expect(() => serialToParts(Number.NaN, '1900')).toThrow(RangeError);
+    expect(() => serialToParts(1e15, '1900')).toThrow(RangeError);
+    expect(() => serialToDate(1e15, '1900')).toThrow(RangeError);
   });
 });
 
@@ -66,27 +77,36 @@ describe('1904 date system', () => {
 });
 
 describe('JavaScript Date interop', () => {
-  it('reads local calendar fields, never the instant', () => {
+  it('reads local calendar fields, never the instant, and rejects Invalid Date', () => {
     const date = new Date(2024, 0, 1, 23, 30);
     expect(dateToSerial(date, '1900')).toBe(45_292);
     expect(serialToDate(45_292, '1900').getFullYear()).toBe(2024);
     expect(serialToDate(45_292, '1900').getMonth()).toBe(0);
     expect(serialToDate(45_292, '1900').getDate()).toBe(1);
+    expect(() => dateToSerial(new Date('not-a-date'), '1900')).toThrow(RangeError);
   });
 });
 
 describe('date format detection', () => {
-  it('recognizes date and time tokens', () => {
+  it('recognizes date, time, and elapsed duration tokens', () => {
     expect(isDateFormatCode('dd/mm/yyyy')).toBe(true);
     expect(isDateFormatCode('yyyy-mm-dd hh:mm')).toBe(true);
     expect(isDateFormatCode('[$-409]d\\-mmm\\-yy;@')).toBe(true);
     expect(isDateFormatCode('h:mm AM/PM')).toBe(true);
+    expect(isDateFormatCode('[h]:mm:ss')).toBe(true);
+    expect(isDateFormatCode('[h]')).toBe(true);
+    expect(isDateFormatCode('[m]')).toBe(true);
+    expect(isDateFormatCode('[ss]')).toBe(true);
   });
 
-  it('ignores literals and section modifiers', () => {
+  it('ignores literals, spacing/fill markers, and section modifiers', () => {
     expect(isDateFormatCode('#,##0.00')).toBe(false);
     expect(isDateFormatCode('0" m"')).toBe(false);
     expect(isDateFormatCode('[Red]0.00')).toBe(false);
+    expect(isDateFormatCode('#,##0_d')).toBe(false);
+    expect(isDateFormatCode('#,##0*m')).toBe(false);
+    expect(isDateFormatCode('0"\\\\"0"m"')).toBe(false);
+    expect(isDateFormatCode('0"a[h]b"')).toBe(false);
     expect(isDateFormatCode(undefined)).toBe(false);
     expect(isDateFormatCode('General')).toBe(false);
   });

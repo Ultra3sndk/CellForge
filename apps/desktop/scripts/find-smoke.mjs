@@ -76,6 +76,10 @@ if (outcome === undefined) {
 
 const line = log.split('\n').find((entry) => entry.includes(outcome)) ?? '';
 const reported = line.slice(line.indexOf(outcome) + outcome.length).trim();
+if (outcome === FAILED) {
+  console.error(`cellforge: search smoke test failed: ${reported}`);
+  process.exit(1);
+}
 if (reported !== EXPECTED) {
   console.error(
     `cellforge: the search did not visit the matches in order\n` +

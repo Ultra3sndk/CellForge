@@ -12,14 +12,18 @@
  * file that was never written, which is a recovery that lies; this order can
  * only leave an unreferenced file behind, and the next write collects it.
  *
+ * Operations targeting the same directory are serialized so an in-flight
+ * autosave cannot race with a clear or leave orphan journals behind.
+ *
  * Nothing here imports Electron: the directory is a parameter, which is what
  * makes the whole module testable with a temporary folder.
  */
 
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeFileAtomic } from './files.js';
+import { readFileBytes, writeFileAtomic } from './files.js';
+import { MAX_IPC_BYTES } from './ipc-limits.js';
 
 /** What a journal says about the document it holds. */
 export interface RecoveryEntry {
@@ -42,6 +46,39 @@ export interface RecoveredDocument {
 /** Name of the manifest inside the recovery directory. */
 const MANIFEST = 'recovery.json';
 
+/** Pattern matching journal files created by {@link writeRecovery}. */
+const JOURNAL_FILE_PATTERN = /^recovery-.*\.xlsx$/;
+
+/** Per-directory promise tails serializing journal mutations and reads. */
+const directoryQueues = new Map<string, Promise<void>>();
+
+/**
+ * Runs an operation sequentially with respect to other operations on the same
+ * recovery directory.
+ *
+ * @param directory Recovery directory.
+ * @param operation Async work to execute exclusively for `directory`.
+ * @returns The operation's result.
+ */
+async function serialized<T>(directory: string, operation: () => Promise<T>): Promise<T> {
+  const key = path.resolve(directory);
+  const previous = directoryQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  directoryQueues.set(key, tail);
+
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (directoryQueues.get(key) === tail) directoryQueues.delete(key);
+  }
+}
+
 /**
  * Resolves the manifest path.
  *
@@ -60,16 +97,15 @@ function manifestPath(directory: string): string {
  */
 export function isRecoveryFileName(file: string): boolean {
   if (file === '' || file === '.' || file === '..') return false;
-  if (file.includes('\0')) return false;
+  if (file.includes('\0') || file.includes('/') || file.includes('\\')) return false;
   return path.basename(file) === file;
 }
 
 /**
  * Resolves a journal file inside the recovery directory, or refuses it.
  *
- * A crafted manifest must not read or delete a file outside the recovery folder.
- * The name is forced through `basename`, then the resolved path is checked to
- * still lie under the directory.
+ * A crafted manifest must not read or delete a file outside the recovery folder,
+ * nor point to the recovery directory itself.
  *
  * @param directory Recovery directory.
  * @param file Manifest file name.
@@ -80,7 +116,7 @@ export function confinedRecoveryPath(directory: string, file: string): string | 
   const root = path.resolve(directory);
   const resolved = path.resolve(root, path.basename(file));
   const prefix = root.endsWith(path.sep) ? root : root + path.sep;
-  if (resolved !== root && !resolved.startsWith(prefix)) return undefined;
+  if (!resolved.startsWith(prefix)) return undefined;
   return resolved;
 }
 
@@ -139,6 +175,26 @@ async function remove(target: string): Promise<void> {
 }
 
 /**
+ * Collects every unreferenced `recovery-*.xlsx` file left behind in `directory`.
+ *
+ * @param directory Recovery directory.
+ * @param keepFile Active journal file name to keep, or `undefined` to remove all.
+ */
+async function collectOrphanJournals(directory: string, keepFile: string | undefined): Promise<void> {
+  let entries: string[];
+  try {
+    entries = await readdir(directory);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name === keepFile || !JOURNAL_FILE_PATTERN.test(name)) continue;
+    const orphan = confinedRecoveryPath(directory, name);
+    if (orphan !== undefined) await remove(orphan);
+  }
+}
+
+/**
  * Writes a recovery copy of a document.
  *
  * @param directory Recovery directory.
@@ -148,61 +204,76 @@ export async function writeRecovery(
   directory: string,
   document: { documentPath?: string; name: string; bytes: Uint8Array; savedAt?: string },
 ): Promise<void> {
-  await mkdir(directory, { recursive: true });
-  const previous = await readManifest(directory);
+  return serialized(directory, async () => {
+    await mkdir(directory, { recursive: true });
+    const previous = await readManifest(directory);
 
-  // A name of its own per copy: the manifest is replaced after the bytes exist,
-  // never before, so a crash leaves the previous recovery intact.
-  const file = `recovery-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.xlsx`;
-  await writeFileAtomic(path.join(directory, file), document.bytes);
+    // A name of its own per copy: the manifest is replaced after the bytes exist,
+    // never before, so a crash leaves the previous recovery intact.
+    const file = `recovery-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.xlsx`;
+    await writeFileAtomic(path.join(directory, file), document.bytes);
 
-  const entry: RecoveryEntry = {
-    file,
-    name: document.name,
-    savedAt: document.savedAt ?? new Date().toISOString(),
-    ...(document.documentPath === undefined ? {} : { documentPath: document.documentPath }),
-  };
-  await writeFileAtomic(manifestPath(directory), new TextEncoder().encode(JSON.stringify(entry, null, 2)));
+    const entry: RecoveryEntry = {
+      file,
+      name: document.name,
+      savedAt: document.savedAt ?? new Date().toISOString(),
+      ...(document.documentPath === undefined ? {} : { documentPath: document.documentPath }),
+    };
+    await writeFileAtomic(manifestPath(directory), new TextEncoder().encode(JSON.stringify(entry, null, 2)));
 
-  if (previous !== undefined && previous.file !== file) {
-    const previousPath = confinedRecoveryPath(directory, previous.file);
-    if (previousPath !== undefined) await remove(previousPath);
-  }
+    if (previous !== undefined && previous.file !== file) {
+      const previousPath = confinedRecoveryPath(directory, previous.file);
+      if (previousPath !== undefined) await remove(previousPath);
+    }
+    await collectOrphanJournals(directory, file);
+  });
 }
 
 /**
  * Reads the recovery copy, when there is one.
  *
- * A manifest whose journal file has gone is reported as no recovery rather than
- * as an error, and is left in place: deleting it would turn a transient read
- * failure into the loss of the very thing this module exists to keep.
+ * A manifest whose journal file has gone (or exceeds `maxBytes`) is reported as
+ * no recovery rather than as an error, and is left in place: deleting it would
+ * turn a transient read failure into the loss of the very thing this module
+ * exists to keep.
  *
  * @param directory Recovery directory.
+ * @param maxBytes Optional byte ceiling (defaults to {@link MAX_IPC_BYTES}).
  * @returns The recovered document, or `undefined` when there is none.
  */
-export async function readRecovery(directory: string): Promise<RecoveredDocument | undefined> {
-  const entry = await readManifest(directory);
-  if (entry === undefined) return undefined;
-  const target = confinedRecoveryPath(directory, entry.file);
-  if (target === undefined) return undefined;
-  try {
-    return { entry, bytes: await readFile(target) };
-  } catch {
-    return undefined;
-  }
+export async function readRecovery(
+  directory: string,
+  maxBytes: number = MAX_IPC_BYTES,
+): Promise<RecoveredDocument | undefined> {
+  return serialized(directory, async () => {
+    const entry = await readManifest(directory);
+    if (entry === undefined) return undefined;
+    const target = confinedRecoveryPath(directory, entry.file);
+    if (target === undefined) return undefined;
+    try {
+      const bytes = await readFileBytes(target, maxBytes);
+      return { entry, bytes };
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /**
- * Forgets the recovery copy.
+ * Forgets the recovery copy and any orphan journal files in `directory`.
  *
  * Called once the document is safely on disk, and when the user discards it.
  *
  * @param directory Recovery directory.
  */
 export async function clearRecovery(directory: string): Promise<void> {
-  const entry = await readManifest(directory);
-  await remove(manifestPath(directory));
-  if (entry === undefined) return;
-  const target = confinedRecoveryPath(directory, entry.file);
-  if (target !== undefined) await remove(target);
+  return serialized(directory, async () => {
+    const entry = await readManifest(directory);
+    await remove(manifestPath(directory));
+    if (entry !== undefined) {
+      const target = confinedRecoveryPath(directory, entry.file);
+      if (target !== undefined) await remove(target);
+    }
+    await collectOrphanJournals(directory, undefined);
+  });
 }

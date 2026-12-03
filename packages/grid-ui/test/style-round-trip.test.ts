@@ -13,18 +13,30 @@
  * style the user really changed wins.
  */
 
-import { LocaleType, type ICellData, type IWorkbookData } from '@univerjs/core';
+import {
+  BorderStyleTypes,
+  CellValueType,
+  LocaleType,
+  type ICellData,
+  type IWorkbookData,
+} from '@univerjs/core';
 import {
   createEmptyWorkbook,
   internStyle,
   resolveStyle,
+  setCell,
   setCellValue,
   type CellStyleModel,
   type WorkbookModel,
 } from '@cellforge/model';
 import { describe, expect, it } from 'vitest';
 
-import { fromUniverWorkbook, toUniverStyle, toUniverWorkbook } from '../src/univer-adapter.js';
+import {
+  fromUniverStyle,
+  fromUniverWorkbook,
+  toUniverStyle,
+  toUniverWorkbook,
+} from '../src/univer-adapter.js';
 
 /**
  * Mounts a workbook holding one styled cell in a snapshot.
@@ -301,5 +313,177 @@ describe('what the grid cannot show is restored while its stand-in is unchanged'
     const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
 
     expect(fromUniverWorkbook(snapshot, { previous: workbook }).themePalette).toEqual(palette);
+  });
+
+  it('keeps diagonal border colorTheme, fill bgTheme, indent, readingOrder, 91-180 rotation and unsupported alignments when editing another property', () => {
+    const style: CellStyleModel = {
+      fill: { pattern: 'solid', fgColor: 'FF8FAADC', fgTheme: { theme: 4 }, bgColor: 'FFFFFFFF', bgTheme: { theme: 0 } },
+      border: {
+        diagonal: { style: 'thin', color: 'FF4472C4', colorTheme: { theme: 4 } },
+        diagonalUp: true,
+      },
+      alignment: {
+        horizontal: 'centerContinuous',
+        vertical: 'distributed',
+        indent: 3,
+        readingOrder: 2,
+        textRotation: 135,
+      },
+    };
+    const back = styleAfterTheGrid(style, (cell) => {
+      cell.s = { ...(cell.s as Record<string, unknown>), bl: 1 } as ICellData['s'];
+    });
+
+    expect(back.font?.bold).toBe(true);
+    expect(back.fill?.fgTheme).toEqual({ theme: 4 });
+    expect(back.fill?.bgTheme).toEqual({ theme: 0 });
+    expect(back.border?.diagonal?.colorTheme).toEqual({ theme: 4 });
+    expect(back.alignment).toEqual({
+      horizontal: 'centerContinuous',
+      vertical: 'distributed',
+      indent: 3,
+      readingOrder: 2,
+      textRotation: 135,
+    });
+  });
+
+  it('replaces an unsupported alignment when the user chooses a supported one', () => {
+    const back = styleAfterTheGrid({ alignment: { horizontal: 'justify', indent: 2 } }, (cell) => {
+      cell.s = { ht: 2 } as ICellData['s'];
+    });
+
+    expect(back.alignment?.horizontal).toBe('center');
+    expect(back.alignment?.indent).toBe(2);
+  });
+});
+
+describe('clearing styles, border names, rotations, cell.z, hyperlinks and formula errors', () => {
+  it('clears cell.s when the user removes formatting without changing the value', () => {
+    const { workbook, snapshot, sheetId } = mounted({ font: { bold: true } });
+    delete cellOf(snapshot, sheetId).s;
+
+    const back = fromUniverWorkbook(snapshot, { previous: workbook });
+    const cell = back.sheets[0]!.cells.get('A1')!;
+
+    expect(cell.v).toBe('valeur');
+    expect(cell.s).toBeUndefined();
+    expect(resolveStyle(back, cell.s)).toEqual({});
+  });
+
+  it('does not assign s: 0 to an unstyled cell and does not intern orphan styles for unchanged cells', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 'plain');
+    setCellValue(sheet, 'B1', 'styled');
+    sheet.cells.get('B1')!.s = internStyle(workbook.styles, {
+      fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' },
+    });
+
+    const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    const back = fromUniverWorkbook(snapshot, { previous: workbook });
+
+    expect(back.sheets[0]!.cells.get('A1')!.s).toBeUndefined();
+    // Default style 0 plus the single kept pattern fill: no orphan flat fill.
+    expect(back.styles.cellXfs).toHaveLength(2);
+  });
+
+  it('reads underline and strike { s: 0 } as off instead of true', () => {
+    const off = fromUniverStyle({ bl: 1, ul: { s: 0 }, st: { s: 0 } }, {});
+    expect(off?.font?.bold).toBe(true);
+    expect(off?.font?.underline).toBeUndefined();
+    expect(off?.font?.strike).toBeUndefined();
+
+    const cleared = styleAfterTheGrid({ font: { underline: true, strike: true } }, (cell) => {
+      cell.s = { ul: { s: 0 }, st: { s: 0 } };
+    });
+    expect(cleared.font?.underline).toBeUndefined();
+    expect(cleared.font?.strike).toBeUndefined();
+  });
+
+  it('round-trips every camelCase OOXML border style without producing kebab-case', () => {
+    const styles = [
+      ['dashDot', BorderStyleTypes.DASH_DOT],
+      ['dashDotDot', BorderStyleTypes.DASH_DOT_DOT],
+      ['mediumDashed', BorderStyleTypes.MEDIUM_DASHED],
+      ['mediumDashDot', BorderStyleTypes.MEDIUM_DASH_DOT],
+      ['mediumDashDotDot', BorderStyleTypes.MEDIUM_DASH_DOT_DOT],
+      ['slantDashDot', BorderStyleTypes.SLANT_DASH_DOT],
+    ] as const;
+
+    for (const [ooxml, univer] of styles) {
+      const shown = toUniverStyle({ border: { top: { style: ooxml, color: 'FF112233' } } });
+      expect(shown?.bd?.t?.s, ooxml).toBe(univer);
+      const back = fromUniverStyle(shown, {});
+      expect(back?.border?.top?.style, ooxml).toBe(ooxml);
+      expect(back?.border?.top?.style).not.toContain('-');
+    }
+  });
+
+  it('maps negative Univer rotation angles into OOXML 91..180', () => {
+    expect(fromUniverStyle({ tr: { a: -45 } }, {})?.alignment?.textRotation).toBe(135);
+    expect(fromUniverStyle({ tr: { a: -90 } }, {})?.alignment?.textRotation).toBe(180);
+    expect(fromUniverStyle({ tr: { a: 45 } }, {})?.alignment?.textRotation).toBe(45);
+    expect(fromUniverStyle({ tr: { a: 0, v: 1 } }, {})?.alignment?.textRotation).toBe(255);
+  });
+
+  it('preserves unshown styles and cell.z together, and drops stale cell.z when format changes', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 12.5);
+    const cell = sheet.cells.get('A1')!;
+    cell.s = internStyle(workbook.styles, {
+      fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' },
+      alignment: { indent: 2 },
+    });
+    cell.z = '#,##0.00';
+
+    const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    // Edit value without touching format: unshown style and z must both survive.
+    cellOf(snapshot, sheet.id).v = 99.5;
+    const edited = fromUniverWorkbook(snapshot, { previous: workbook });
+    const editedCell = edited.sheets[0]!.cells.get('A1')!;
+    expect(editedCell.z).toBe('#,##0.00');
+    expect(resolveStyle(edited, editedCell.s)).toEqual({
+      fill: { pattern: 'darkGray', fgColor: 'FFAAAAAA', bgColor: 'FFBBBBBB' },
+      alignment: { indent: 2 },
+    });
+
+    // Replace number format in the grid: stale cell.z must be dropped so the new numFmt wins.
+    const snapshot2 = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    cellOf(snapshot2, sheet.id).s = { n: { pattern: '0.0%' } };
+    const reformatted = fromUniverWorkbook(snapshot2, { previous: workbook });
+    const reformattedCell = reformatted.sheets[0]!.cells.get('A1')!;
+    expect(reformattedCell.z).toBeUndefined();
+    expect(resolveStyle(reformatted, reformattedCell.s).numFmt).toBe('0.0%');
+  });
+
+  it('preserves hyperlinks when an existing cell value is edited', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+    const sheet = workbook.sheets[0]!;
+    setCellValue(sheet, 'A1', 'Site');
+    sheet.cells.get('A1')!.l = { target: 'https://example.org', tooltip: 'Open' };
+
+    const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    cellOf(snapshot, sheet.id).v = 'Updated label';
+    const back = fromUniverWorkbook(snapshot, { previous: workbook });
+    const updated = back.sheets[0]!.cells.get('A1')!;
+
+    expect(updated.v).toBe('Updated label');
+    expect(updated.l).toEqual({ target: 'https://example.org', tooltip: 'Open' });
+    expect(updated.l).not.toBe(sheet.cells.get('A1')!.l);
+  });
+
+  it('types non-array formula error results as error cells rather than strings', () => {
+    const workbook = createEmptyWorkbook({ firstSheetName: 'Feuille' });
+    const sheet = workbook.sheets[0]!;
+    setCell(sheet, 'A1', { t: 'n', v: 1, f: '1/1' });
+
+    const snapshot = toUniverWorkbook(workbook, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    cellOf(snapshot, sheet.id).f = '=1/0';
+    cellOf(snapshot, sheet.id).v = '#DIV/0!';
+    cellOf(snapshot, sheet.id).t = CellValueType.STRING;
+
+    const back = fromUniverWorkbook(snapshot, { previous: workbook });
+    expect(back.sheets[0]!.cells.get('A1')).toMatchObject({ t: 'e', v: '#DIV/0!', f: '1/0' });
   });
 });

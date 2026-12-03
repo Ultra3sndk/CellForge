@@ -18,7 +18,8 @@ import { spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { build as esbuild } from 'esbuild';
+import { bundlePreload } from './bundle-preload.mjs';
+import { generateThirdPartyNotices } from './generate-notices.mjs';
 
 const appDirectory = fileURLToPath(new URL('..', import.meta.url));
 
@@ -44,16 +45,8 @@ rmSync(fileURLToPath(new URL('../dist', import.meta.url)), { recursive: true, fo
 
 runTool('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.main.json']);
 
-await esbuild({
-  entryPoints: [fileURLToPath(new URL('../src/preload/preload.cts', import.meta.url))],
-  outfile: fileURLToPath(new URL('../dist/preload/preload.cjs', import.meta.url)),
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  target: 'node22',
-  external: ['electron'],
-  sourcemap: true,
-  logLevel: 'info',
-});
+await bundlePreload();
 
 runTool('node_modules/vite/bin/vite.js', ['build']);
+
+generateThirdPartyNotices();

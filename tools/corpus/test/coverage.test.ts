@@ -17,6 +17,7 @@
 import {
   addSheet,
   createEmptyWorkbook,
+  internStyle,
   parseRange,
   setCellValue,
   type SheetModel,
@@ -76,6 +77,12 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
   },
   colLevels: (sheet) => {
     sheet.colLevels.set(14, 3);
+  },
+  colStyles: (sheet) => {
+    sheet.colStyles = new Map([[2, 0]]);
+  },
+  rowStyles: (sheet) => {
+    sheet.rowStyles = new Map([[4, 0]]);
   },
   preservedSheetNamespaces: (sheet) => {
     sheet.preservedSheetNamespaces = undefined;
@@ -283,6 +290,9 @@ function completeWorkbook(): WorkbookModel {
   first.hiddenRows.add(4);
   first.rowLevels.set(5, 2);
   first.colLevels.set(6, 1);
+  const defaultStyleIndex = internStyle(workbook.styles, { font: { italic: true } });
+  first.colStyles = new Map([[2, defaultStyleIndex]]);
+  first.rowStyles = new Map([[4, defaultStyleIndex]]);
   first.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
   first.preservedSheetNamespaces = {
     xdr: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',

@@ -12,14 +12,16 @@ import {
   forEachCellInRange,
   normalizeRange,
   parseCellKey,
+  quoteSheetName,
   toCellKey,
   type CellKey,
   type CellRange,
   type CellRef,
 } from './address.js';
-import { createStyleTable, internStyle } from './styles.js';
+import { clonePlain } from './clone.js';
+import { cloneStyle, createStyleTable, internStyle } from './styles.js';
 import { cloneChart } from './charts.js';
-import { clonePivot } from './pivots.js';
+import { clonePivot, copyPivotFootprints } from './pivots.js';
 import { cloneTable } from './tables.js';
 import { cloneExternalLink } from './external-links.js';
 import { clonePageSetup, retargetPrintNames } from './print.js';
@@ -86,7 +88,7 @@ export function assertValidSheetName(name: string): void {
     throw new Error(`Worksheet names are limited to ${MAX_SHEET_NAME_LENGTH} characters: "${name}"`);
   }
   if (INVALID_SHEET_NAME_CHARACTERS.test(name)) {
-    throw new Error(`Worksheet names cannot contain \\ / ? * [ ] or ": "${name}"`);
+    throw new Error(`Worksheet names cannot contain \\ / ? * [ ] or : in "${name}"`);
   }
   throw new Error(`Invalid worksheet name: "${name}"`);
 }
@@ -96,14 +98,17 @@ export function assertValidSheetName(name: string): void {
  *
  * @param workbook Workbook whose existing names must be avoided.
  * @param base Desired name.
- * @returns `base` when free, otherwise `base (2)`, `base (3)`, … truncated to fit.
+ * @returns `base` (truncated to 31 characters without leading/trailing apostrophes)
+ *   when free, otherwise `<base> (2)`, `<base> (3)`, … truncated to fit.
  */
 export function uniqueSheetName(workbook: WorkbookModel, base: string): string {
   const taken = new Set(workbook.sheets.map((sheet) => sheet.name.toLocaleLowerCase()));
-  if (!taken.has(base.toLocaleLowerCase())) return base;
+  const cleaned = base.replace(/^'+/, '').slice(0, MAX_SHEET_NAME_LENGTH).replace(/'+$/, '');
+  const root = cleaned.length === 0 ? 'Sheet' : cleaned;
+  if (!taken.has(root.toLocaleLowerCase())) return root;
   for (let suffix = 2; ; suffix += 1) {
     const tail = ` (${suffix})`;
-    const trimmed = base.slice(0, MAX_SHEET_NAME_LENGTH - tail.length);
+    const trimmed = root.slice(0, Math.max(0, MAX_SHEET_NAME_LENGTH - tail.length)).replace(/^'+/, '');
     const candidate = `${trimmed}${tail}`;
     if (!taken.has(candidate.toLocaleLowerCase())) return candidate;
   }
@@ -218,20 +223,130 @@ export function addSheet(workbook: WorkbookModel, baseName = 'Sheet1'): SheetMod
   return sheet;
 }
 
+function sameSheetName(left: string, right: string): boolean {
+  return left.toLocaleLowerCase() === right.toLocaleLowerCase();
+}
+
+/**
+ * Rewrites internal references to `oldName` inside formula text to `newName`,
+ * leaving string literals and external workbook references untouched.
+ */
+function rewriteSheetNameInFormula(formula: string, oldName: string, newName: string): string {
+  if (oldName === newName) return formula;
+  let output = '';
+  let index = 0;
+  while (index < formula.length) {
+    const ch = formula[index]!;
+    if (ch === '"') {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === '"') {
+          if (formula[end + 1] === '"') end += 2;
+          else break;
+        } else {
+          end += 1;
+        }
+      }
+      output += formula.slice(index, Math.min(end + 1, formula.length));
+      index = end + 1;
+      continue;
+    }
+    if (ch === "'") {
+      let end = index + 1;
+      while (end < formula.length) {
+        if (formula[end] === "'") {
+          if (formula[end + 1] === "'") end += 2;
+          else break;
+        } else {
+          end += 1;
+        }
+      }
+      if (end < formula.length && formula[end + 1] === '!') {
+        const rawInner = formula.slice(index + 1, end).replace(/''/g, "'");
+        if (!rawInner.startsWith('[')) {
+          const colon = rawInner.indexOf(':');
+          if (colon >= 0 && rawInner.indexOf(':', colon + 1) < 0) {
+            const left = rawInner.slice(0, colon);
+            const right = rawInner.slice(colon + 1);
+            if (sameSheetName(left, oldName) || sameSheetName(right, oldName)) {
+              const nextLeft = sameSheetName(left, oldName) ? newName : left;
+              const nextRight = sameSheetName(right, oldName) ? newName : right;
+              output += `'${nextLeft.replace(/'/g, "''")}:${nextRight.replace(/'/g, "''")}'!`;
+              index = end + 2;
+              continue;
+            }
+          } else if (colon < 0 && sameSheetName(rawInner, oldName)) {
+            output += `${quoteSheetName(newName)}!`;
+            index = end + 2;
+            continue;
+          }
+        }
+      }
+      output += formula.slice(index, Math.min(end + 1, formula.length));
+      index = end + 1;
+      continue;
+    }
+    const prev = index > 0 ? formula[index - 1]! : '';
+    if (!/[\p{L}\p{N}_.$\]]/u.test(prev)) {
+      const match = /^([\p{L}_][\p{L}\p{N}_.]*)(?::([\p{L}_][\p{L}\p{N}_.]*))?!/u.exec(formula.slice(index));
+      if (match !== null) {
+        const left = match[1]!;
+        const right = match[2];
+        if (right === undefined) {
+          if (sameSheetName(left, oldName)) {
+            output += `${quoteSheetName(newName)}!`;
+            index += match[0].length;
+            continue;
+          }
+        } else if (sameSheetName(left, oldName) || sameSheetName(right, oldName)) {
+          const nextLeft = sameSheetName(left, oldName) ? newName : left;
+          const nextRight = sameSheetName(right, oldName) ? newName : right;
+          const needsQuotes = quoteSheetName(nextLeft) !== nextLeft || quoteSheetName(nextRight) !== nextRight;
+          output += needsQuotes
+            ? `'${nextLeft.replace(/'/g, "''")}:${nextRight.replace(/'/g, "''")}'!`
+            : `${nextLeft}:${nextRight}!`;
+          index += match[0].length;
+          continue;
+        }
+      }
+    }
+    output += ch;
+    index += 1;
+  }
+  return output;
+}
+
 /**
  * Removes a worksheet.
  *
  * @param workbook Workbook to edit.
  * @param id Worksheet to remove.
  * @returns The removed worksheet.
- * @throws Error when it is the last worksheet, since a workbook cannot be empty.
+ * @throws Error when it is the last worksheet or the last visible worksheet.
  */
 export function removeSheet(workbook: WorkbookModel, id: string): SheetModel {
   const index = indexOfSheet(workbook, id);
   if (index < 0) throw new Error(`Unknown worksheet: ${id}`);
   if (workbook.sheets.length === 1) throw new Error('A workbook must keep at least one worksheet');
+  const target = workbook.sheets[index]!;
+  if (
+    target.visibility === 'visible' &&
+    workbook.sheets.filter((sheet) => sheet.visibility === 'visible').length <= 1
+  ) {
+    throw new Error('A workbook must keep at least one visible worksheet');
+  }
   const [removed] = workbook.sheets.splice(index, 1);
-  if (workbook.activeSheet >= workbook.sheets.length) workbook.activeSheet = workbook.sheets.length - 1;
+  workbook.definedNames = workbook.definedNames.filter((entry) => entry.sheetId !== removed!.id);
+  if (index < workbook.activeSheet) {
+    workbook.activeSheet -= 1;
+  } else if (workbook.activeSheet >= workbook.sheets.length) {
+    workbook.activeSheet = workbook.sheets.length - 1;
+  }
+  if (workbook.activeSheet < 0) workbook.activeSheet = 0;
+  if (workbook.sheets[workbook.activeSheet]?.visibility !== 'visible') {
+    const firstVisible = workbook.sheets.findIndex((sheet) => sheet.visibility === 'visible');
+    if (firstVisible >= 0) workbook.activeSheet = firstVisible;
+  }
   return removed!;
 }
 
@@ -241,19 +356,25 @@ export function removeSheet(workbook: WorkbookModel, id: string): SheetModel {
  * @param workbook Workbook to edit.
  * @param id Worksheet to move.
  * @param targetIndex Destination index, clamped to the sheet list.
- * @throws Error when the worksheet is unknown.
+ * @throws Error when the worksheet is unknown or `targetIndex` is not finite.
  */
 export function moveSheet(workbook: WorkbookModel, id: string, targetIndex: number): void {
   const currentIndex = indexOfSheet(workbook, id);
   if (currentIndex < 0) throw new Error(`Unknown worksheet: ${id}`);
-  const bounded = Math.max(0, Math.min(targetIndex, workbook.sheets.length - 1));
+  if (!Number.isFinite(targetIndex)) throw new RangeError(`Invalid target sheet index: ${targetIndex}`);
+  const bounded = Math.max(0, Math.min(Math.trunc(targetIndex), workbook.sheets.length - 1));
   if (bounded === currentIndex) return;
+  const activeId = workbook.sheets[workbook.activeSheet]?.id;
   const [sheet] = workbook.sheets.splice(currentIndex, 1);
   workbook.sheets.splice(bounded, 0, sheet!);
+  if (activeId !== undefined) {
+    const nextActive = workbook.sheets.findIndex((entry) => entry.id === activeId);
+    if (nextActive >= 0) workbook.activeSheet = nextActive;
+  }
 }
 
 /**
- * Renames a worksheet.
+ * Renames a worksheet and retargets workbook references pointing at it.
  *
  * @param workbook Workbook to edit.
  * @param id Worksheet to rename.
@@ -267,9 +388,50 @@ export function renameSheet(workbook: WorkbookModel, id: string, name: string): 
   assertValidSheetName(name);
   const clash = sheetByName(workbook, name);
   if (clash !== undefined && clash.id !== id) throw new Error(`A worksheet is already named "${name}"`);
+  const previousName = sheet.name;
   sheet.name = name;
   // A sheet's print area and titles name it in their formulas.
   retargetPrintNames(workbook, sheet);
+  if (previousName === name) return;
+  for (const defined of workbook.definedNames) {
+    defined.refersTo = rewriteSheetNameInFormula(defined.refersTo, previousName, name);
+  }
+  for (const candidate of workbook.sheets) {
+    for (const cell of candidate.cells.values()) {
+      if (cell.f !== undefined) {
+        cell.f = rewriteSheetNameInFormula(cell.f, previousName, name);
+      }
+      if (cell.l !== undefined && cell.l.target.startsWith('#')) {
+        cell.l.target = `#${rewriteSheetNameInFormula(cell.l.target.slice(1), previousName, name)}`;
+      }
+    }
+    for (const chart of candidate.charts ?? []) {
+      for (const series of chart.series) {
+        series.values = rewriteSheetNameInFormula(series.values, previousName, name);
+        if (series.categories !== undefined) {
+          series.categories = rewriteSheetNameInFormula(series.categories, previousName, name);
+        }
+        if (series.xValues !== undefined) {
+          series.xValues = rewriteSheetNameInFormula(series.xValues, previousName, name);
+        }
+        if (series.sizes !== undefined) {
+          series.sizes = rewriteSheetNameInFormula(series.sizes, previousName, name);
+        }
+        if (series.title !== undefined) {
+          series.title = rewriteSheetNameInFormula(series.title, previousName, name);
+        }
+      }
+    }
+    for (const pivot of candidate.pivots ?? []) {
+      pivot.sourceRef = rewriteSheetNameInFormula(pivot.sourceRef, previousName, name);
+    }
+  }
+  for (const query of workbook.queries ?? []) {
+    if (sameSheetName(query.load.sheet, previousName)) query.load.sheet = name;
+    if (query.loaded !== undefined && sameSheetName(query.loaded.sheet, previousName)) {
+      query.loaded.sheet = name;
+    }
+  }
 }
 
 /**
@@ -285,6 +447,11 @@ export function setActiveSheet(workbook: WorkbookModel, id: string): void {
   workbook.activeSheet = index;
 }
 
+function canonicalCellKey(key: CellKey): CellKey | undefined {
+  const ref = parseCellKey(key);
+  return ref === undefined ? undefined : toCellKey(ref);
+}
+
 /**
  * Reads a cell.
  *
@@ -293,7 +460,8 @@ export function setActiveSheet(workbook: WorkbookModel, id: string): void {
  * @returns The cell, or `undefined` when the cell is empty.
  */
 export function getCell(sheet: SheetModel, key: CellKey): CellModel | undefined {
-  return sheet.cells.get(key);
+  const canonical = canonicalCellKey(key);
+  return sheet.cells.get(canonical ?? key);
 }
 
 /**
@@ -315,7 +483,7 @@ export function getCellAt(sheet: SheetModel, ref: CellRef): CellModel | undefine
  * @returns The stored value, or `undefined` when the cell has none.
  */
 export function getCellValue(sheet: SheetModel, key: CellKey): number | string | boolean | undefined {
-  return sheet.cells.get(key)?.v;
+  return getCell(sheet, key)?.v;
 }
 
 /**
@@ -342,10 +510,16 @@ export function validateCell(key: CellKey, cell: CellModel): void {
   switch (cell.t) {
     case 'z':
       if (holdsFormula) throw new TypeError(`${key}: a styled empty cell cannot hold a formula`);
+      if (computed) throw new TypeError(`${key}: a styled empty cell cannot hold a value`);
       return;
     case 'n':
     case 'd':
-      if (typeof cell.v === 'number') return;
+      if (typeof cell.v === 'number') {
+        if (!Number.isFinite(cell.v)) {
+          throw new TypeError(`${key}: type "${cell.t}" needs a finite numeric value`);
+        }
+        return;
+      }
       if (!computed && holdsFormula) return;
       return missingValue('numeric');
     case 's':
@@ -374,9 +548,11 @@ export function validateCell(key: CellKey, cell: CellModel): void {
  * @throws Error when the key is not a valid address or the cell is inconsistent.
  */
 export function setCell(sheet: SheetModel, key: CellKey, cell: CellModel): void {
-  if (parseCellKey(key) === undefined) throw new Error(`Invalid cell address: ${key}`);
-  validateCell(key, cell);
-  sheet.cells.set(key, cell);
+  const ref = parseCellKey(key);
+  if (ref === undefined) throw new Error(`Invalid cell address: ${key}`);
+  const canonical = toCellKey(ref);
+  validateCell(canonical, cell);
+  sheet.cells.set(canonical, cell);
 }
 
 /**
@@ -411,7 +587,7 @@ export function setCellValue(
  * @param key A1 cell key.
  * @param formula Formula text, with or without its leading `=`.
  * @param options Number format and style index applied to the new cell.
- * @throws Error when the formula is empty after normalization.
+ * @throws Error when the key is invalid or the formula is empty after normalization.
  */
 export function setFormula(
   sheet: SheetModel,
@@ -419,15 +595,18 @@ export function setFormula(
   formula: string,
   options: { z?: string; s?: number } = {},
 ): void {
+  const ref = parseCellKey(key);
+  if (ref === undefined) throw new Error(`Invalid cell address: ${key}`);
+  const canonical = toCellKey(ref);
   const normalized = formula.startsWith('=') ? formula.slice(1) : formula;
-  if (normalized.trim() === '') throw new Error(`Empty formula for ${key}`);
-  const previous = sheet.cells.get(key);
+  if (normalized.trim() === '') throw new Error(`Empty formula for ${canonical}`);
+  const previous = sheet.cells.get(canonical);
   const cell: CellModel = { t: previous?.t === 'z' || previous === undefined ? 'n' : previous.t, f: normalized };
   const style = options.s ?? previous?.s;
   const format = options.z ?? previous?.z;
   if (style !== undefined) cell.s = style;
   if (format !== undefined) cell.z = format;
-  setCell(sheet, key, cell);
+  setCell(sheet, canonical, cell);
 }
 
 /**
@@ -437,7 +616,8 @@ export function setFormula(
  * @param key A1 cell key.
  */
 export function deleteCell(sheet: SheetModel, key: CellKey): void {
-  sheet.cells.delete(key);
+  const canonical = canonicalCellKey(key);
+  sheet.cells.delete(canonical ?? key);
 }
 
 /**
@@ -505,7 +685,14 @@ export function applyStyleToRange(
     }
     if (styleIndex === undefined) delete existing.s;
     else existing.s = styleIndex;
-    if (existing.t === 'z' && existing.s === undefined) sheet.cells.delete(key);
+    if (
+      existing.t === 'z' &&
+      existing.s === undefined &&
+      existing.z === undefined &&
+      existing.l === undefined
+    ) {
+      sheet.cells.delete(key);
+    }
   });
   return styleIndex;
 }
@@ -513,24 +700,39 @@ export function applyStyleToRange(
 /**
  * Writes a rectangular block of values, as a paste or a CSV import would.
  *
+ * Bounds and cell values are validated before mutating the sheet so an invalid
+ * value or out-of-range block leaves the worksheet untouched. Shorter rows in a
+ * jagged array clear the remaining cells of the written rectangle.
+ *
  * @param sheet Worksheet to edit.
  * @param origin Top-left coordinate of the block.
  * @param rows Row-major values; `null` entries clear their cell.
  * @returns The range that was written.
- * @throws Error when `rows` is empty.
+ * @throws Error when `rows` is empty, bounds fall outside the sheet, or a value is invalid.
  */
 export function writeRows(sheet: SheetModel, origin: CellRef, rows: readonly (readonly unknown[])[]): CellRange {
   if (rows.length === 0) throw new Error('writeRows needs at least one row');
   let width = 0;
   for (const row of rows) width = Math.max(width, row.length);
+  const end: CellRef = { row: origin.row + rows.length - 1, col: origin.col + Math.max(width, 1) - 1 };
+  toCellKey(origin);
+  toCellKey(end);
+
+  const prepared: Array<{ key: CellKey; cell: CellModel | undefined }> = [];
   for (let rowOffset = 0; rowOffset < rows.length; rowOffset += 1) {
     const row = rows[rowOffset]!;
-    for (let colOffset = 0; colOffset < row.length; colOffset += 1) {
+    for (let colOffset = 0; colOffset < width; colOffset += 1) {
       const key = toCellKey({ row: origin.row + rowOffset, col: origin.col + colOffset });
-      setCellValue(sheet, key, row[colOffset] ?? null);
+      const value = colOffset < row.length ? row[colOffset] : null;
+      const cell = toCellModel(value);
+      if (cell !== undefined) validateCell(key, cell);
+      prepared.push({ key, cell });
     }
   }
-  const end = { row: origin.row + rows.length - 1, col: origin.col + Math.max(width, 1) - 1 };
+  for (const { key, cell } of prepared) {
+    if (cell === undefined) sheet.cells.delete(key);
+    else sheet.cells.set(key, cell);
+  }
   return normalizeRange({ start: origin, end });
 }
 
@@ -553,11 +755,25 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
       hiddenRows: new Set(sheet.hiddenRows),
       rowLevels: new Map(sheet.rowLevels),
       colLevels: new Map(sheet.colLevels),
+      ...(sheet.colStyles === undefined ? {} : { colStyles: new Map(sheet.colStyles) }),
+      ...(sheet.rowStyles === undefined ? {} : { rowStyles: new Map(sheet.rowStyles) }),
       preservedElements: new Map([...sheet.preservedElements].map(([name, parts]) => [name, [...parts]])),
     };
     if (sheet.autoFilter !== undefined) copy.autoFilter = normalizeRange(sheet.autoFilter);
+    if (sheet.preservedSheetNamespaces !== undefined) {
+      copy.preservedSheetNamespaces = { ...sheet.preservedSheetNamespaces };
+    }
     if (sheet.preservedRelationships !== undefined) {
       copy.preservedRelationships = sheet.preservedRelationships.map((entry) => ({ ...entry }));
+    }
+    if (sheet.selections !== undefined) {
+      copy.selections = sheet.selections.map((selection) => ({ ...selection }));
+    }
+    if (sheet.preservedViewAttributes !== undefined) {
+      copy.preservedViewAttributes = new Map(sheet.preservedViewAttributes);
+    }
+    if (sheet.splitPanes !== undefined) {
+      copy.splitPanes = { ...sheet.splitPanes };
     }
     if (sheet.charts !== undefined) {
       copy.charts = sheet.charts.map((chart) => cloneChart(chart));
@@ -565,6 +781,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     if (sheet.pivots !== undefined) {
       copy.pivots = sheet.pivots.map((pivot) => clonePivot(pivot));
     }
+    copyPivotFootprints(sheet, copy);
     if (sheet.tables !== undefined) {
       copy.tables = sheet.tables.map((table) => cloneTable(table));
     }
@@ -586,7 +803,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     id: workbook.id,
     sheets,
     styles: {
-      cellXfs: workbook.styles.cellXfs.map((style) => ({ ...style })),
+      cellXfs: workbook.styles.cellXfs.map((style) => cloneStyle(style)),
       preservedElements: new Map([...workbook.styles.preservedElements].map(([name, parts]) => [name, [...parts]])),
     },
     dateSystem: workbook.dateSystem,
@@ -604,14 +821,17 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     preservedWorkbookElements: new Map(
       [...workbook.preservedWorkbookElements].map(([name, parts]) => [name, [...parts]]),
     ),
+    ...(workbook.preservedWorkbookNamespaces === undefined
+      ? {}
+      : { preservedWorkbookNamespaces: { ...workbook.preservedWorkbookNamespaces } }),
     ...(workbook.preservedWorkbookRelationships === undefined
       ? {}
       : { preservedWorkbookRelationships: workbook.preservedWorkbookRelationships.map((entry) => ({ ...entry })) }),
     ...(workbook.externalLinks === undefined
       ? {}
       : { externalLinks: workbook.externalLinks.map((link) => cloneExternalLink(link)) }),
-    // A query is plain data; a structured copy is exact (and `queries.ts` imports this file).
-    ...(workbook.queries === undefined ? {} : { queries: structuredClone(workbook.queries) }),
+    // A query is plain data; `queries.ts` imports this file so we clone via `clonePlain`.
+    ...(workbook.queries === undefined ? {} : { queries: clonePlain(workbook.queries) }),
   };
 }
 

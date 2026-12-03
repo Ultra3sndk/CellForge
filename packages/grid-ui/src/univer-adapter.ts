@@ -99,6 +99,41 @@ export function hexToArgb(color: string | undefined): string | undefined {
   return (digits.length === 8 ? digits : `FF${digits}`).toUpperCase();
 }
 
+/** OOXML camelCase border style names mapped to Univer's enum. */
+const BORDER_STYLE_TO_UNIVER: Readonly<Record<string, BorderStyleTypes>> = {
+  none: BorderStyleTypes.NONE,
+  thin: BorderStyleTypes.THIN,
+  hair: BorderStyleTypes.HAIR,
+  dotted: BorderStyleTypes.DOTTED,
+  dashed: BorderStyleTypes.DASHED,
+  dashDot: BorderStyleTypes.DASH_DOT,
+  dashDotDot: BorderStyleTypes.DASH_DOT_DOT,
+  double: BorderStyleTypes.DOUBLE,
+  medium: BorderStyleTypes.MEDIUM,
+  mediumDashed: BorderStyleTypes.MEDIUM_DASHED,
+  mediumDashDot: BorderStyleTypes.MEDIUM_DASH_DOT,
+  mediumDashDotDot: BorderStyleTypes.MEDIUM_DASH_DOT_DOT,
+  slantDashDot: BorderStyleTypes.SLANT_DASH_DOT,
+  thick: BorderStyleTypes.THICK,
+};
+
+/** Univer border style enum values mapped back to OOXML camelCase names. */
+const UNIVER_TO_BORDER_STYLE: Readonly<Record<number, string>> = {
+  [BorderStyleTypes.THIN]: 'thin',
+  [BorderStyleTypes.HAIR]: 'hair',
+  [BorderStyleTypes.DOTTED]: 'dotted',
+  [BorderStyleTypes.DASHED]: 'dashed',
+  [BorderStyleTypes.DASH_DOT]: 'dashDot',
+  [BorderStyleTypes.DASH_DOT_DOT]: 'dashDotDot',
+  [BorderStyleTypes.DOUBLE]: 'double',
+  [BorderStyleTypes.MEDIUM]: 'medium',
+  [BorderStyleTypes.MEDIUM_DASHED]: 'mediumDashed',
+  [BorderStyleTypes.MEDIUM_DASH_DOT]: 'mediumDashDot',
+  [BorderStyleTypes.MEDIUM_DASH_DOT_DOT]: 'mediumDashDotDot',
+  [BorderStyleTypes.SLANT_DASH_DOT]: 'slantDashDot',
+  [BorderStyleTypes.THICK]: 'thick',
+};
+
 /**
  * Converts one border edge to Univer's border descriptor.
  *
@@ -108,11 +143,10 @@ export function hexToArgb(color: string | undefined): string | undefined {
 function toUniverBorderEdge(
   edge: { style?: string; color?: string } | undefined,
 ): { s: BorderStyleTypes; cl: { rgb: string } } | undefined {
-  if (edge?.style === undefined) return undefined;
-  const name = edge.style.toUpperCase().replace(/-/g, '_') as keyof typeof BorderStyleTypes;
-  const style = BorderStyleTypes[name];
+  if (edge?.style === undefined || edge.style === 'none') return undefined;
+  const style = BORDER_STYLE_TO_UNIVER[edge.style] ?? BorderStyleTypes.THIN;
   return {
-    s: typeof style === 'number' ? style : BorderStyleTypes.THIN,
+    s: style,
     cl: { rgb: argbToHex(edge.color) ?? '#000000' },
   };
 }
@@ -219,13 +253,13 @@ export function fromUniverStyle(
   if (resolved.fs != null) font.size = resolved.fs;
   if (resolved.bl != null) font.bold = resolved.bl === BooleanNumber.TRUE;
   if (resolved.it != null) font.italic = resolved.it === BooleanNumber.TRUE;
-  if (resolved.ul != null) {
+  if (resolved.ul?.s === BooleanNumber.TRUE) {
     font.underline = true;
     if (resolved.ul.t === TextDecoration.DOUBLE) font.underlineStyle = 'double';
   }
   if (resolved.va === BaselineOffset.SUPERSCRIPT) font.vertAlign = 'superscript';
   else if (resolved.va === BaselineOffset.SUBSCRIPT) font.vertAlign = 'subscript';
-  if (resolved.st != null) font.strike = true;
+  if (resolved.st?.s === BooleanNumber.TRUE) font.strike = true;
   if (resolved.cl?.rgb != null) font.color = hexToArgb(resolved.cl.rgb);
   if (Object.keys(font).length > 0) model.font = font;
 
@@ -268,7 +302,19 @@ export function fromUniverStyle(
   if (resolved.tb === WrapStrategy.WRAP) alignment.wrapText = true;
   if (resolved.stf === BooleanNumber.TRUE) alignment.shrinkToFit = true;
   if (resolved.tr != null) {
-    alignment.textRotation = resolved.tr.v === BooleanNumber.TRUE ? 255 : resolved.tr.a;
+    if (resolved.tr.v === BooleanNumber.TRUE) {
+      alignment.textRotation = 255;
+    } else if (resolved.tr.a !== undefined) {
+      if (resolved.tr.a < 0) {
+        // Univer encodes clockwise rotations as negative angles (-1..-90);
+        // OOXML encodes the same quarter turn as 91..180.
+        alignment.textRotation = Math.min(180, 90 + Math.abs(Math.round(resolved.tr.a)));
+      } else if (resolved.tr.a > 0) {
+        alignment.textRotation = Math.min(90, Math.round(resolved.tr.a));
+      } else {
+        alignment.textRotation = 0;
+      }
+    }
   }
   if (Object.keys(alignment).length > 0) model.alignment = alignment;
 
@@ -285,8 +331,7 @@ export function fromUniverStyle(
  */
 function fromUniverBorderEdge(edge: IBorderStyleData | null | undefined | void): { style?: string; color?: string } | undefined {
   if (edge?.s == null || edge.s === BorderStyleTypes.NONE) return undefined;
-  const name = BorderStyleTypes[edge.s];
-  const style = typeof name === 'string' ? name.toLowerCase().replace(/_/g, '-') : 'thin';
+  const style = UNIVER_TO_BORDER_STYLE[edge.s] ?? 'thin';
   return { style, color: hexToArgb(edge.cl?.rgb ?? undefined) };
 }
 
@@ -472,17 +517,29 @@ function toUniverSheet(sheet: SheetModel, styles: Record<string, IStyleData>): P
   }
 
   const rowData: Record<number, { h?: number; hd?: BooleanNumber }> = {};
-  for (const [index, height] of sheet.rowHeights) rowData[index] = { h: pointsToPixels(height) };
-  for (const index of sheet.hiddenRows) rowData[index] = { ...(rowData[index] ?? {}), hd: BooleanNumber.TRUE };
+  for (const [index, height] of sheet.rowHeights) {
+    rowData[index] = { h: pointsToPixels(height) };
+    usedRows = Math.max(usedRows, index);
+  }
+  for (const index of sheet.hiddenRows) {
+    rowData[index] = { ...(rowData[index] ?? {}), hd: BooleanNumber.TRUE };
+    usedRows = Math.max(usedRows, index);
+  }
 
   const columnData: Record<number, { w?: number; hd?: BooleanNumber }> = {};
-  for (const [index, width] of sheet.colWidths) columnData[index] = { w: charactersToPixels(width) };
-  for (const index of sheet.hiddenCols) columnData[index] = { ...(columnData[index] ?? {}), hd: BooleanNumber.TRUE };
+  for (const [index, width] of sheet.colWidths) {
+    columnData[index] = { w: charactersToPixels(width) };
+    usedColumns = Math.max(usedColumns, index);
+  }
+  for (const index of sheet.hiddenCols) {
+    columnData[index] = { ...(columnData[index] ?? {}), hd: BooleanNumber.TRUE };
+    usedColumns = Math.max(usedColumns, index);
+  }
 
   const worksheet: Partial<IWorksheetData> = {
     id: sheet.id,
     name: sheet.name,
-    tabColor: sheet.tabColor ?? '',
+    tabColor: argbToHex(sheet.tabColor) ?? '',
     hidden: sheet.visibility === 'visible' ? 0 : sheet.visibility === 'hidden' ? 1 : 2,
     freeze: {
       xSplit: sheet.panes.frozenCols,
@@ -663,14 +720,22 @@ function carryUnshown(
         (before.fill.pattern !== undefined && before.fill.pattern !== 'solid')
       ) {
         result.fill = cloneStyle({ fill: before.fill }).fill!;
-      } else if (before.fill.fgTheme !== undefined) {
-        result.fill.fgTheme = { ...before.fill.fgTheme };
+      } else {
+        if (before.fill.fgTheme !== undefined && sameColor(shownColor, before.fill.fgColor)) {
+          result.fill.fgTheme = { ...before.fill.fgTheme };
+        }
+        if (before.fill.bgColor !== undefined) {
+          result.fill.bgColor = before.fill.bgColor;
+        }
+        if (before.fill.bgTheme !== undefined) {
+          result.fill.bgTheme = { ...before.fill.bgTheme };
+        }
       }
     }
   }
 
   if (result.border !== undefined && before.border !== undefined) {
-    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    for (const side of ['top', 'right', 'bottom', 'left', 'diagonal'] as const) {
       const edge = result.border[side];
       const was = before.border[side];
       if (
@@ -683,7 +748,60 @@ function carryUnshown(
       }
     }
   }
+
+  if (before.alignment !== undefined) {
+    const alignment = result.alignment !== undefined ? { ...result.alignment } : {};
+    if (before.alignment.indent !== undefined && alignment.indent === undefined) {
+      alignment.indent = before.alignment.indent;
+    }
+    if (before.alignment.readingOrder !== undefined && alignment.readingOrder === undefined) {
+      alignment.readingOrder = before.alignment.readingOrder;
+    }
+    if (
+      before.alignment.textRotation !== undefined &&
+      before.alignment.textRotation > 90 &&
+      before.alignment.textRotation <= 180 &&
+      alignment.textRotation === undefined
+    ) {
+      alignment.textRotation = before.alignment.textRotation;
+    }
+    if (
+      before.alignment.horizontal !== undefined &&
+      alignmentToUniver(before.alignment.horizontal) === undefined &&
+      alignment.horizontal === undefined
+    ) {
+      alignment.horizontal = before.alignment.horizontal;
+    }
+    if (
+      before.alignment.vertical !== undefined &&
+      verticalToUniver(before.alignment.vertical) === undefined &&
+      alignment.vertical === undefined
+    ) {
+      alignment.vertical = before.alignment.vertical;
+    }
+    if (Object.keys(alignment).length > 0) result.alignment = alignment;
+  }
+
+  if (before.protection !== undefined && result.protection === undefined) {
+    result.protection = { ...before.protection };
+  }
+
   return result;
+}
+
+/**
+ * Reconstructs the Univer style record `toUniverCell` originally handed to the
+ * grid for `previousCell`, including any cell-level number format `z`.
+ */
+function expectedUniverStyle(
+  previousModel: WorkbookModel,
+  previousCell: CellModel,
+): IStyleData | undefined {
+  const base = toUniverStyle(resolveStyle(previousModel, previousCell.s));
+  if (previousCell.z !== undefined && previousCell.z !== '') {
+    return { ...(base ?? {}), n: { pattern: previousCell.z } };
+  }
+  return base;
 }
 
 /**
@@ -704,9 +822,7 @@ function unmovedByContent(
   gridStyle: IStyleData | undefined,
 ): boolean {
   if (previousModel === undefined) return false;
-  return (
-    univerStyleKey(toUniverStyle(resolveStyle(previousModel, previousCell.s))) === univerStyleKey(gridStyle)
-  );
+  return univerStyleKey(expectedUniverStyle(previousModel, previousCell)) === univerStyleKey(gridStyle);
 }
 
 /**
@@ -779,19 +895,54 @@ function applySpills(sheet: SheetModel, source: SpillSource, previousSheet: Shee
   const flagged = (row: number, col: number): boolean => source.getCell(row, col)?.isInArrayFormulaRange === true;
   const covered = new Set<string>();
 
-  for (const [key, cell] of [...sheet.cells]) {
+  // Process anchors in reading order (top-to-bottom, left-to-right) so an
+  // earlier spill above/right (e.g. B1:B3) claims its cells before a staggered
+  // neighbour (e.g. A2) expands horizontally into them.
+  const anchors: { key: string; cell: CellModel; at: { row: number; col: number } }[] = [];
+  for (const [key, cell] of sheet.cells) {
     if (cell.f === undefined) continue;
     const at = parseCellKey(key);
     if (at === undefined || !flagged(at.row, at.col)) continue;
+    anchors.push({ key, cell, at });
+  }
+  anchors.sort((left, right) => left.at.row - right.at.row || left.at.col - right.at.col);
 
+  const canClaim = (row: number, col: number): boolean => {
+    const candidateKey = toCellKey({ row, col });
+    return !covered.has(candidateKey) && flagged(row, col) && !hasFormula(sheet, { row, col });
+  };
+
+  for (const { key, cell, at } of anchors) {
     let rows = 1;
-    while (flagged(at.row + rows, at.col) && !hasFormula(sheet, { row: at.row + rows, col: at.col })) rows += 1;
+    while (canClaim(at.row + rows, at.col)) rows += 1;
     let cols = 1;
-    while (flagged(at.row, at.col + cols) && !hasFormula(sheet, { row: at.row, col: at.col + cols })) cols += 1;
+    while (true) {
+      let columnAvailable = true;
+      for (let offset = 0; offset < rows; offset += 1) {
+        if (!canClaim(at.row + offset, at.col + cols)) {
+          columnAvailable = false;
+          break;
+        }
+      }
+      if (!columnAvailable) break;
+      cols += 1;
+    }
 
     const extent = { start: at, end: { row: at.row + rows - 1, col: at.col + cols - 1 } };
+    const anchorShown = source.getCell(at.row, at.col);
     const anchor: CellModel = { ...cell, D: true, F: formatRangeA1(extent) };
-    if (typeof anchor.v === 'string' && isErrorValue(anchor.v)) anchor.t = 'e';
+    if (anchorShown !== null && anchorShown !== undefined && anchorShown.v !== undefined && anchorShown.v !== null) {
+      if (
+        anchorShown.v !== anchor.v ||
+        anchor.t === 'z' ||
+        (typeof anchorShown.v === 'string' && isErrorValue(anchorShown.v))
+      ) {
+        anchor.v = anchorShown.v;
+        anchor.t = valueTypeOf(anchorShown.v, anchorShown.t);
+      }
+    } else if (typeof anchor.v === 'string' && isErrorValue(anchor.v)) {
+      anchor.t = 'e';
+    }
     sheet.cells.set(key, anchor);
     covered.add(key);
 
@@ -806,7 +957,7 @@ function applySpills(sheet: SheetModel, source: SpillSource, previousSheet: Shee
         const spilled: CellModel =
           value === undefined
             ? { t: 'z' }
-            : { t: typeof value === 'string' && isErrorValue(value) ? 'e' : valueTypeOf(value, shown?.t), v: value };
+            : { t: valueTypeOf(value, shown?.t), v: value };
         // Style 0 is the table's empty record: carrying it states nothing.
         if (existing?.s !== undefined && existing.s !== 0) spilled.s = existing.s;
         if (existing?.z !== undefined) spilled.z = existing.z;
@@ -861,19 +1012,33 @@ export function fromUniverWorkbook(
 ): WorkbookModel {
   const previous = options.previous;
   const styleTable = createStyleTable();
+  if (previous !== undefined) {
+    for (const [name, parts] of previous.styles.preservedElements) {
+      styleTable.preservedElements.set(name, [...parts]);
+    }
+  }
   const sheets: SheetModel[] = [];
+  const reservedNames = new Set<string>();
+  for (const sheetId of snapshot.sheetOrder) {
+    const candidate = snapshot.sheets[sheetId]?.name;
+    if (candidate !== undefined && isValidSheetName(candidate)) reservedNames.add(candidate.toLowerCase());
+  }
+  const assignedNames = new Set<string>();
 
   for (const sheetId of snapshot.sheetOrder) {
     const source = snapshot.sheets[sheetId];
     if (source === undefined) continue;
     const previousSheet = previous?.sheets.find((sheet) => sheet.id === sheetId);
-    const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet, previous);
+    const sheet = sheetFromUniver(source, snapshot, styleTable, previousSheet, previous, reservedNames, assignedNames);
     const spills = options.spillSources?.get(sheetId);
     if (spills !== undefined) applySpills(sheet, spills, previousSheet);
     sheets.push(sheet);
   }
 
-  const shownIndex = options.activeSheetId === undefined ? -1 : snapshot.sheetOrder.indexOf(options.activeSheetId);
+  const shownIndex =
+    options.activeSheetId === undefined
+      ? -1
+      : sheets.findIndex((sheet) => sheet.id === options.activeSheetId);
   const activeIndex = shownIndex >= 0 ? shownIndex : previous === undefined ? 0 : Math.max(0, previous.activeSheet);
   return {
     id: snapshot.id,
@@ -881,8 +1046,8 @@ export function fromUniverWorkbook(
     styles: styleTable,
     dateSystem: snapshot.dateSystem === DateSystem.Date1904 ? '1904' : '1900',
     activeSheet: Math.min(activeIndex, Math.max(0, sheets.length - 1)),
-    definedNames: previous?.definedNames ?? [],
-    props: previous?.props ?? {},
+    definedNames: (previous?.definedNames ?? []).map((entry) => ({ ...entry })),
+    props: previous?.props === undefined ? {} : { ...previous.props },
     // The theme's colours: the grid shows only resolved values, and a themed colour
     // that outlives an edit needs the palette it was resolved against.
     ...(previous?.themePalette === undefined ? {} : { themePalette: [...previous.themePalette] }),
@@ -893,7 +1058,9 @@ export function fromUniverWorkbook(
     ...(previous?.preservedContentTypes === undefined
       ? {}
       : { preservedContentTypes: previous.preservedContentTypes }),
-    preservedWorkbookElements: new Map(previous?.preservedWorkbookElements ?? []),
+    preservedWorkbookElements: new Map(
+      [...(previous?.preservedWorkbookElements ?? [])].map(([name, parts]) => [name, [...parts]]),
+    ),
     // The root's namespace declarations: the grid shows nothing of them, and a
     // preserved attribute that uses one of their prefixes would be invalid
     // without them.
@@ -902,7 +1069,7 @@ export function fromUniverWorkbook(
       : { preservedWorkbookNamespaces: { ...previous.preservedWorkbookNamespaces } }),
     ...(previous?.preservedWorkbookRelationships === undefined
       ? {}
-      : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships }),
+      : { preservedWorkbookRelationships: previous.preservedWorkbookRelationships.map((entry) => ({ ...entry })) }),
     // Links to other workbooks live in formulas the grid keeps as text: the link
     // list and its cached values are the model's, not the snapshot's.
     ...(previous?.externalLinks === undefined
@@ -911,6 +1078,31 @@ export function fromUniverWorkbook(
     // Saved imports are definitions the grid knows nothing about.
     ...(previous?.queries === undefined ? {} : { queries: previous.queries.map((query) => cloneQuery(query)) }),
   };
+}
+
+/**
+ * Picks a valid, unique worksheet name when a snapshot sheet carries none or a
+ * duplicate name.
+ */
+function pickSheetName(
+  candidate: string | undefined,
+  reservedNames: Set<string>,
+  assignedNames: Set<string>,
+): string {
+  if (candidate !== undefined && isValidSheetName(candidate)) {
+    const key = candidate.toLowerCase();
+    if (!assignedNames.has(key)) {
+      assignedNames.add(key);
+      return candidate;
+    }
+  }
+  let index = 1;
+  while (reservedNames.has(`sheet${index}`) || assignedNames.has(`sheet${index}`)) index += 1;
+  const fallback = `Sheet${index}`;
+  const key = fallback.toLowerCase();
+  reservedNames.add(key);
+  assignedNames.add(key);
+  return fallback;
 }
 
 /**
@@ -928,10 +1120,12 @@ function sheetFromUniver(
   styleTable: ReturnType<typeof createStyleTable>,
   previousSheet: SheetModel | undefined,
   previousModel: WorkbookModel | undefined,
+  reservedNames: Set<string>,
+  assignedNames: Set<string>,
 ): SheetModel {
   const sheet: SheetModel = {
     id: source.id ?? `sheet-${sheetsFallbackCounter()}`,
-    name: isValidSheetName(source.name ?? '') ? source.name! : 'Sheet',
+    name: pickSheetName(source.name, reservedNames, assignedNames),
     visibility: source.hidden === 1 ? 'hidden' : source.hidden === 2 ? 'veryHidden' : 'visible',
     cells: new Map(),
     merges: (source.mergeData ?? []).map(fromUniverRange),
@@ -971,7 +1165,15 @@ function sheetFromUniver(
     defaultColWidth: pixelsToCharacters(source.defaultColumnWidth ?? charactersToPixels(8.43)),
     defaultRowHeight: pixelsToPoints(source.defaultRowHeight ?? pointsToPixels(15)),
   };
-  if (source.tabColor !== undefined && source.tabColor !== '') sheet.tabColor = source.tabColor;
+  if (source.tabColor !== undefined && source.tabColor !== '') {
+    const previousTabColor = previousSheet?.tabColor;
+    if (previousTabColor !== undefined && argbToHex(previousTabColor) === argbToHex(source.tabColor)) {
+      sheet.tabColor = previousTabColor;
+    } else {
+      const converted = hexToArgb(source.tabColor);
+      if (converted !== undefined) sheet.tabColor = converted;
+    }
+  }
 
   // Settings the grid has no switch for are kept from the model rather than
   // dropped. Univer shows the gridlines, the zoom, and the direction — the three
@@ -979,6 +1181,22 @@ function sheetFromUniver(
   // the file said. The rule is the one already used for the outline levels: what
   // a view cannot show, it must not be able to erase.
   copyUnshown(previousSheet, sheet);
+  if (previousModel !== undefined) {
+    if (previousSheet?.colStyles !== undefined && previousSheet.colStyles.size > 0) {
+      const remapped = new Map<number, number>();
+      for (const [col, styleIndex] of previousSheet.colStyles) {
+        remapped.set(col, internStyle(styleTable, resolveStyle(previousModel, styleIndex)));
+      }
+      sheet.colStyles = remapped;
+    }
+    if (previousSheet?.rowStyles !== undefined && previousSheet.rowStyles.size > 0) {
+      const remapped = new Map<number, number>();
+      for (const [row, styleIndex] of previousSheet.rowStyles) {
+        remapped.set(row, internStyle(styleTable, resolveStyle(previousModel, styleIndex)));
+      }
+      sheet.rowStyles = remapped;
+    }
+  }
 
   // View settings, read back through the rule above: the snapshot states all
   // three, so a value that did not move is kept as the model stated it (or left
@@ -1013,30 +1231,36 @@ function sheetFromUniver(
     for (const [columnIndex, rawCell] of Object.entries(row)) {
       if (rawCell === null || rawCell === undefined) continue;
       const key = toCellKey({ row: Number(rowIndex), col: Number(columnIndex) });
-      const styleOfCell = carryUnshown(
-        fromUniverStyle(rawCell.s, snapshot.styles),
-        previousSheet?.cells.get(key),
-        previousModel,
-      );
-      const styleIndex = styleOfCell === undefined ? undefined : internStyle(styleTable, styleOfCell);
       const previousCell = previousSheet?.cells.get(key);
       // The grid hands back, for a cell nobody formatted, the very object it was
       // given: comparing the two by reference answers the question for nothing.
       // Everything else — resolving the model's own style and comparing it by
       // content — is left for the times that answer is no.
+      const hasCellFormat = previousCell?.z !== undefined && previousCell.z !== '';
       const sentStyle = previousCell?.s === undefined ? undefined : snapshot.styles[styleId(previousCell.s)];
       const gridStyle = univerStyleFrom(rawCell, snapshot.styles);
       const styleUnmoved =
         previousCell !== undefined &&
-        (gridStyle === sentStyle || unmovedByContent(previousModel, previousCell, gridStyle));
-      // The model's own record is interned into the table being built rather than
-      // pointed at by its old index: the table is rebuilt on every read, and an
-      // index from the previous one means nothing here.
-      const keptStyle =
-        styleUnmoved && previousCell !== undefined && previousModel !== undefined
-          ? internStyle(styleTable, resolveStyle(previousModel, previousCell.s))
-          : undefined;
-      const cell = cellFromUniver(key, rawCell, styleIndex, previousCell, keptStyle);
+        ((!hasCellFormat && gridStyle === sentStyle) || unmovedByContent(previousModel, previousCell, gridStyle));
+      // Only intern once we know whether the style moved, so unchanged styles do
+      // not leave orphan entries in `styleTable.cellXfs` and unstyled cells do
+      // not acquire `s: 0`.
+      let style: number | undefined;
+      let styleOfCell: CellStyleModel | undefined;
+      if (styleUnmoved) {
+        style =
+          previousCell.s === undefined || previousModel === undefined
+            ? undefined
+            : internStyle(styleTable, resolveStyle(previousModel, previousCell.s));
+      } else {
+        styleOfCell = carryUnshown(
+          fromUniverStyle(rawCell.s, snapshot.styles),
+          previousCell,
+          previousModel,
+        );
+        style = styleOfCell === undefined ? undefined : internStyle(styleTable, styleOfCell);
+      }
+      const cell = cellFromUniver(rawCell, style, previousCell, styleUnmoved, styleOfCell?.numFmt);
       sheet.cells.set(key, cell);
     }
   }
@@ -1094,31 +1318,36 @@ function fallbackSheet(): SheetModel {
 /**
  * Builds one model cell from its Univer record.
  *
- * @param key A1 key of the cell.
  * @param source Univer cell.
- * @param styleIndex Interned style index, when the cell is styled.
+ * @param style Interned style index, when the cell is styled.
  * @param previous Same cell in the previously loaded model, when any.
+ * @param styleUnmoved Whether the grid left the cell's formatting unchanged.
+ * @param shownNumFmt Number format rebuilt from the grid when the style moved.
  * @returns The model cell.
  */
 function cellFromUniver(
-  key: string,
   source: ICellData,
-  styleIndex: number | undefined,
+  style: number | undefined,
   previous: CellModel | undefined,
-  keptStyle: number | undefined,
+  styleUnmoved: boolean,
+  shownNumFmt: string | undefined,
 ): CellModel {
   const formula = formulaFromUniver(source.f);
   const value = source.v ?? undefined;
-  // The grid hands back, for a style nobody touched, the style it was given —
-  // rebuilt from what it could show. Adopting it would flatten everything it
-  // cannot show: a pattern, a background colour, an indent. The model's own
-  // record is kept instead, which is the rule already used for the properties the
-  // grid has no control for at all.
-  const style = keptStyle ?? styleIndex;
+  const keepCellFormat =
+    previous?.z !== undefined && (styleUnmoved || shownNumFmt === previous.z);
 
   if (previous !== undefined && previous.v === value && previous.f === formula) {
     // The grid only reports what it changed; everything else keeps its record.
-    return style === previous.s ? previous : { ...previous, ...(style === undefined ? {} : { s: style }) };
+    if (style === previous.s && (previous.z === undefined || keepCellFormat)) {
+      return previous.l === undefined ? previous : { ...previous, l: { ...previous.l } };
+    }
+    const copy: CellModel = { ...previous };
+    if (previous.l !== undefined) copy.l = { ...previous.l };
+    if (style === undefined) delete copy.s;
+    else copy.s = style;
+    if (!keepCellFormat) delete copy.z;
+    return copy;
   }
 
   const type = valueTypeOf(value, source.t);
@@ -1128,6 +1357,8 @@ function cellFromUniver(
   if (source.fd === BooleanNumber.TRUE) cell.D = true;
   if (source.ref != null && source.ref !== '') cell.F = source.ref;
   if (style !== undefined) cell.s = style;
+  if (keepCellFormat && previous?.z !== undefined) cell.z = previous.z;
+  if (previous?.l !== undefined) cell.l = { ...previous.l };
   return cell;
 }
 
@@ -1173,6 +1404,7 @@ function valueTypeOf(
   declared: CellValueType | null | undefined | void,
 ): CellType {
   if (value === undefined || value === null) return 'z';
+  if (typeof value === 'string' && isErrorValue(value)) return 'e';
   switch (declared) {
     case CellValueType.NUMBER:
       return 'n';

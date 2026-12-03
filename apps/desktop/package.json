@@ -23,19 +23,20 @@
     "package:linux": "node scripts/package.mjs linux"
   },
   "devDependencies": {
+    "@cellforge/engine": "workspace:*",
     "@cellforge/grid-ui": "workspace:*",
     "@cellforge/model": "workspace:*",
     "@cellforge/xlsx-io": "workspace:*",
-    "@types/node": "^22.20.0",
-    "@types/react": "^19.3.0",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^44.7.0",
-    "electron-builder": "^26.15.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4",
-    "typescript": "^6.0.3",
-    "vite": "^8.3.4"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
   }
 }

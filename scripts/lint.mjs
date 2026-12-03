@@ -33,15 +33,27 @@ check(builder.includes("target: 'portable'") || /target:\s*'portable'/.test(buil
 const html = readFileSync(path.join(root, 'apps/desktop/src/renderer/index.html'), 'utf8');
 check(html.includes('__CELLFORGE_CSP_CONNECT__'), 'CSP connect-src placeholder missing from index.html');
 check(!/connect-src[^"]*localhost/.test(html.replace('__CELLFORGE_CSP_CONNECT__', '')), 'prod HTML must not hard-code localhost in CSP');
+check(html.includes("object-src 'none'"), "CSP must include object-src 'none'");
+check(html.includes("base-uri 'none'"), "CSP must include base-uri 'none'");
+check(html.includes("form-action 'none'"), "CSP must include form-action 'none'");
 
 check(existsSync(path.join(root, 'tools/libreoffice/README.md')), 'LibreOffice harness README missing');
 check(existsSync(path.join(root, 'tools/excel/verify-roundtrip.ps1')), 'Excel COM script missing');
 check(existsSync(path.join(root, 'apps/desktop/scripts/package.mjs')), 'package.mjs missing');
+check(existsSync(path.join(root, 'apps/desktop/scripts/bundle-preload.mjs')), 'bundle-preload.mjs missing');
+
+const tsconfig = JSON.parse(readFileSync(path.join(root, 'tsconfig.base.json'), 'utf8'));
+check(tsconfig.compilerOptions?.noUnusedLocals === true, 'tsconfig.base.json must enable noUnusedLocals');
+check(tsconfig.compilerOptions?.noUnusedParameters === true, 'tsconfig.base.json must enable noUnusedParameters');
 
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-for (const script of ['package:win', 'package:mac', 'package:linux', 'typecheck', 'test']) {
+for (const script of ['package:win', 'package:mac', 'package:linux', 'typecheck', 'test', 'verify:xlsx']) {
   check(typeof pkg.scripts?.[script] === 'string', `root script "${script}" missing`);
 }
+check(
+  pkg.scripts?.['verify:xlsx'] === 'vitest run tools/xlsx-verify/test',
+  'verify:xlsx must run the entire tools/xlsx-verify/test suite',
+);
 
 if (problems.length > 0) {
   console.error('cellforge lint failed:');

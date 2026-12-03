@@ -24,6 +24,7 @@ import {
   addQuery,
   createExternalLink,
   createQuery,
+  internStyle,
   setExternalCell,
   createImage,
   createShape,
@@ -62,6 +63,8 @@ const SHEET_FIELDS = [
   'hiddenRows',
   'rowLevels',
   'colLevels',
+  'colStyles',
+  'rowStyles',
   'preservedElements',
   'preservedSheetNamespaces',
   'preservedRelationships',
@@ -131,7 +134,9 @@ function completeWorkbook(): WorkbookModel {
   const workbook = createEmptyWorkbook({ firstSheetName: 'Une' });
   const first = workbook.sheets[0]!;
   setCellValue(first, 'A1', 'texte');
+  first.cells.get('A1')!.l = { target: 'https://example.com', tooltip: 'Lien' };
   setCellValue(first, 'B2', 42);
+  first.cells.get('B2')!.z = '#,##0.00';
   first.merges.push(parseRange('C1:D1')!);
   first.panes = { frozenRows: 1, frozenCols: 2 };
   first.colWidths.set(0, 12.5);
@@ -140,6 +145,9 @@ function completeWorkbook(): WorkbookModel {
   first.hiddenRows.add(4);
   first.rowLevels.set(5, 2);
   first.colLevels.set(6, 1);
+  const defaultStyleIndex = internStyle(workbook.styles, { font: { bold: true }, protection: { locked: false } });
+  first.colStyles = new Map([[2, defaultStyleIndex]]);
+  first.rowStyles = new Map([[4, defaultStyleIndex]]);
   first.preservedElements.set('sheetProtection', ['<sheetProtection sheet="1"/>']);
   first.preservedSheetNamespaces = {
     xdr: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
@@ -205,6 +213,7 @@ function completeWorkbook(): WorkbookModel {
 
   workbook.dateSystem = '1904';
   workbook.activeSheet = 1;
+  workbook.styles.preservedElements.set('dxfs', ['<dxfs count="1"><dxf><font><b/></font></dxf></dxfs>']);
   workbook.definedNames.push({ name: 'Zone', refersTo: "'Une'!$A$1:$B$2" });
   workbook.themePalette = ['FFFFFFFF', 'FF000000', 'FFE7E6E6', 'FF44546A', 'FF4472C4', 'FFED7D31', 'FFA5A5A5', 'FFFFC000', 'FF5B9BD5', 'FF70AD47', 'FF0563C1', 'FF954F72'];
   workbook.props = { creator: 'Quelqu’un', description: 'Une description' };
@@ -298,7 +307,17 @@ function render(value: unknown): string {
 function renderCells(model: WorkbookModel, sheet: SheetModel): string {
   return JSON.stringify(
     [...sheet.cells]
-      .map(([key, cell]) => [key, cell.t, cell.v ?? null, cell.f ?? null, styleKey(resolveStyle(model, cell.s))])
+      .map(([key, cell]) => [
+        key,
+        cell.t,
+        cell.v ?? null,
+        cell.f ?? null,
+        cell.F ?? null,
+        cell.D ?? null,
+        cell.z ?? null,
+        cell.l ?? null,
+        styleKey(resolveStyle(model, cell.s)),
+      ])
       .sort(),
   );
 }
@@ -316,6 +335,7 @@ describe('the fixture', () => {
     for (const field of WORKBOOK_FIELDS) {
       expect(workbook[field], `classeur.${field}`).not.toBeUndefined();
     }
+    expect(workbook.styles.preservedElements.size).toBeGreaterThan(0);
   });
 });
 
@@ -333,8 +353,26 @@ describe('every field through the grid', () => {
         expectSameSize(field, unit, first[field], second[field]);
         return;
       }
-      const rendered = field === 'cells' ? renderCells(back, second) : render(second[field]);
-      const expected = field === 'cells' ? renderCells(workbook, first) : render(first[field]);
+      const renderStyleMap = (model: WorkbookModel, map: Map<number, number> | undefined): string =>
+        map === undefined
+          ? 'absent'
+          : JSON.stringify(
+              [...map]
+                .sort(([left], [right]) => left - right)
+                .map(([index, styleIndex]) => [index, styleKey(resolveStyle(model, styleIndex))]),
+            );
+      const rendered =
+        field === 'cells'
+          ? renderCells(back, second)
+          : field === 'colStyles' || field === 'rowStyles'
+            ? renderStyleMap(back, second[field])
+            : render(second[field]);
+      const expected =
+        field === 'cells'
+          ? renderCells(workbook, first)
+          : field === 'colStyles' || field === 'rowStyles'
+            ? renderStyleMap(workbook, first[field])
+            : render(first[field]);
 
       expect(rendered).toBe(expected);
     });
@@ -351,11 +389,26 @@ describe('every field through the grid', () => {
       }
       if (field === 'styles') {
         expect(renderCells(back, back.sheets[0]!)).toBe(renderCells(workbook, workbook.sheets[0]!));
+        expect(render(back.styles.preservedElements)).toBe(render(workbook.styles.preservedElements));
+        expect(back.styles.preservedElements).not.toBe(workbook.styles.preservedElements);
+        expect(back.styles.preservedElements.get('dxfs')).not.toBe(workbook.styles.preservedElements.get('dxfs'));
         return;
       }
       expect(render(back[field])).toBe(render(workbook[field]));
     });
   }
+
+  it('defensively clones workbook metadata collections rather than sharing references', () => {
+    expect(back.definedNames).not.toBe(workbook.definedNames);
+    expect(back.definedNames[0]).not.toBe(workbook.definedNames[0]);
+    expect(back.props).not.toBe(workbook.props);
+    expect(back.preservedWorkbookElements).not.toBe(workbook.preservedWorkbookElements);
+    expect(back.preservedWorkbookElements.get('pivotCaches')).not.toBe(
+      workbook.preservedWorkbookElements.get('pivotCaches'),
+    );
+    expect(back.preservedWorkbookRelationships).not.toBe(workbook.preservedWorkbookRelationships);
+    expect(back.preservedWorkbookRelationships?.[0]).not.toBe(workbook.preservedWorkbookRelationships?.[0]);
+  });
 
   it('keeps the sheets in order', () => {
     expect(back.sheets.map((sheet) => sheet.name)).toEqual(['Une', 'Deux']);

@@ -74,8 +74,12 @@ function isFile(where) {
  * @returns The archive's path, or the executable's when there is none.
  */
 function archiveFor(executable) {
-  const archive = path.join(path.dirname(executable), '..', 'Resources', 'app.asar');
-  return isFile(archive) ? path.resolve(archive) : executable;
+  const archiveCandidates = [
+    path.join(path.dirname(executable), '..', 'Resources', 'app.asar'),
+    path.join(path.dirname(executable), 'resources', 'app.asar'),
+  ];
+  const archive = archiveCandidates.find(isFile);
+  return archive !== undefined ? path.resolve(archive) : executable;
 }
 
 /**
@@ -95,7 +99,7 @@ function newestUnder(directory) {
   for (const entry of entries) {
     const where = path.join(directory, entry.name);
     if (entry.isDirectory()) newest = Math.max(newest, newestUnder(where));
-    else if (/\.(ts|tsx|css|html|json)$/.test(entry.name)) newest = Math.max(newest, statSync(where).mtimeMs);
+    else if (/\.(ts|tsx|cts|mjs|css|html|json)$/.test(entry.name)) newest = Math.max(newest, statSync(where).mtimeMs);
   }
   return newest;
 }

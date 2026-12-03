@@ -47,12 +47,14 @@ async function journals(): Promise<string[]> {
 }
 
 describe('recovery journal', () => {
-  it('reads back what it wrote, byte for byte', async () => {
+  it('reads back what it wrote, byte for byte, as a plain Uint8Array', async () => {
     await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('contenu') });
 
     const recovered = await readRecovery(directory);
 
     expect(recovered?.entry.name).toBe('Budget.xlsx');
+    expect(recovered?.bytes).toBeInstanceOf(Uint8Array);
+    expect(Buffer.isBuffer(recovered?.bytes)).toBe(false);
     expect(new TextDecoder().decode(recovered!.bytes)).toBe('contenu');
   });
 
@@ -171,17 +173,74 @@ describe('recovery journal', () => {
     expect(await readFile(outside, 'utf8')).toBe('garder');
     expect(await readRecovery(directory)).toBeUndefined();
   });
+
+  it('collects orphan recovery-*.xlsx files left by prior crashes on the next write', async () => {
+    await writeFile(path.join(directory, 'recovery-orphan1.xlsx'), 'old-1');
+    await writeFile(path.join(directory, 'recovery-orphan2.xlsx'), 'old-2');
+    // Unrelated files in the directory are left untouched.
+    await writeFile(path.join(directory, 'keep-me.txt'), 'keep');
+
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('fresh') });
+
+    const active = await journals();
+    expect(active).toHaveLength(1);
+    expect(active[0]).not.toBe('recovery-orphan1.xlsx');
+    expect(active[0]).not.toBe('recovery-orphan2.xlsx');
+    expect(await readFile(path.join(directory, 'keep-me.txt'), 'utf8')).toBe('keep');
+    const recovered = await readRecovery(directory);
+    expect(new TextDecoder().decode(recovered!.bytes)).toBe('fresh');
+  });
+
+  it('serializes concurrent writeRecovery and clearRecovery without resurrecting the journal', async () => {
+    // Simulates an in-flight autosave racing with a user save + discardRecovery:
+    // clearRecovery must run after writeRecovery finishes and leave nothing behind.
+    const payload = new Uint8Array(256 * 1024).fill(0x41);
+    await Promise.all([
+      writeRecovery(directory, { name: 'Budget.xlsx', bytes: payload }),
+      clearRecovery(directory),
+    ]);
+
+    expect(await readRecovery(directory)).toBeUndefined();
+    expect(await journals()).toEqual([]);
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('serializes concurrent writeRecovery calls and leaves exactly one journal', async () => {
+    await Promise.all([
+      writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('one') }),
+      writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('two') }),
+      writeRecovery(directory, { name: 'Budget.xlsx', bytes: bytes('three') }),
+    ]);
+
+    expect(await journals()).toHaveLength(1);
+    const recovered = await readRecovery(directory);
+    expect(new TextDecoder().decode(recovered!.bytes)).toBe('three');
+  });
+
+  it('returns undefined when the journal exceeds the byte limit', async () => {
+    await writeRecovery(directory, { name: 'Budget.xlsx', bytes: new Uint8Array(128).fill(0x42) });
+
+    expect(await readRecovery(directory, 64)).toBeUndefined();
+    expect((await readRecovery(directory, 128))?.bytes.byteLength).toBe(128);
+  });
 });
 
 describe('confinedRecoveryPath', () => {
-  it('accepts a plain basename and rejects traversal segments', () => {
+  it('accepts a plain basename and rejects traversal segments, separators, NUL, and the root itself', () => {
     expect(isRecoveryFileName('recovery-abc.xlsx')).toBe(true);
     expect(isRecoveryFileName('../secret.xlsx')).toBe(false);
     expect(isRecoveryFileName('sous/dossier.xlsx')).toBe(false);
+    expect(isRecoveryFileName('sous\\dossier.xlsx')).toBe(false);
+    expect(isRecoveryFileName('.')).toBe(false);
+    expect(isRecoveryFileName('..')).toBe(false);
+    expect(isRecoveryFileName('recovery\0.xlsx')).toBe(false);
     expect(isRecoveryFileName('')).toBe(false);
 
     const root = path.resolve('/tmp/cellforge-recovery');
     expect(confinedRecoveryPath(root, 'recovery-abc.xlsx')).toBe(path.join(root, 'recovery-abc.xlsx'));
     expect(confinedRecoveryPath(root, '../secret.xlsx')).toBeUndefined();
+    expect(confinedRecoveryPath(root, '.')).toBeUndefined();
+    expect(confinedRecoveryPath(root, '..')).toBeUndefined();
+    expect(confinedRecoveryPath(root, '')).toBeUndefined();
   });
 });

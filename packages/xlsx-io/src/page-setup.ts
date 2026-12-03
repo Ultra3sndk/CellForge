@@ -38,7 +38,21 @@ export interface SheetPrFlags {
  * @returns The attributes, in document order, entities decoded.
  */
 function attributesOf(element: string): [string, string][] {
-  const end = element.indexOf('>');
+  let end = -1;
+  let quote = '';
+  for (let i = 0; i < element.length; i += 1) {
+    const ch = element[i]!;
+    if (quote !== '') {
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      end = i;
+      break;
+    }
+  }
   const opening = end < 0 ? element : element.slice(0, end);
   const result: [string, string][] = [];
   const pattern = /([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
@@ -217,8 +231,9 @@ function parseHeaderFooterElement(element: string): PageSetupModel | undefined {
   for (const name of HEADER_FOOTER_TEXTS) {
     for (const child of childElements(body, name)) {
       rest = rest.replace(child, '');
-      // Some writers state every text, the empty ones as `<evenHeader />`: nothing to keep.
-      if (new RegExp(`^<${name}\\s*/>$`).test(child.trim())) continue;
+      // Some writers state every text, the empty ones as `<evenHeader />` or `<x:evenHeader/>`: nothing to keep.
+      if (new RegExp(`^<(?:\\w+:)?${name}\\s*/>$`).test(child.trim())) continue;
+      if (model[name] !== undefined) return undefined;
       const text = findElement(child, name);
       if (text === undefined) return undefined;
       model[name] = decodeText(text.body);
@@ -228,18 +243,43 @@ function parseHeaderFooterElement(element: string): PageSetupModel | undefined {
   return { headerFooter: model };
 }
 
+/** Attributes modelled on `<rowBreaks>` / `<colBreaks>` containers. */
+const ALLOWED_BREAKS_CONTAINER_ATTRS = new Set(['count', 'manualBreakCount']);
+
+/** Attributes modelled on `<brk>` elements. */
+const ALLOWED_BRK_ATTRS = new Set(['id', 'min', 'max', 'man', 'pt']);
+
 /**
  * Reads `rowBreaks` or `colBreaks`.
  *
  * @param element The element.
+ * @param tagName Local element name (`rowBreaks` or `colBreaks`).
  * @param max The `max` Excel writes for this axis; a break with another extent is not modelled.
  * @param idLimit Largest break position the axis has.
  * @returns The break positions, or `undefined` when a break is not a plain manual one.
  */
-function parseBreaks(element: string, max: number, idLimit: number): number[] | undefined {
-  const body = findElement(element, element.includes('rowBreaks') ? 'rowBreaks' : 'colBreaks')?.body ?? '';
+function parseBreaks(
+  element: string,
+  tagName: 'rowBreaks' | 'colBreaks',
+  max: number,
+  idLimit: number,
+): number[] | undefined {
+  for (const [name, value] of attributesOf(element)) {
+    if (!ALLOWED_BREAKS_CONTAINER_ATTRS.has(name)) return undefined;
+    if (integerOf(value) === undefined) return undefined;
+  }
+  const container = findElement(element, tagName);
+  if (container === undefined) return undefined;
+  const body = container.body;
+  let rest = body;
   const breaks: number[] = [];
   for (const brk of childElements(body, 'brk')) {
+    rest = rest.replace(brk, '');
+    for (const [name] of attributesOf(brk)) {
+      if (!ALLOWED_BRK_ATTRS.has(name)) return undefined;
+    }
+    const brkElement = findElement(brk, 'brk');
+    if (brkElement === undefined || brkElement.body.trim() !== '') return undefined;
     const id = integerOf(attributeOf(brk, 'id'));
     if (id === undefined || id < 1 || id > idLimit) return undefined;
     if (booleanOf(attributeOf(brk, 'man')) !== true) return undefined;
@@ -247,12 +287,14 @@ function parseBreaks(element: string, max: number, idLimit: number): number[] | 
     if (pt !== undefined && booleanOf(pt) !== false) return undefined;
     // Excel states the extent of the line, 16383 for a row break and 1048575 for a column
     // break; some writers state 16383 for both. Either way the break crosses the sheet.
-    const limit = integerOf(attributeOf(brk, 'max'));
-    if (attributeOf(brk, 'max') !== undefined && limit !== max && limit !== 0 && limit !== MAX_COLUMN_INDEX && limit !== MAX_ROW_INDEX) return undefined;
+    const limitAttr = attributeOf(brk, 'max');
+    const limit = integerOf(limitAttr);
+    if (limitAttr !== undefined && limit !== max && limit !== 0 && limit !== MAX_COLUMN_INDEX && limit !== MAX_ROW_INDEX) return undefined;
     const min = attributeOf(brk, 'min');
     if (min !== undefined && integerOf(min) !== 0) return undefined;
     breaks.push(id);
   }
+  if (rest.trim() !== '') return undefined;
   const ascending = [...new Set(breaks)].sort((a, b) => a - b);
   return ascending.length === breaks.length && ascending.every((value, index) => value === breaks[index]) ? ascending : undefined;
 }
@@ -294,12 +336,12 @@ export function liftPageSetup(sheet: SheetModel, flags: SheetPrFlags): void {
         result = parseHeaderFooterElement(fragment);
         break;
       case 'rowBreaks': {
-        const breaks = parseBreaks(fragment, MAX_COLUMN_INDEX, MAX_ROW_INDEX);
+        const breaks = parseBreaks(fragment, 'rowBreaks', MAX_COLUMN_INDEX, MAX_ROW_INDEX);
         result = breaks === undefined ? undefined : { rowBreaks: breaks };
         break;
       }
       case 'colBreaks': {
-        const breaks = parseBreaks(fragment, MAX_ROW_INDEX, MAX_COLUMN_INDEX);
+        const breaks = parseBreaks(fragment, 'colBreaks', MAX_ROW_INDEX, MAX_COLUMN_INDEX);
         result = breaks === undefined ? undefined : { colBreaks: breaks };
         break;
       }
@@ -342,7 +384,8 @@ export function splitPageSetUpPr(fragment: string): { fragment: string | undefin
   }
   const body = sheetPr.body.replace(child, '');
   if (body.trim() === '' && sheetPr.attributes.trim() === '') return { fragment: undefined, flags };
-  return { fragment: replaceElement(fragment, sheetPr, `<sheetPr${sheetPr.attributes}>${body}</sheetPr>`), flags };
+  const tagName = /^<((?:\w+:)?sheetPr)\b/.exec(fragment.slice(sheetPr.start))?.[1] ?? 'sheetPr';
+  return { fragment: replaceElement(fragment, sheetPr, `<${tagName}${sheetPr.attributes}>${body}</${tagName}>`), flags };
 }
 
 /**
@@ -401,13 +444,15 @@ export function pageSetupFragments(setup: PageSetupModel): Map<string, string[]>
     }
   }
 
-  const breaks = (name: 'rowBreaks' | 'colBreaks', list: number[] | undefined, max: number): void => {
+  const breaks = (name: 'rowBreaks' | 'colBreaks', list: number[] | undefined, max: number, idLimit: number): void => {
     if (list === undefined || list.length === 0) return;
-    const entries = list.map((id) => `<brk id="${id}" max="${max}" man="1"/>`).join('');
-    fragments.set(name, [`<${name} count="${list.length}" manualBreakCount="${list.length}">${entries}</${name}>`]);
+    const valid = [...new Set(list.filter((id) => Number.isInteger(id) && id >= 1 && id <= idLimit))].sort((a, b) => a - b);
+    if (valid.length === 0) return;
+    const entries = valid.map((id) => `<brk id="${id}" max="${max}" man="1"/>`).join('');
+    fragments.set(name, [`<${name} count="${valid.length}" manualBreakCount="${valid.length}">${entries}</${name}>`]);
   };
-  breaks('rowBreaks', setup.rowBreaks, MAX_COLUMN_INDEX);
-  breaks('colBreaks', setup.colBreaks, MAX_ROW_INDEX);
+  breaks('rowBreaks', setup.rowBreaks, MAX_COLUMN_INDEX, MAX_ROW_INDEX);
+  breaks('colBreaks', setup.colBreaks, MAX_ROW_INDEX, MAX_COLUMN_INDEX);
   return fragments;
 }
 
@@ -423,17 +468,26 @@ export function withPageSetUpPr(xml: string, setup: PageSetupModel): string {
   const attributes: string[] = [];
   if (setup.autoPageBreaks !== undefined) attributes.push(`autoPageBreaks="${setup.autoPageBreaks ? '1' : '0'}"`);
   if (setup.fitToPage !== undefined) attributes.push(`fitToPage="${setup.fitToPage ? '1' : '0'}"`);
-  const element = `<pageSetUpPr ${attributes.join(' ')}/>`;
 
   const sheetPr = findElement(xml, 'sheetPr');
   if (sheetPr !== undefined) {
+    const prefix = /^<((?:\w+:)?)sheetPr\b/.exec(xml.slice(sheetPr.start))?.[1] ?? '';
+    const element = `<${prefix}pageSetUpPr ${attributes.join(' ')}/>`;
     const existing = childElement(sheetPr.body, 'pageSetUpPr');
     // `pageSetUpPr` is the last child `CT_SheetPr` declares.
     const body = existing === undefined ? `${sheetPr.body}${element}` : sheetPr.body.replace(existing, element);
-    return replaceElement(xml, sheetPr, `<sheetPr${sheetPr.attributes}>${body}</sheetPr>`);
+    return replaceElement(xml, sheetPr, `<${prefix}sheetPr${sheetPr.attributes}>${body}</${prefix}sheetPr>`);
   }
-  const opening = /<(?:\w+:)?worksheet\b[^>]*>/.exec(xml);
+  const opening = /<((?:\w+:)?)worksheet\b([^>]*?)(\/?)>/.exec(xml);
   if (opening === null) return xml;
+  const prefix = opening[1] ?? '';
+  const attrs = opening[2] ?? '';
+  const selfClosing = opening[3] === '/';
+  const element = `<${prefix}pageSetUpPr ${attributes.join(' ')}/>`;
+  const sheetPrXml = `<${prefix}sheetPr>${element}</${prefix}sheetPr>`;
+  if (selfClosing) {
+    return `${xml.slice(0, opening.index)}<${prefix}worksheet${attrs}>${sheetPrXml}</${prefix}worksheet>${xml.slice(opening.index + opening[0].length)}`;
+  }
   const at = opening.index + opening[0].length;
-  return `${xml.slice(0, at)}<sheetPr>${element}</sheetPr>${xml.slice(at)}`;
+  return `${xml.slice(0, at)}${sheetPrXml}${xml.slice(at)}`;
 }

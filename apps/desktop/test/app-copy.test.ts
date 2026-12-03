@@ -60,6 +60,39 @@ describe('the report’s sentences', () => {
 describe('the window’s own notices', () => {
   it('are translated too', () => {
     expect(appCopyFor('fr').noFileAccess).not.toBe(appCopyFor('en').noFileAccess);
-    for (const locale of LOCALES) expect(appCopyFor(locale).noFileAccess.trim()).not.toBe('');
+    expect(appCopyFor('fr').macroWorkbookKept).not.toBe(appCopyFor('en').macroWorkbookKept);
+    for (const locale of LOCALES) {
+      expect(appCopyFor(locale).noFileAccess.trim()).not.toBe('');
+      expect(appCopyFor(locale).macroWorkbookKept.trim()).not.toBe('');
+    }
+  });
+
+  it('formats CSV import notices in both languages with singular and plural counts', () => {
+    const frSingle = appCopyFor('fr').csvImportedNotice('ventes.csv', 1);
+    const frMany = appCopyFor('fr').csvImportedNotice('ventes.csv', 12);
+    const enSingle = appCopyFor('en').csvImportedNotice('sales.csv', 1);
+    const enMany = appCopyFor('en').csvImportedNotice('sales.csv', 12);
+
+    expect(frSingle).toContain('ventes.csv');
+    expect(frSingle).toContain('1 cellule');
+    expect(frSingle).not.toContain('cellules');
+    expect(frMany).toContain('12 cellules');
+
+    expect(enSingle).toContain('sales.csv');
+    expect(enSingle).toContain('1 cell');
+    expect(enSingle).not.toContain('cells');
+    expect(enMany).toContain('12 cells');
+    expect(enMany).not.toContain('cellules');
+  });
+
+  it('formats Phase 5 notices in both languages', () => {
+    expect(appCopyFor('fr').pageSetupSavedNotice).not.toBe(appCopyFor('en').pageSetupSavedNotice);
+    expect(appCopyFor('fr').analysisAppliedNotice).not.toBe(appCopyFor('en').analysisAppliedNotice);
+    expect(appCopyFor('fr').pdfExportedNotice('rapport.pdf', 3)).toContain('3 pages');
+    expect(appCopyFor('en').pdfExportedNotice('report.pdf', 1)).toContain('1 page');
+    expect(appCopyFor('fr').queriesRefreshedNotice(2, 0)).toContain('2 requêtes');
+    expect(appCopyFor('en').queriesRefreshedNotice(1, 1)).toContain('1 failed');
+    expect(appCopyFor('fr').externalLinkRefreshedNotice('src.xlsx', 4)).toContain('4 cellules');
+    expect(appCopyFor('en').externalLinkRefreshedNotice('src.xlsx', 1)).toContain('1 cell');
   });
 });

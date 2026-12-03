@@ -19,6 +19,42 @@ import path from 'node:path';
  */
 let temporaryCounter = 0;
 
+/** Maximum rename retries when Windows antivirus or indexing holds a transient lock. */
+const RENAME_RETRIES = 4;
+
+/** Base delay in milliseconds between rename retries. */
+const RENAME_RETRY_BASE_MS = 25;
+
+/**
+ * Reports whether an error from `rename` is a transient lock error common on Windows.
+ *
+ * @param error Caught error.
+ * @returns `true` for `EBUSY` or `EPERM`.
+ */
+function isTransientRenameError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === 'EBUSY' || code === 'EPERM';
+}
+
+/**
+ * Renames `source` over `target`, retrying briefly on transient Windows locks.
+ *
+ * @param source Temporary file path.
+ * @param target Destination path.
+ */
+async function renameWithRetry(source: string, target: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error) {
+      if (attempt >= RENAME_RETRIES || !isTransientRenameError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_BASE_MS * (attempt + 1)));
+    }
+  }
+}
+
 /**
  * Writes bytes so that the target is either the old file or the complete new one.
  *
@@ -41,26 +77,39 @@ export async function writeFileAtomic(target: string, bytes: Uint8Array): Promis
     await handle.writeFile(bytes);
     // Without this, a power loss can leave a renamed but empty file.
     await handle.sync();
-  } finally {
-    await handle.close();
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
 
   try {
-    await rename(temporary, target);
+    await handle.close();
+    await renameWithRetry(temporary, target);
   } catch (error) {
-    await rm(temporary, { force: true });
+    await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
 }
 
 /**
- * Reads a file as bytes.
+ * Reads a file as bytes, optionally enforcing a byte ceiling before loading it into memory.
  *
  * @param target Absolute path to read.
- * @returns The file content.
+ * @param maxBytes Optional maximum file size in bytes.
+ * @returns The file content as a plain `Uint8Array`.
  */
-export async function readFileBytes(target: string): Promise<Uint8Array> {
+export async function readFileBytes(target: string, maxBytes?: number): Promise<Uint8Array> {
+  if (maxBytes !== undefined) {
+    const info = await stat(target);
+    if (info.size > maxBytes) {
+      throw new Error(`File rejected: ${String(info.size)} bytes exceeds the ${String(maxBytes)} byte limit`);
+    }
+  }
   const buffer = await readFile(target);
+  if (maxBytes !== undefined && buffer.byteLength > maxBytes) {
+    throw new Error(`File rejected: ${String(buffer.byteLength)} bytes exceeds the ${String(maxBytes)} byte limit`);
+  }
   return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 }
 
@@ -83,29 +132,42 @@ export async function isReadableFile(target: string): Promise<boolean> {
 const BYTE_ORDER_MARK = '\uFEFF';
 
 /**
- * Reads a text file, working out its encoding.
+ * Decodes text bytes, honouring UTF-16 BOMs first, then strict UTF-8, then Windows-1252.
  *
- * Excel writes CSV as UTF-8 with a mark when it can and as the local ANSI code
- * page when it cannot, so a strict UTF-8 decode is tried first and the Western
- * European code page is the fallback. Guessing wrong would turn accents into
- * mojibake, which is why the strict attempt comes first.
- *
- * The mark itself is removed by the decoder, which is the point of asking for a
- * decoder rather than reading the bytes by hand: an earlier version stripped it
- * afterwards, which never did anything, and a test now pins the behaviour that
- * line was pretending to provide.
- *
- * @param target Absolute path to read.
- * @returns The file content, without its byte-order mark.
- * @throws Error when the file cannot be read.
+ * @param bytes Raw bytes of the file.
+ * @returns Decoded text without its leading byte-order mark.
  */
-export async function readTextFile(target: string): Promise<string> {
-  const bytes = await readFileBytes(target);
+function decodeTextBytes(bytes: Uint8Array): string {
+  if (bytes.byteLength >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder('utf-16le').decode(bytes);
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder('utf-16be').decode(bytes);
+    }
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return new TextDecoder('windows-1252').decode(bytes);
   }
+}
+
+/**
+ * Reads a text file, working out its encoding.
+ *
+ * Excel writes CSV/TSV as UTF-16LE ("Unicode Text"), UTF-8 with a mark when it
+ * can, or as the local ANSI code page when it cannot, so UTF-16 BOMs are checked
+ * first, then a strict UTF-8 decode, then Windows-1252 as the fallback.
+ *
+ * @param target Absolute path to read.
+ * @param maxBytes Optional maximum file size in bytes.
+ * @returns The file content, without its byte-order mark.
+ * @throws Error when the file cannot be read or exceeds `maxBytes`.
+ */
+export async function readTextFile(target: string, maxBytes?: number): Promise<string> {
+  const bytes = await readFileBytes(target, maxBytes);
+  return decodeTextBytes(bytes);
 }
 
 /**

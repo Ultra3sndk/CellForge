@@ -140,11 +140,12 @@ function cellAtOffset(sheet: SheetModel, x: number, y: number): ChartAnchorModel
     }
     const width = charactersToPixels(sheet.colWidths.get(col) ?? sheet.defaultColWidth);
     if (remainingX <= width || col >= 1000) {
+      const vertical = rowAtOffset(sheet, y);
       return {
         col,
-        row: rowAtOffset(sheet, y).row,
+        row: vertical.row,
         colOff: pixelsToEmu(Math.max(0, remainingX)),
-        rowOff: rowAtOffset(sheet, y).rowOff,
+        rowOff: vertical.rowOff,
       };
     }
     remainingX -= width;

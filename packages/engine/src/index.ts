@@ -42,11 +42,14 @@ export {
 } from './formula-engine.js';
 
 export {
+  IncrementalWorkbookCalculator,
   WorkbookCalculator,
   applyCalculation,
   calculateWorkbook,
+  createIncrementalCalculator,
   type Calculation,
   type CalculationFailure,
+  type IncrementalChange,
 } from './formula/calculator.js';
 
 export { FormulaSyntaxError, parseFormula, type Node as FormulaNode } from './formula/parser.js';

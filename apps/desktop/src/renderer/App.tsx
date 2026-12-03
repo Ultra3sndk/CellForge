@@ -8,38 +8,65 @@
 
 import {
   addSheet,
+  cloneWorkbook,
   createEmptyWorkbook,
   internStyle,
   parseRange,
-  resolveStyle,
   setCellValue,
   setFormula,
-  styleKey,
-  type SheetModel,
+  setPageSetup,
+  type PageSetupModel,
   type WorkbookModel,
 } from '@cellforge/model';
 import {
   AppShell,
+  CommentDialog,
+  DrawingDialog,
+  ExternalLinksDialog,
+  GoalSeekDialog,
+  PageSetupPdfDialog,
+  PivotDialog,
+  QueriesDialog,
+  SolverDialog,
+  TableDialog,
   copyFor,
   differences,
   digestOf,
   localeFromLanguages,
   type FindPosition,
+  type GoalSeekDialogDraft,
   type GridHandle,
+  type SolverDialogDraft,
 } from '@cellforge/grid-ui';
 
 import { appCopyFor } from './app-copy.js';
-import { holdsMacros, overwritesInPlace, suggestedWorkbookName } from './save-path.js';
 import {
-  csvToWorkbook,
+  holdsMacros,
+  overwritesInPlace,
+  suggestedCsvName,
+  suggestedPdfName,
+  suggestedWorkbookName,
+} from './save-path.js';
+import {
   lossFeatures,
-  readWorkbook,
+  refreshExternalLinks,
+  refreshQueries,
+  refreshQuery,
   sheetNameFrom,
-  workbookToCsv,
-  writeWorkbook,
   type CompatibilityReport,
+  type QueryHost,
   type ReportFeature,
 } from '@cellforge/xlsx-io';
+import {
+  csvToWorkbookOffThread,
+  disposeIoWorker,
+  goalSeekOffThread,
+  readWorkbookOffThread,
+  solveWorkbookOffThread,
+  workbookToCsvOffThread,
+  workbookToPdfOffThread,
+  writeWorkbookOffThread,
+} from './io-worker-client.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import type { CellForgeBridge, CommandMessage, OpenedFile } from '../shared/ipc.cjs';
@@ -94,6 +121,16 @@ const DETACHED_BRIDGE: CellForgeBridge = {
   saveFile: async () => ({ canceled: true }),
   importCsv: async () => null,
   exportCsv: async () => ({ canceled: true }),
+  exportPdf: async () => ({ canceled: true }),
+  pickImage: async () => null,
+  pickDataFile: async () => null,
+  readDataFile: async (path) => {
+    throw new Error(`Cannot read ${path} outside the desktop application`);
+  },
+  pickWorkbookBytes: async () => null,
+  fetchQueryUrl: async (url) => {
+    throw new Error(`Cannot fetch ${url} outside the desktop application`);
+  },
   recentFiles: async () => [],
   autosave: async () => undefined,
   recoverDocument: async () => null,
@@ -150,9 +187,29 @@ export function App(): ReactElement {
   const [dirty, setDirty] = useState(false);
   const [warning, setWarning] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [activeDialog, setActiveDialog] = useState<
+    | { kind: 'page-setup-pdf'; workbook: WorkbookModel; sheetIndex: number }
+    | { kind: 'goal-seek'; initialCell: string }
+    | { kind: 'solver'; initialCell: string }
+    | { kind: 'table'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'comment'; workbook: WorkbookModel; sheetIndex: number; initialCell: string }
+    | { kind: 'drawing'; workbook: WorkbookModel; sheetIndex: number; initialCell: string }
+    | { kind: 'pivot'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'queries'; workbook: WorkbookModel }
+    | { kind: 'external-links'; workbook: WorkbookModel }
+    | undefined
+  >(undefined);
 
   const handleRef = useRef<GridHandle | undefined>(undefined);
   const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const closingRef = useRef(false);
+  const autosavingRef = useRef(false);
+  const editVersionRef = useRef(0);
+  const recoveryEpochRef = useRef(0);
+  const documentReplacedRef = useRef(false);
+  const pendingLoadRef = useRef<{ model: WorkbookModel; dirty: boolean } | undefined>(undefined);
+  const recoveryRanRef = useRef(false);
   // Only the smoke check changes this; a person gets the twenty seconds below.
   const [autosaveIntervalMs, setAutosaveIntervalMs] = useState(AUTOSAVE_INTERVAL_MS);
   // Incremented by the menu's search command; the shell turns it into an open
@@ -162,14 +219,36 @@ export function App(): ReactElement {
 
   const documentName = documentPath === undefined ? copy.untitled : baseName(documentPath);
 
+  // Keep `<html lang="...">` synchronized with the active interface locale.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   // The window title and the macOS close proxy follow the reported state.
   useEffect(() => {
     bridge.setDocumentState({ ...(documentPath === undefined ? {} : { path: documentPath }), dirty });
   }, [bridge, documentPath, dirty]);
 
+  // A recovery copy exists for unsaved work only: once the bytes are on disk, or
+  // once the user has chosen to lose them, it has no reason to stay.
+  const discardRecovery = useCallback(async () => {
+    recoveryEpochRef.current += 1;
+    try {
+      await bridge.discardRecovery();
+    } catch {
+      // A journal that cannot be removed must not interrupt anything.
+    }
+  }, [bridge]);
+
   const applyModel = useCallback(
     (model: WorkbookModel, report: CompatibilityReport | undefined, path: string | undefined) => {
-      handleRef.current?.loadWorkbook(model);
+      documentReplacedRef.current = true;
+      if (handleRef.current !== undefined) {
+        pendingLoadRef.current = undefined;
+        handleRef.current.loadWorkbook(model);
+      } else {
+        pendingLoadRef.current = { model, dirty: false };
+      }
       pathRef.current = path;
       setDocumentPath(path);
       dirtyRef.current = false;
@@ -179,51 +258,37 @@ export function App(): ReactElement {
       showLosses(report, true);
       setNotice(undefined);
     },
-    [],
+    [showLosses],
   );
 
   const loadFile = useCallback(
     async (file: OpenedFile) => {
-      const { model, report } = await readWorkbook(file.bytes, { id: `workbook-${file.path}` });
+      const { model, report } = await readWorkbookOffThread(file.bytes, { id: `workbook-${file.path}` });
       applyModel(model, report, file.path);
+      await discardRecovery();
     },
-    [applyModel],
+    [applyModel, discardRecovery],
   );
-
-  const openByPath = useCallback(
-    async (path: string) => {
-      try {
-        await loadFile(await bridge.openPath(path));
-      } catch (error) {
-        setNotice(`${copy.openFailed} : ${messageOf(error)}`);
-      }
-    },
-    [bridge, copy, loadFile],
-  );
-
-  // A recovery copy exists for unsaved work only: once the bytes are on disk, or
-  // once the user has chosen to lose them, it has no reason to stay.
-  const discardRecovery = useCallback(async () => {
-    try {
-      await bridge.discardRecovery();
-    } catch {
-      // A journal that cannot be removed must not interrupt anything.
-    }
-  }, [bridge]);
 
   const save = useCallback(
     async (saveAs: boolean): Promise<boolean> => {
+      if (window.cellforge === undefined) {
+        setNotice(appCopy.noFileAccess);
+        return false;
+      }
+      if (savingRef.current) return false;
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return false;
+      savingRef.current = true;
+      const versionAtStart = editVersionRef.current;
       const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
       const opened = pathRef.current;
       try {
-        const bytes = await writeWorkbook(model, { report });
+        const bytes = await writeWorkbookOffThread(model, { report });
         // A macro workbook is never written over: this writer produces a plain
         // `.xlsx`, so saving in place would destroy the macros and tell the user
         // afterwards. The save becomes a copy under a name that says what it is.
         const keepsOriginal = holdsMacros(opened);
-        if (keepsOriginal) setNotice(appCopy.macroWorkbookKept);
         const result = await bridge.saveFile({
           ...(overwritesInPlace(opened, saveAs) ? { path: opened } : {}),
           suggestedName: suggestedWorkbookName(documentName),
@@ -232,26 +297,36 @@ export function App(): ReactElement {
         if (result.canceled || result.path === undefined) return false;
         pathRef.current = result.path;
         setDocumentPath(result.path);
-        // The bytes reached their file, so the grid may forget it is modified.
-        handleRef.current?.markSaved();
-        dirtyRef.current = false;
-        setDirty(false);
         // What the writer could not keep, added to what the document already
         // carried when it was opened.
         showLosses(report, false);
-        setNotice(undefined);
-        await discardRecovery();
+        setNotice(keepsOriginal ? appCopy.macroWorkbookKept : undefined);
+        // Only clear the dirty flag and recovery copy if no edit occurred while
+        // the save was in flight.
+        if (editVersionRef.current === versionAtStart) {
+          handleRef.current?.markSaved();
+          dirtyRef.current = false;
+          setDirty(false);
+          await discardRecovery();
+        }
         return true;
       } catch (error) {
         setNotice(`${copy.saveFailed} : ${messageOf(error)}`);
         return false;
+      } finally {
+        savingRef.current = false;
       }
     },
-    [appCopy.macroWorkbookKept, bridge, copy.saveFailed, discardRecovery, documentName],
+    [appCopy.macroWorkbookKept, appCopy.noFileAccess, bridge, copy.saveFailed, discardRecovery, documentName, showLosses],
   );
 
   /**
    * Asks what to do about unsaved changes before the document is replaced.
+   *
+   * Deliberately leaves `dirtyRef` and any recovery copy untouched when the user
+   * chooses to discard: callers may still cancel a file dialog or fail to read
+   * the next file, in which case the current unsaved document stays open and
+   * must keep its dirty state and recovery copy.
    *
    * @returns `true` when the caller may go on, `false` when the user cancelled
    *   or when saving failed.
@@ -260,25 +335,42 @@ export function App(): ReactElement {
     if (!dirtyRef.current) return true;
     const choice = await bridge.confirmDiscard(documentName);
     if (choice === 'cancel') return false;
-    if (choice === 'save' && !(await save(false))) return false;
-    // Saved above, or deliberately discarded: either way nothing is left for a
-    // recovery copy to hold.
-    if (choice !== 'save') await discardRecovery();
-    dirtyRef.current = false;
+    if (choice === 'save') return await save(false);
     return true;
-  }, [bridge, discardRecovery, documentName, save]);
+  }, [bridge, documentName, save]);
+
+  const openByPath = useCallback(
+    async (path: string) => {
+      if (!(await confirmLosingChanges())) return;
+      try {
+        await loadFile(await bridge.openPath(path));
+      } catch (error) {
+        setNotice(`${copy.openFailed} : ${messageOf(error)}`);
+      }
+    },
+    [bridge, confirmLosingChanges, copy.openFailed, loadFile],
+  );
 
   const closeRequested = useCallback(async () => {
-    if (!(await confirmLosingChanges())) return;
-    bridge.closeWindow();
-  }, [bridge, confirmLosingChanges]);
+    if (closingRef.current) return;
+    closingRef.current = true;
+    try {
+      if (!(await confirmLosingChanges())) return;
+      await discardRecovery();
+      dirtyRef.current = false;
+      bridge.closeWindow();
+    } finally {
+      closingRef.current = false;
+    }
+  }, [bridge, confirmLosingChanges, discardRecovery]);
 
   const newWorkbook = useCallback(async () => {
     // Creating a document replaces the one being edited, so it asks the same
     // question that opening one does.
     if (!(await confirmLosingChanges())) return;
     applyModel(createEmptyWorkbook({ firstSheetName: copy.defaultSheetName }), undefined, undefined);
-  }, [applyModel, confirmLosingChanges, copy.defaultSheetName]);
+    await discardRecovery();
+  }, [applyModel, confirmLosingChanges, copy.defaultSheetName, discardRecovery]);
 
   const open = useCallback(async () => {
     if (window.cellforge === undefined) {
@@ -303,30 +395,35 @@ export function App(): ReactElement {
     try {
       const file = await bridge.importCsv();
       if (file === null) return;
-      const model = csvToWorkbook(file.text, {
+      const model = await csvToWorkbookOffThread(file.text, {
         sheetName: sheetNameFrom(baseName(file.name).replace(/\.(csv|txt|tsv)$/i, '')),
         id: `workbook-${file.path}`,
       });
       // A CSV is not a workbook: the document stays untitled until it is saved
       // as one, so the import can never overwrite the file it came from.
       applyModel(model, undefined, undefined);
-      setNotice(`${copy.csvImported} ${file.name} — ${model.sheets[0]?.cells.size ?? 0} cellules`);
+      await discardRecovery();
+      setNotice(appCopy.csvImportedNotice(file.name, model.sheets[0]?.cells.size ?? 0));
     } catch (error) {
       setNotice(`${copy.csvImportFailed} : ${messageOf(error)}`);
     }
-  }, [appCopy.noFileAccess, applyModel, bridge, confirmLosingChanges, copy]);
+  }, [appCopy, applyModel, bridge, confirmLosingChanges, copy.csvImportFailed, discardRecovery]);
 
   const exportCsv = useCallback(async () => {
+    if (window.cellforge === undefined) {
+      setNotice(appCopy.noFileAccess);
+      return;
+    }
     const model = handleRef.current?.readWorkbook();
     if (model === undefined) return;
     try {
-      const exported = workbookToCsv(model);
+      const exported = await workbookToCsvOffThread(model);
       if (exported.text === '') {
         setNotice(copy.csvEmptySheet);
         return;
       }
       const result = await bridge.exportCsv({
-        suggestedName: documentName.replace(/\.xlsx?$/i, '') + '.csv',
+        suggestedName: suggestedCsvName(documentName),
         text: exported.text,
       });
       if (result.canceled || result.path === undefined) return;
@@ -335,25 +432,34 @@ export function App(): ReactElement {
     } catch (error) {
       setNotice(`${copy.csvExportFailed} : ${messageOf(error)}`);
     }
-  }, [bridge, copy, documentName]);
+  }, [appCopy.noFileAccess, bridge, copy, documentName]);
 
   // The recovery copy is written from here because the renderer owns the
   // document: the main process can only store bytes it is handed. The name comes
   // from the path ref rather than from state, so renaming the document does not
   // disturb the writer.
   const saveRecoveryCopy = useCallback(async (): Promise<void> => {
+    if (savingRef.current || autosavingRef.current || !dirtyRef.current) return;
     const model = handleRef.current?.readWorkbook();
     if (model === undefined) return;
+    autosavingRef.current = true;
+    const epoch = recoveryEpochRef.current;
     const path = pathRef.current;
     const name = path === undefined ? copy.untitled : baseName(path);
     try {
-      const bytes = await writeWorkbook(model);
+      const bytes = await writeWorkbookOffThread(model);
+      if (savingRef.current || !dirtyRef.current || recoveryEpochRef.current !== epoch) return;
       await bridge.autosave({ ...(path === undefined ? {} : { documentPath: path }), name, bytes });
+      // If a save or document switch discarded recovery while the IPC was in
+      // flight, clean up the stale copy we just wrote.
+      if (recoveryEpochRef.current !== epoch) await discardRecovery();
     } catch {
       // A copy that cannot be written must not interrupt the editing it exists
       // to protect: the user finds out when the application closes, not now.
+    } finally {
+      autosavingRef.current = false;
     }
-  }, [bridge, copy.untitled]);
+  }, [bridge, copy.untitled, discardRecovery]);
 
   // The round-trip smoke test drives the whole file path from here: the renderer
   // owns the writer, the bridge owns the disk, and the check reports through the
@@ -378,13 +484,13 @@ export function App(): ReactElement {
         sheet.preservedViewAttributes = new Map([['showRuler', '0']]);
         sheet.selections = [{ pane: 'bottomRight', activeCell: 'C7', sqref: 'C7 D9:E11' }];
         const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
-        const bytes = await writeWorkbook(workbook, { report });
+        const bytes = await writeWorkbookOffThread(workbook, { report });
 
         const saved = await bridge.saveFile({ path, suggestedName: 'aller-retour.xlsx', bytes });
         if (saved.canceled || saved.path === undefined) throw new Error('the save was cancelled');
 
         const file = await bridge.openPath(saved.path);
-        const { model } = await readWorkbook(file.bytes);
+        const { model } = await readWorkbookOffThread(file.bytes);
         const back = model.sheets[0]!;
         const intact =
           back.cells.get('A1')?.v === 'aller-retour' &&
@@ -616,7 +722,7 @@ export function App(): ReactElement {
     async (path: string) => {
       try {
         const file = await bridge.openPath(path);
-        const { model } = await readWorkbook(file.bytes, { id: `smoke-${file.path}` });
+        const { model } = await readWorkbookOffThread(file.bytes, { id: `smoke-${file.path}` });
         applyModel(model, undefined, file.path);
         await new Promise((resolve) => setTimeout(resolve, CHECK_SETTLE_MS));
 
@@ -639,6 +745,226 @@ export function App(): ReactElement {
       }
     },
     [applyModel, bridge],
+  );
+
+  const openDialog = useCallback(
+    (
+      kind:
+        | 'page-setup-pdf'
+        | 'goal-seek'
+        | 'solver'
+        | 'table'
+        | 'comment'
+        | 'drawing'
+        | 'pivot'
+        | 'queries'
+        | 'external-links',
+    ) => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const selection = handleRef.current?.getActiveSelectionA1() ?? '';
+      const firstCell = (selection.split(':')[0] || 'A1').replace(/\$/g, '');
+      const sheetIndex = model.activeSheet;
+      switch (kind) {
+        case 'page-setup-pdf':
+          setActiveDialog({ kind, workbook: model, sheetIndex });
+          return;
+        case 'goal-seek':
+        case 'solver':
+          setActiveDialog({ kind, initialCell: firstCell });
+          return;
+        case 'table':
+        case 'pivot':
+          setActiveDialog({ kind, workbook: model, sheetIndex, initialRange: selection });
+          return;
+        case 'comment':
+        case 'drawing':
+          setActiveDialog({ kind, workbook: model, sheetIndex, initialCell: firstCell });
+          return;
+        case 'queries':
+        case 'external-links':
+          setActiveDialog({ kind, workbook: model });
+          return;
+      }
+    },
+    [],
+  );
+
+  const commitWorkbookMutation = useCallback((nextModel: WorkbookModel, nextNotice?: string) => {
+    editVersionRef.current += 1;
+    handleRef.current?.loadWorkbook(nextModel, { dirty: true });
+    dirtyRef.current = true;
+    setDirty(true);
+    setActiveDialog((current) => {
+      if (current === undefined || !('workbook' in current)) return current;
+      return { ...current, workbook: nextModel };
+    });
+    if (nextNotice !== undefined) setNotice(nextNotice);
+  }, []);
+
+  const savePageSetup = useCallback(
+    (sheetIndex: number, setup: PageSetupModel) => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const sheet = next.sheets[sheetIndex] ?? next.sheets[0];
+      if (sheet === undefined) return;
+      setPageSetup(sheet, setup);
+      commitWorkbookMutation(next, appCopy.pageSetupSavedNotice);
+    },
+    [appCopy.pageSetupSavedNotice, commitWorkbookMutation],
+  );
+
+  const exportPdf = useCallback(
+    async (sheetIndex: number, setup: PageSetupModel): Promise<void> => {
+      if (window.cellforge === undefined) {
+        setNotice(appCopy.noFileAccess);
+        return;
+      }
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const sheet = next.sheets[sheetIndex] ?? next.sheets[0];
+      if (sheet === undefined) return;
+      setPageSetup(sheet, setup);
+      const exported = await workbookToPdfOffThread(next, { sheets: [sheetIndex], fileName: documentName });
+      const result = await bridge.exportPdf({
+        suggestedName: suggestedPdfName(documentName),
+        bytes: exported.bytes,
+      });
+      if (result.canceled || result.path === undefined) return;
+      commitWorkbookMutation(next, appCopy.pdfExportedNotice(baseName(result.path), exported.pageCount));
+    },
+    [appCopy, bridge, commitWorkbookMutation, documentName],
+  );
+
+  const runGoalSeek = useCallback(
+    async (draft: GoalSeekDialogDraft, apply: boolean) => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) throw new Error('No active workbook');
+      const sheetName = model.sheets[model.activeSheet]?.name;
+      const { result, model: updated } = await goalSeekOffThread(
+        model,
+        {
+          target: draft.target,
+          value: draft.value,
+          changing: draft.changing,
+          ...(sheetName === undefined ? {} : { sheet: sheetName }),
+          ...(draft.min === undefined ? {} : { min: draft.min }),
+          ...(draft.max === undefined ? {} : { max: draft.max }),
+        },
+        { apply },
+      );
+      if (apply && result.applied) {
+        commitWorkbookMutation(updated, appCopy.analysisAppliedNotice);
+      }
+      return result;
+    },
+    [appCopy.analysisAppliedNotice, commitWorkbookMutation],
+  );
+
+  const runSolver = useCallback(
+    async (draft: SolverDialogDraft, apply: boolean) => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) throw new Error('No active workbook');
+      const sheetName = model.sheets[model.activeSheet]?.name;
+      const { outcome, model: updated } = await solveWorkbookOffThread(
+        model,
+        {
+          objective: draft.objective,
+          goal: draft.goal,
+          ...(draft.value === undefined ? {} : { value: draft.value }),
+          variables: draft.variables,
+          constraints: draft.constraints,
+          nonNegative: draft.nonNegative,
+          method: draft.method,
+          ...(sheetName === undefined ? {} : { sheet: sheetName }),
+        },
+        { apply },
+      );
+      if (apply && outcome.applied) {
+        commitWorkbookMutation(updated, appCopy.analysisAppliedNotice);
+      }
+      return outcome;
+    },
+    [appCopy.analysisAppliedNotice, commitWorkbookMutation],
+  );
+
+  const queryHost = useMemo<QueryHost>(
+    () => ({
+      readText: (filePath: string) => bridge.readDataFile(filePath),
+      fetchText: (url: string) => bridge.fetchQueryUrl(url),
+    }),
+    [bridge],
+  );
+
+  const createAndRunQuery = useCallback(
+    async (workbookWithQuery: WorkbookModel, queryName: string): Promise<void> => {
+      const next = cloneWorkbook(workbookWithQuery);
+      const result = await refreshQuery(next, queryName, queryHost, {
+        refreshedAt: new Date().toISOString(),
+      });
+      if (result.status === 'failed') {
+        throw new Error(result.error ?? 'Query refresh failed');
+      }
+      commitWorkbookMutation(next, appCopy.queriesRefreshedNotice(1, 0));
+    },
+    [appCopy, commitWorkbookMutation, queryHost],
+  );
+
+  const refreshOneQuery = useCallback(
+    async (queryName: string): Promise<void> => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const result = await refreshQuery(next, queryName, queryHost, {
+        refreshedAt: new Date().toISOString(),
+      });
+      if (result.status === 'failed') {
+        throw new Error(result.error ?? 'Query refresh failed');
+      }
+      commitWorkbookMutation(next, appCopy.queriesRefreshedNotice(1, 0));
+    },
+    [appCopy, commitWorkbookMutation, queryHost],
+  );
+
+  const refreshAllQueriesAction = useCallback(async (): Promise<void> => {
+    const model = handleRef.current?.readWorkbook();
+    if (model === undefined) return;
+    const next = cloneWorkbook(model);
+    const results = await refreshQueries(next, queryHost, {
+      refreshedAt: new Date().toISOString(),
+    });
+    const refreshed = results.filter((entry) => entry.status === 'refreshed').length;
+    const failed = results.length - refreshed;
+    if (refreshed > 0) commitWorkbookMutation(next, appCopy.queriesRefreshedNotice(refreshed, failed));
+    else if (failed > 0) throw new Error(results.find((entry) => entry.error !== undefined)?.error ?? 'Refresh failed');
+  }, [appCopy, commitWorkbookMutation, queryHost]);
+
+  const refreshExternalLinkFromFile = useCallback(
+    async (linkId: string): Promise<void> => {
+      if (window.cellforge === undefined) {
+        setNotice(appCopy.noFileAccess);
+        return;
+      }
+      const picked = await bridge.pickWorkbookBytes();
+      if (picked === null) return;
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const outcomes = await refreshExternalLinks(next, {
+        only: [linkId],
+        resolve: () => picked.bytes,
+        read: (bytes) => readWorkbookOffThread(bytes),
+      });
+      const first = outcomes[0];
+      if (first === undefined || first.status !== 'refreshed') {
+        throw new Error(`Could not refresh link from ${picked.name}`);
+      }
+      const updatedCount = first.result?.changedCells ?? 0;
+      commitWorkbookMutation(next, appCopy.externalLinkRefreshedNotice(picked.name, updatedCount));
+    },
+    [appCopy, bridge, commitWorkbookMutation],
   );
 
   const runCommand = useCallback(
@@ -674,6 +1000,9 @@ export function App(): ReactElement {
         case 'export-csv':
           void exportCsv();
           return;
+        case 'page-setup-pdf':
+          openDialog('page-setup-pdf');
+          return;
         case 'check-roundtrip':
           void checkRoundTrip(message.path);
           return;
@@ -695,13 +1024,35 @@ export function App(): ReactElement {
         case 'insert-chart':
           handleRef.current?.insertChart();
           return;
+        case 'insert-table':
+          openDialog('table');
+          return;
+        case 'insert-pivot':
+          openDialog('pivot');
+          return;
+        case 'insert-comment':
+          openDialog('comment');
+          return;
+        case 'insert-drawing':
+          openDialog('drawing');
+          return;
+        case 'manage-queries':
+          openDialog('queries');
+          return;
+        case 'manage-external-links':
+          openDialog('external-links');
+          return;
+        case 'goal-seek':
+          openDialog('goal-seek');
+          return;
+        case 'solver':
+          openDialog('solver');
+          return;
         default:
           return;
       }
     },
     [
-      applyModel,
-      bridge,
       checkAutosave,
       checkFind,
       checkModel,
@@ -713,6 +1064,7 @@ export function App(): ReactElement {
       newWorkbook,
       open,
       openByPath,
+      openDialog,
       save,
     ],
   );
@@ -722,9 +1074,19 @@ export function App(): ReactElement {
 
   const onGridReady = useCallback((handle: GridHandle) => {
     handleRef.current = handle;
+    const pending = pendingLoadRef.current;
+    if (pending !== undefined) {
+      pendingLoadRef.current = undefined;
+      handle.loadWorkbook(pending.model, { dirty: pending.dirty });
+    }
+  }, []);
+
+  const onDocumentEdit = useCallback(() => {
+    editVersionRef.current += 1;
   }, []);
 
   const onDirtyChange = useCallback((next: boolean) => {
+    if (next) editVersionRef.current += 1;
     dirtyRef.current = next;
     setDirty(next);
   }, []);
@@ -744,17 +1106,26 @@ export function App(): ReactElement {
     return () => clearInterval(timer);
   }, [autosaveIntervalMs, saveRecoveryCopy]);
 
+  useEffect(() => () => disposeIoWorker(), []);
+
   // A copy left behind by a previous run is unsaved work by definition, so it is
   // loaded as a modified document: the user is told where it came from, and
   // saving or discarding it goes through the paths that already exist.
   useEffect(() => {
-    if (window.cellforge === undefined) return;
+    if (window.cellforge === undefined || recoveryRanRef.current) return;
+    recoveryRanRef.current = true;
     void (async () => {
       try {
         const recovered = await bridge.recoverDocument();
-        if (recovered === null) return;
-        const { model, report } = await readWorkbook(recovered.bytes, { id: 'workbook-recovered' });
-        handleRef.current?.loadWorkbook(model);
+        if (recovered === null || documentReplacedRef.current) return;
+        const { model, report } = await readWorkbookOffThread(recovered.bytes, { id: 'workbook-recovered' });
+        if (documentReplacedRef.current) return;
+        if (handleRef.current !== undefined) {
+          pendingLoadRef.current = undefined;
+          handleRef.current.loadWorkbook(model, { dirty: true });
+        } else {
+          pendingLoadRef.current = { model, dirty: true };
+        }
         pathRef.current = recovered.documentPath;
         setDocumentPath(recovered.documentPath);
         dirtyRef.current = true;
@@ -768,27 +1139,119 @@ export function App(): ReactElement {
         setNotice(`${copy.openFailed} : ${messageOf(error)}`);
       }
     })();
-  }, [appCopy, bridge, copy.openFailed, copy.recoveryRestored]);
+  }, [bridge, copy.openFailed, copy.recoveryRestored, showLosses]);
 
   return (
-    <AppShell
-      locale={locale}
-      appVersion={APP_VERSION}
-      documentName={documentName}
-      dirty={dirty}
-      findRequest={findRequest}
-      {...(warning.length === 0 ? {} : { warning })}
-      {...(notice === undefined ? {} : { notice })}
-      onDismissNotice={() => setNotice(undefined)}
-      onGridReady={onGridReady}
-      onOpen={() => void open()}
-      onSave={() => void save(false)}
-      onSaveAs={() => void save(true)}
-      onNew={() => void newWorkbook()}
-      onImportCsv={() => void importCsv()}
-      onExportCsv={() => void exportCsv()}
-      onDirtyChange={onDirtyChange}
-    />
+    <>
+      <AppShell
+        locale={locale}
+        appVersion={APP_VERSION}
+        documentName={documentName}
+        dirty={dirty}
+        findRequest={findRequest}
+        {...(warning.length === 0 ? {} : { warning })}
+        {...(notice === undefined ? {} : { notice })}
+        onDismissNotice={() => setNotice(undefined)}
+        onGridReady={onGridReady}
+        onOpen={() => void open()}
+        onSave={() => void save(false)}
+        onSaveAs={() => void save(true)}
+        onNew={() => void newWorkbook()}
+        onImportCsv={() => void importCsv()}
+        onExportCsv={() => void exportCsv()}
+        onPageSetupPdf={() => openDialog('page-setup-pdf')}
+        onDirtyChange={onDirtyChange}
+        onDocumentEdit={onDocumentEdit}
+      />
+      {activeDialog?.kind === 'page-setup-pdf' ? (
+        <PageSetupPdfDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          onClose={() => setActiveDialog(undefined)}
+          onSavePageSetup={(setup) => savePageSetup(activeDialog.sheetIndex, setup)}
+          onExportPdf={(setup) => exportPdf(activeDialog.sheetIndex, setup)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'goal-seek' ? (
+        <GoalSeekDialog
+          copy={copy}
+          initialTargetCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onRun={runGoalSeek}
+        />
+      ) : null}
+      {activeDialog?.kind === 'solver' ? (
+        <SolverDialog
+          copy={copy}
+          initialObjectiveCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onRun={runSolver}
+        />
+      ) : null}
+      {activeDialog?.kind === 'table' ? (
+        <TableDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'comment' ? (
+        <CommentDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'drawing' ? (
+        <DrawingDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onPickImage={() => bridge.pickImage()}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'pivot' ? (
+        <PivotDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'queries' ? (
+        <QueriesDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          onClose={() => setActiveDialog(undefined)}
+          onPickDataFile={() => bridge.pickDataFile()}
+          onCreateAndRun={createAndRunQuery}
+          onRefreshQuery={refreshOneQuery}
+          onRefreshAll={refreshAllQueriesAction}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'external-links' ? (
+        <ExternalLinksDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          onClose={() => setActiveDialog(undefined)}
+          onRefreshLinkFromFile={refreshExternalLinkFromFile}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+    </>
   );
 }
 

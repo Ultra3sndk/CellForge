@@ -10,17 +10,19 @@
 
 import type { CellRef } from '@cellforge/model';
 
-import { FUNCTIONS, type FunctionContext } from './functions.js';
+import { getFunction, type FunctionContext } from './functions.js';
 import type { BinaryOperator, Node } from './parser.js';
 import {
   MAX_ARRAY_CELLS,
   arrayOf,
+  broadcastShape,
   compareItems,
   equalItems,
   error,
   isArray,
   isError,
   isLambda,
+  isMultiCellArray,
   itemAt,
   mapValue,
   toBoolean,
@@ -59,6 +61,15 @@ export interface Host {
    * @returns The spilled array, or the error when the cell does not spill.
    */
   spill(sheetId: string, anchor: CellRef): Value;
+  /**
+   * Resolves a workbook- or sheet-scoped defined name.
+   *
+   * @param sheetId Worksheet currently being evaluated (sheet-scoped names take priority).
+   * @param name Upper-cased defined name.
+   * @param at Cell currently being evaluated, if any.
+   * @returns Evaluated value of the defined name, or `undefined` when not defined.
+   */
+  resolveName?(sheetId: string, name: string, at?: CellRef): Value | undefined;
 }
 
 /** Where a formula is being evaluated. */
@@ -66,14 +77,21 @@ export interface EvalContext {
   readonly host: Host;
   /** Worksheet the formula lives on. */
   readonly sheetId: string;
+  /** Cell holding the formula, used for implicit intersection (`@`). */
+  readonly at?: CellRef;
   /** Names bound by `LET` and by lambda parameters, upper-cased. */
   readonly scope: ReadonlyMap<string, Value>;
+  /** Lambda parameter names omitted when invoked, upper-cased. */
+  readonly omitted?: ReadonlySet<string>;
   /** Shared by every nested evaluation of one formula. */
-  readonly state: { depth: number };
+  readonly state: { depth: number; steps: number };
 }
 
-/** Deepest call of lambdas inside lambdas: past this, a formula is recursing. */
-const MAX_DEPTH = 200;
+/** Deepest recursive evaluation allowed before aborting with `#CALC!`. */
+const MAX_DEPTH = 256;
+
+/** Maximum evaluation steps per formula to stop exponential lambda recursion. */
+const MAX_EVAL_STEPS = 500_000;
 
 /**
  * Evaluates a formula tree.
@@ -83,56 +101,97 @@ const MAX_DEPTH = 200;
  * @returns Its value; an error is a value, never an exception.
  */
 export function evaluate(node: Node, context: EvalContext): Value {
-  switch (node.t) {
-    case 'num':
-      return node.v;
-    case 'str':
-      return node.v;
-    case 'bool':
-      return node.v;
-    case 'err':
-      return error(node.v);
-    case 'ref': {
-      const sheetId = node.sheet === undefined ? context.sheetId : context.host.sheetId(node.sheet);
-      if (sheetId === undefined) return error('#REF!');
-      const cells = (node.to.row - node.from.row + 1) * (node.to.col - node.from.col + 1);
-      if (cells > MAX_ARRAY_CELLS) return error('#NUM!');
-      return context.host.range(sheetId, node.from, node.to);
+  if (context.state.depth >= MAX_DEPTH) return error('#CALC!');
+  context.state.steps += 1;
+  if (context.state.steps > MAX_EVAL_STEPS) return error('#CALC!');
+  context.state.depth += 1;
+  try {
+    switch (node.t) {
+      case 'num':
+        return Number.isFinite(node.v) ? (node.v === 0 ? 0 : node.v) : error('#NUM!');
+      case 'str':
+        return node.v;
+      case 'bool':
+        return node.v;
+      case 'err':
+        return error(node.v);
+      case 'ref': {
+        const sheetId = node.sheet === undefined ? context.sheetId : context.host.sheetId(node.sheet);
+        if (sheetId === undefined) return error('#REF!');
+        const cells = (node.to.row - node.from.row + 1) * (node.to.col - node.from.col + 1);
+        if (cells > MAX_ARRAY_CELLS) return error('#NUM!');
+        return context.host.range(sheetId, node.from, node.to);
+      }
+      case 'name': {
+        const bound = context.scope.get(node.name);
+        if (bound !== undefined) return bound;
+        const defined = context.host.resolveName?.(context.sheetId, node.name, context.at);
+        return defined === undefined ? error('#NAME?') : defined;
+      }
+      case 'unary': {
+        if (node.op === '@') return intersect(node.arg, context);
+        const value = evaluate(node.arg, context);
+        if (node.op === '+') {
+          if (isMultiCellArray(value) || isLambda(value)) return value;
+          return isArray(value) ? (value.rows[0]?.[0] ?? null) : value;
+        }
+        return mapValue(value, (item) => {
+          const number = toNumber(item);
+          if (isError(number)) return number;
+          const negated = -number;
+          return Number.isFinite(negated) ? (negated === 0 ? 0 : negated) : error('#NUM!');
+        });
+      }
+      case 'percent':
+        return mapValue(evaluate(node.arg, context), (item) => {
+          const number = toNumber(item);
+          if (isError(number)) return number;
+          const scaled = number / 100;
+          return Number.isFinite(scaled) ? (scaled === 0 ? 0 : scaled) : error('#NUM!');
+        });
+      case 'binary':
+        return zipValues(evaluate(node.left, context), evaluate(node.right, context), (a, b) => operate(node.op, a, b));
+      case 'array':
+        return arrayConstant(node, context);
+      case 'spill': {
+        if (node.arg.t !== 'ref') return error('#REF!');
+        if (node.arg.from.row !== node.arg.to.row || node.arg.from.col !== node.arg.to.col) return error('#VALUE!');
+        const sheetId = node.arg.sheet === undefined ? context.sheetId : context.host.sheetId(node.arg.sheet);
+        return sheetId === undefined ? error('#REF!') : context.host.spill(sheetId, node.arg.from);
+      }
+      case 'invoke': {
+        const callee = evaluate(node.callee, context);
+        if (!isLambda(callee)) return isError(callee) ? callee : error('#VALUE!');
+        return callLambda(callee, node.args.map((arg) => (arg === null ? undefined : evaluate(arg, context))), context);
+      }
+      case 'call':
+        return call(node.name, node.args, context);
     }
-    case 'name': {
-      const bound = context.scope.get(node.name);
-      return bound === undefined ? error('#NAME?') : bound;
-    }
-    case 'unary': {
-      const value = evaluate(node.arg, context);
-      if (node.op === '+') return value;
-      return mapValue(value, (item) => {
-        const number = toNumber(item);
-        return isError(number) ? number : -number;
-      });
-    }
-    case 'percent':
-      return mapValue(evaluate(node.arg, context), (item) => {
-        const number = toNumber(item);
-        return isError(number) ? number : number / 100;
-      });
-    case 'binary':
-      return zipValues(evaluate(node.left, context), evaluate(node.right, context), (a, b) => operate(node.op, a, b));
-    case 'array':
-      return arrayConstant(node, context);
-    case 'spill': {
-      if (node.arg.t !== 'ref') return error('#REF!');
-      const sheetId = node.arg.sheet === undefined ? context.sheetId : context.host.sheetId(node.arg.sheet);
-      return sheetId === undefined ? error('#REF!') : context.host.spill(sheetId, node.arg.from);
-    }
-    case 'invoke': {
-      const callee = evaluate(node.callee, context);
-      if (!isLambda(callee)) return isError(callee) ? callee : error('#VALUE!');
-      return callLambda(callee, node.args.map((arg) => (arg === null ? undefined : evaluate(arg, context))), context);
-    }
-    case 'call':
-      return call(node.name, node.args, context);
+  } finally {
+    context.state.depth -= 1;
   }
+}
+
+function intersect(arg: Node, context: EvalContext): Value {
+  if (arg.t === 'ref') {
+    const sheetId = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+    if (sheetId === undefined) return error('#REF!');
+    if (arg.from.row === arg.to.row && arg.from.col === arg.to.col) {
+      return scalarOf(context.host.range(sheetId, arg.from, arg.to));
+    }
+    if (context.at !== undefined) {
+      if (arg.from.col === arg.to.col && context.at.row >= arg.from.row && context.at.row <= arg.to.row) {
+        const cell = { row: context.at.row, col: arg.from.col };
+        return scalarOf(context.host.range(sheetId, cell, cell));
+      }
+      if (arg.from.row === arg.to.row && context.at.col >= arg.from.col && context.at.col <= arg.to.col) {
+        const cell = { row: arg.from.row, col: context.at.col };
+        return scalarOf(context.host.range(sheetId, cell, cell));
+      }
+    }
+    return scalarOf(context.host.range(sheetId, arg.from, arg.from));
+  }
+  return scalarOf(evaluate(arg, context));
 }
 
 /**
@@ -145,16 +204,24 @@ export function evaluate(node: Node, context: EvalContext): Value {
  */
 export function callLambda(lambda: LambdaValue, args: readonly (Value | undefined)[], context: EvalContext): Value {
   if (args.length > lambda.params.length) return error('#VALUE!');
-  if (context.state.depth >= MAX_DEPTH) return error('#NUM!');
+  if (context.state.depth >= MAX_DEPTH) return error('#CALC!');
+  context.state.steps += 1;
+  if (context.state.steps > MAX_EVAL_STEPS) return error('#CALC!');
   const scope = new Map(lambda.scope);
+  const omitted = new Set(lambda.omitted);
   lambda.params.forEach((name, index) => {
     const argument = args[index];
-    if (argument === undefined) scope.delete(name);
-    else scope.set(name, argument);
+    if (argument === undefined) {
+      scope.delete(name);
+      omitted.add(name);
+    } else {
+      scope.set(name, argument);
+      omitted.delete(name);
+    }
   });
   context.state.depth += 1;
   try {
-    return evaluate(lambda.body, { ...context, scope });
+    return evaluate(lambda.body, { ...context, scope, omitted });
   } finally {
     context.state.depth -= 1;
   }
@@ -180,6 +247,8 @@ function call(name: string, args: readonly (Node | null)[], context: EvalContext
       return letForm(args, context);
     case 'LAMBDA':
       return lambdaForm(args, context);
+    case 'ISOMITTED':
+      return isOmittedForm(args, context);
     case 'IF':
       return ifForm(args, context);
     case 'IFERROR':
@@ -189,11 +258,21 @@ function call(name: string, args: readonly (Node | null)[], context: EvalContext
       break;
   }
 
-  const implementation = FUNCTIONS.get(name);
-  if (implementation === undefined) return error('#NAME?');
+  const implementation = getFunction(name);
+  if (implementation === undefined) {
+    const defined = context.host.resolveName?.(context.sheetId, name, context.at);
+    if (defined !== undefined) {
+      if (isLambda(defined)) {
+        return callLambda(defined, args.map((arg) => (arg === null ? undefined : evaluate(arg, context))), context);
+      }
+      return isError(defined) ? defined : error('#VALUE!');
+    }
+    return error('#NAME?');
+  }
   const values = args.map((arg) => (arg === null ? undefined : evaluate(arg, context)));
   const functionContext: FunctionContext = {
     apply: (lambda, applied) => callLambda(lambda, applied, context),
+    exhausted: () => context.state.steps > MAX_EVAL_STEPS,
   };
   return implementation(values, functionContext);
 }
@@ -203,19 +282,38 @@ function nameOf(node: Node | null): string | undefined {
   return node !== null && node.t === 'name' ? node.name : undefined;
 }
 
+function isOmittedForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length !== 1) return error('#VALUE!');
+  const [target] = args;
+  if (target === null || target === undefined) return error('#VALUE!');
+  if (target.t === 'name') {
+    if (context.omitted?.has(target.name)) return true;
+    if (context.scope.has(target.name)) return false;
+    return error('#NAME?');
+  }
+  const evaluated = evaluate(target, context);
+  return isError(evaluated) ? evaluated : false;
+}
+
 function letForm(args: readonly (Node | null)[], context: EvalContext): Value {
   // Pairs of name and value, then the calculation: an even count has no calculation.
   if (args.length < 3 || args.length % 2 === 0) return error('#VALUE!');
   const scope = new Map(context.scope);
+  const omitted = new Set(context.omitted);
+  const declared = new Set<string>();
   for (let index = 0; index < args.length - 1; index += 2) {
     const name = nameOf(args[index] ?? null);
     const expression = args[index + 1];
-    if (name === undefined || expression === null || expression === undefined) return error('#VALUE!');
-    scope.set(name, evaluate(expression, { ...context, scope }));
+    if (name === undefined || expression === null || expression === undefined || declared.has(name)) {
+      return error('#VALUE!');
+    }
+    declared.add(name);
+    scope.set(name, evaluate(expression, { ...context, scope, omitted }));
+    omitted.delete(name);
   }
   const body = args[args.length - 1];
   if (body === null || body === undefined) return error('#VALUE!');
-  return evaluate(body, { ...context, scope });
+  return evaluate(body, { ...context, scope, omitted });
 }
 
 function lambdaForm(args: readonly (Node | null)[], context: EvalContext): Value {
@@ -223,59 +321,105 @@ function lambdaForm(args: readonly (Node | null)[], context: EvalContext): Value
   const body = args[args.length - 1];
   if (body === null || body === undefined) return error('#VALUE!');
   const params: string[] = [];
+  const seen = new Set<string>();
   for (const parameter of args.slice(0, -1)) {
     const name = nameOf(parameter);
-    if (name === undefined) return error('#VALUE!');
+    if (name === undefined || seen.has(name)) return error('#VALUE!');
+    seen.add(name);
     params.push(name);
   }
   // A snapshot: a name `LET` binds to this very lambda is not in scope inside it, so a lambda cannot call itself.
-  return { kind: 'lambda', params, body, scope: new Map(context.scope) };
+  return { kind: 'lambda', params, body, scope: new Map(context.scope), omitted: new Set(context.omitted) };
 }
 
 function ifForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 2 || args.length > 3) return error('#VALUE!');
   const [conditionNode, thenNode, elseNode] = args;
-  if (args.length < 2 || args.length > 3 || conditionNode === null || conditionNode === undefined) return error('#VALUE!');
-  const condition = evaluate(conditionNode, context);
+  const condition = conditionNode === null || conditionNode === undefined ? 0 : evaluate(conditionNode, context);
+  const elseFallback: Value = args.length === 3 ? 0 : false;
   const branch = (node: Node | null | undefined, otherwise: Value): Value =>
     node === null || node === undefined ? otherwise : evaluate(node, context);
 
-  if (!isArray(condition)) {
-    const truth = toBoolean(isLambda(condition) ? error('#CALC!') : condition);
+  if (!isMultiCellArray(condition)) {
+    const item = isArray(condition)
+      ? (condition.rows[0]?.[0] ?? null)
+      : isLambda(condition)
+        ? error('#CALC!')
+        : condition;
+    const truth = toBoolean(item);
     if (isError(truth)) return truth;
-    return truth ? branch(thenNode, 0) : branch(elseNode, false);
+    return truth ? branch(thenNode, 0) : branch(elseNode, elseFallback);
   }
 
-  // An array condition chooses cell by cell, so both branches are needed whole.
+  // An array condition chooses cell by cell, so both branches are needed whole and broadcast in 2D.
   const whenTrue = branch(thenNode, 0);
-  const whenFalse = args.length === 3 ? branch(elseNode, false) : false;
-  const rows = condition.rows.map((row, r) =>
-    row.map((item, c) => {
+  const whenFalse = branch(elseNode, elseFallback);
+  const cRows = condition.rows;
+  const tRows = toRows(whenTrue);
+  const fRows = toRows(whenFalse);
+  const { height, width } = broadcastShape([cRows, tRows, fRows]);
+  if (height * width > MAX_ARRAY_CELLS) return error('#NUM!');
+
+  const rows: Item[][] = [];
+  for (let r = 0; r < height; r += 1) {
+    const row: Item[] = [];
+    for (let c = 0; c < width; c += 1) {
+      const item = itemAt(cRows, r, c);
+      if (item === undefined) {
+        row.push(error('#N/A'));
+        continue;
+      }
       const truth = toBoolean(item);
-      if (isError(truth)) return truth;
-      return pick(truth ? whenTrue : whenFalse, r, c);
-    }),
-  );
+      if (isError(truth)) {
+        row.push(truth);
+        continue;
+      }
+      row.push(itemAt(truth ? tRows : fRows, r, c) ?? error('#N/A'));
+    }
+    rows.push(row);
+  }
   return arrayOf(rows);
 }
 
 function recover(name: 'IFERROR' | 'IFNA', args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length !== 2) return error('#VALUE!');
   const [valueNode, fallbackNode] = args;
-  if (args.length !== 2 || valueNode === null || valueNode === undefined || fallbackNode === null || fallbackNode === undefined) {
-    return error('#VALUE!');
-  }
-  const value = evaluate(valueNode, context);
+  const value = valueNode === null || valueNode === undefined ? 0 : evaluate(valueNode, context);
+  if (isLambda(value)) return value;
   const caught = (item: Item): boolean => isError(item) && (name === 'IFERROR' || item.code === '#N/A');
-  if (!isArray(value)) {
-    if (!caught(isLambda(value) ? error('#CALC!') : value)) return value;
-    return evaluate(fallbackNode, context);
+
+  if (!isMultiCellArray(value)) {
+    const item = isArray(value) ? (value.rows[0]?.[0] ?? null) : value;
+    if (!caught(item)) return value;
+    return fallbackNode === null || fallbackNode === undefined ? 0 : evaluate(fallbackNode, context);
   }
-  if (!value.rows.some((row) => row.some(caught))) return value;
-  const fallback = evaluate(fallbackNode, context);
-  return arrayOf(value.rows.map((row, r) => row.map((item, c) => (caught(item) ? scalarOf(pick(fallback, r, c)) : item))));
+
+  const fallback = fallbackNode === null || fallbackNode === undefined ? 0 : evaluate(fallbackNode, context);
+  const vRows = value.rows;
+  const fRows = toRows(fallback);
+  const { height, width } = broadcastShape([vRows, fRows]);
+  if (height * width > MAX_ARRAY_CELLS) return error('#NUM!');
+
+  const rows: Item[][] = [];
+  for (let r = 0; r < height; r += 1) {
+    const row: Item[] = [];
+    for (let c = 0; c < width; c += 1) {
+      const item = itemAt(vRows, r, c);
+      if (item === undefined) row.push(error('#N/A'));
+      else if (caught(item)) row.push(itemAt(fRows, r, c) ?? error('#N/A'));
+      else row.push(item);
+    }
+    rows.push(row);
+  }
+  return arrayOf(rows);
 }
 
 function arrayConstant(node: Extract<Node, { t: 'array' }>, context: EvalContext): Value {
-  const width = Math.max(...node.rows.map((row) => row.length));
+  let width = 0;
+  for (const row of node.rows) {
+    if (row.length > width) width = row.length;
+  }
+  if (node.rows.length * width > MAX_ARRAY_CELLS) return error('#NUM!');
   const rows = node.rows.map((row) => {
     const items: Item[] = row.map((element) => scalarOf(evaluate(element, context)));
     while (items.length < width) items.push(error('#N/A'));
@@ -291,9 +435,8 @@ function scalarOf(value: Value): Item {
   return value;
 }
 
-/** The item at a position of a value, repeating a single row or column across the rest. */
-function pick(value: Value, row: number, col: number): Item {
-  return itemAt(toRows(value), row, col) ?? error('#N/A');
+function finiteOrNum(value: number): Item {
+  return Number.isFinite(value) ? (value === 0 ? 0 : value) : error('#NUM!');
 }
 
 function operate(op: BinaryOperator, left: Item, right: Item): Item {
@@ -330,19 +473,17 @@ function operate(op: BinaryOperator, left: Item, right: Item): Item {
   if (isError(b)) return b;
   switch (op) {
     case '+':
-      return a + b;
+      return finiteOrNum(a + b);
     case '-':
-      return a - b;
+      return finiteOrNum(a - b);
     case '*':
-      return a * b;
+      return finiteOrNum(a * b);
     case '/':
-      return b === 0 ? error('#DIV/0!') : a / b;
+      return b === 0 ? error('#DIV/0!') : finiteOrNum(a / b);
     case '^': {
+      if (a === 0 && b === 0) return error('#NUM!');
       if (a === 0 && b < 0) return error('#DIV/0!');
-      const power = a ** b;
-      return Number.isFinite(power) ? power : error('#NUM!');
+      return finiteOrNum(a ** b);
     }
-    default:
-      return error('#VALUE!');
   }
 }

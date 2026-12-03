@@ -18,7 +18,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install openpyxl pillow",
-    "verify:xlsx": "vitest run tools/xlsx-verify/test/independent-reader.test.ts",
+    "verify:xlsx": "vitest run tools/xlsx-verify/test",
     "verify:libreoffice": "vitest run tools/libreoffice/test",
     "checksum:release": "node scripts/checksum-release.mjs",
     "package:win": "pnpm --filter @cellforge/desktop package:win",
@@ -26,9 +26,11 @@
     "package:linux": "pnpm --filter @cellforge/desktop package:linux"
   },
   "devDependencies": {
-    "@types/node": "^22.20.0",
-    "@vitest/coverage-v8": "^5.0.4",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.3"
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

@@ -106,55 +106,92 @@ export function sniffImage(data: Uint8Array): ImageInfo | undefined {
   const be32 = (at: number): number => ((byte(at) << 24) | (byte(at + 1) << 16) | (byte(at + 2) << 8) | byte(at + 3)) >>> 0;
   const le16 = (at: number): number => byte(at) | (byte(at + 1) << 8);
   const le32 = (at: number): number => (byte(at) | (byte(at + 1) << 8) | (byte(at + 2) << 16) | (byte(at + 3) << 24)) | 0;
+  const le32u = (at: number): number => le32(at) >>> 0;
 
-  // PNG: signature, then the IHDR chunk holds the size.
-  if (data.length >= 24 && byte(0) === 0x89 && byte(1) === 0x50 && byte(2) === 0x4e && byte(3) === 0x47 && byte(4) === 0x0d && byte(5) === 0x0a && byte(6) === 0x1a && byte(7) === 0x0a) {
+  // PNG: signature, followed by a 13-byte IHDR chunk holding width and height.
+  if (
+    data.length >= 24 &&
+    byte(0) === 0x89 &&
+    byte(1) === 0x50 &&
+    byte(2) === 0x4e &&
+    byte(3) === 0x47 &&
+    byte(4) === 0x0d &&
+    byte(5) === 0x0a &&
+    byte(6) === 0x1a &&
+    byte(7) === 0x0a
+  ) {
+    if (
+      be32(8) !== 13 ||
+      byte(12) !== 0x49 ||
+      byte(13) !== 0x48 ||
+      byte(14) !== 0x44 ||
+      byte(15) !== 0x52
+    ) {
+      return undefined;
+    }
     const width = be32(16);
     const height = be32(20);
-    return width > 0 && height > 0 ? { format: 'png', width, height } : undefined;
+    return width > 0 && height > 0 && width <= 0x7fffffff && height <= 0x7fffffff
+      ? { format: 'png', width, height }
+      : undefined;
   }
 
   // GIF: logical screen width and height, little endian.
-  if (data.length >= 10 && byte(0) === 0x47 && byte(1) === 0x49 && byte(2) === 0x46 && byte(3) === 0x38 && (byte(4) === 0x37 || byte(4) === 0x39) && byte(5) === 0x61) {
+  if (
+    data.length >= 10 &&
+    byte(0) === 0x47 &&
+    byte(1) === 0x49 &&
+    byte(2) === 0x46 &&
+    byte(3) === 0x38 &&
+    (byte(4) === 0x37 || byte(4) === 0x39) &&
+    byte(5) === 0x61
+  ) {
     const width = le16(6);
     const height = le16(8);
     return width > 0 && height > 0 ? { format: 'gif', width, height } : undefined;
   }
 
-  // BMP: BITMAPINFOHEADER width and (possibly negative) height.
+  // BMP: BITMAPCOREHEADER (DIB size 12) or BITMAPINFOHEADER+ (DIB size >= 40).
   if (data.length >= 26 && byte(0) === 0x42 && byte(1) === 0x4d) {
-    const width = le32(18);
-    const height = Math.abs(le32(22));
-    return width > 0 && height > 0 ? { format: 'bmp', width, height } : undefined;
+    const dibSize = le32u(14);
+    if (dibSize === 12) {
+      const width = le16(18);
+      const height = le16(20);
+      return width > 0 && height > 0 ? { format: 'bmp', width, height } : undefined;
+    }
+    if (dibSize >= 40 && data.length >= 14 + dibSize) {
+      const width = le32(18);
+      const rawHeight = le32(22);
+      const height = rawHeight === -2147483648 ? 0 : Math.abs(rawHeight);
+      return width > 0 && height > 0 ? { format: 'bmp', width, height } : undefined;
+    }
+    return undefined;
   }
 
-  // JPEG: walk the segments to the first start-of-frame marker.
+  // JPEG: walk marker segments to the first start-of-frame marker before SOS/EOI.
   if (data.length >= 4 && byte(0) === 0xff && byte(1) === 0xd8) {
     let at = 2;
-    while (at + 4 <= data.length) {
-      if (byte(at) !== 0xff) {
-        at += 1;
-        continue;
-      }
+    while (at + 1 < data.length) {
+      if (byte(at) !== 0xff) return undefined;
+      while (at + 1 < data.length && byte(at + 1) === 0xff) at += 1;
+      if (at + 1 >= data.length) return undefined;
       const marker = byte(at + 1);
-      if (marker === 0xff) {
-        at += 1;
-        continue;
-      }
+      if (marker === 0x00 || marker === 0xd9 || marker === 0xda) return undefined;
       // Standalone markers carry no length.
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         at += 2;
         continue;
       }
+      if (at + 4 > data.length) return undefined;
       const length = (byte(at + 2) << 8) | byte(at + 3);
+      if (length < 2 || at + 2 + length > data.length) return undefined;
       const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
       if (isFrame) {
-        if (at + 9 > data.length) return undefined;
+        if (length < 7 || at + 9 > data.length) return undefined;
         const height = (byte(at + 5) << 8) | byte(at + 6);
         const width = (byte(at + 7) << 8) | byte(at + 8);
         return width > 0 && height > 0 ? { format: 'jpeg', width, height } : undefined;
       }
-      if (length < 2) return undefined;
       at += 2 + length;
     }
   }
@@ -175,8 +212,20 @@ function normalizeColor(color: string): string {
 }
 
 function checkExtent(name: string, value: number): number {
-  if (!Number.isFinite(value) || value < 1 || value > MAX_EXTENT) {
+  if (!Number.isFinite(value)) {
     throw new Error(`A drawing ${name} must be a positive number of EMU`);
+  }
+  const rounded = Math.round(value);
+  if (rounded < 1 || rounded > MAX_EXTENT) {
+    throw new Error(`A drawing ${name} must be a positive number of EMU`);
+  }
+  return rounded;
+}
+
+function checkOffset(name: string, value: number | undefined): number {
+  if (value === undefined) return 0;
+  if (!Number.isFinite(value) || value < 0 || value > MAX_EXTENT) {
+    throw new Error(`A drawing ${name} must be a non-negative finite number of EMU`);
   }
   return Math.round(value);
 }
@@ -252,15 +301,15 @@ export function createImage(
     cy = checkExtent('height', options.height);
   } else if (options.width !== undefined) {
     cx = checkExtent('width', options.width);
-    cy = checkExtent('height', (cx * info.height) / info.width);
+    cy = checkExtent('height', Math.max(1, Math.round((cx * info.height) / info.width)));
   } else if (options.height !== undefined) {
     cy = checkExtent('height', options.height);
-    cx = checkExtent('width', (cy * info.width) / info.height);
+    cx = checkExtent('width', Math.max(1, Math.round((cy * info.width) / info.height)));
   } else {
     const natural = { cx: info.width * EMU_PER_PIXEL, cy: info.height * EMU_PER_PIXEL };
     const scale = Math.min(1, MAX_INSERTED_IMAGE_SIDE / Math.max(natural.cx, natural.cy));
-    cx = checkExtent('width', natural.cx * scale);
-    cy = checkExtent('height', natural.cy * scale);
+    cx = checkExtent('width', Math.max(1, Math.round(natural.cx * scale)));
+    cy = checkExtent('height', Math.max(1, Math.round(natural.cy * scale)));
   }
 
   const point = pointAt(options.at);
@@ -355,6 +404,8 @@ export function addDrawing(sheet: SheetModel, drawing: DrawingObjectModel): void
   sheet.drawings.push(drawing);
 }
 
+const DRAWING_IMAGE_FORMATS: readonly DrawingImageFormat[] = ['png', 'jpeg', 'gif', 'bmp'];
+
 /**
  * Checks that an object holds what its kind needs.
  *
@@ -362,16 +413,52 @@ export function addDrawing(sheet: SheetModel, drawing: DrawingObjectModel): void
  * @throws Error when it does not.
  */
 function assertDrawing(drawing: DrawingObjectModel): void {
-  if (drawing.kind === 'image' && (drawing.image === undefined || drawing.shape !== undefined)) {
-    throw new Error('A picture needs image content and no shape');
+  if (drawing.kind !== 'image' && drawing.kind !== 'shape') {
+    throw new Error(`Unsupported drawing kind: ${String(drawing.kind)}`);
   }
-  if (drawing.kind === 'shape' && (drawing.shape === undefined || drawing.image !== undefined)) {
-    throw new Error('A shape needs a geometry and no image content');
+  if (typeof drawing.id !== 'string' || drawing.id === '') {
+    throw new Error('A drawing needs a non-empty id');
+  }
+  if (typeof drawing.name !== 'string' || drawing.name === '') {
+    throw new Error('A drawing needs a non-empty name');
+  }
+  if (drawing.kind === 'image') {
+    if (drawing.image === undefined || drawing.shape !== undefined) {
+      throw new Error('A picture needs image content and no shape');
+    }
+    if (!DRAWING_IMAGE_FORMATS.includes(drawing.image.format)) {
+      throw new Error(`Unsupported picture format: ${String(drawing.image.format)}`);
+    }
+    if (
+      !(drawing.image.data instanceof Uint8Array) ||
+      drawing.image.data.length === 0 ||
+      drawing.image.data.length > MAX_IMAGE_BYTES
+    ) {
+      throw new Error('A picture needs non-empty image data within size limits');
+    }
+  }
+  if (drawing.kind === 'shape') {
+    if (drawing.shape === undefined || drawing.image !== undefined) {
+      throw new Error('A shape needs a geometry and no image content');
+    }
+    if (!DRAWING_SHAPE_PRESETS.includes(drawing.shape.preset)) {
+      throw new Error(`Unsupported shape: ${String(drawing.shape.preset)}`);
+    }
+    if (drawing.shape.fill !== undefined) normalizeColor(drawing.shape.fill);
+    if (drawing.shape.line !== undefined) normalizeColor(drawing.shape.line);
+    if (drawing.shape.lineWidth !== undefined) checkExtent('line width', drawing.shape.lineWidth);
+  }
+  if (drawing.anchor.kind !== 'oneCell' && drawing.anchor.kind !== 'twoCell') {
+    throw new Error(`Unsupported anchor kind: ${String(drawing.anchor.kind)}`);
   }
   pointAt(drawing.anchor.from);
+  checkOffset('colOff', drawing.anchor.from.colOff);
+  checkOffset('rowOff', drawing.anchor.from.rowOff);
   if (drawing.anchor.kind === 'twoCell') {
     if (drawing.anchor.to === undefined) throw new Error('A two-cell anchor needs a bottom-right corner');
     pointAt(drawing.anchor.to);
+    checkOffset('colOff', drawing.anchor.to.colOff);
+    checkOffset('rowOff', drawing.anchor.to.rowOff);
   } else if (drawing.anchor.ext === undefined) {
     throw new Error('A one-cell anchor needs an extent');
   } else {
@@ -417,8 +504,8 @@ export function moveDrawing(
   const drawing = getDrawing(sheet, drawingId);
   if (drawing === undefined) return false;
   const target = pointAt(typeof to === 'string' ? to : { col: to.col, row: to.row });
-  const colOff = typeof to === 'string' ? 0 : Math.max(0, Math.round(to.colOff ?? 0));
-  const rowOff = typeof to === 'string' ? 0 : Math.max(0, Math.round(to.rowOff ?? 0));
+  const colOff = typeof to === 'string' ? 0 : checkOffset('colOff', to.colOff);
+  const rowOff = typeof to === 'string' ? 0 : checkOffset('rowOff', to.rowOff);
   const anchor = drawing.anchor;
   const next: ChartAnchorModel = cloneAnchor(anchor);
   next.from = { ...target, colOff, rowOff };
@@ -477,29 +564,45 @@ export function restyleDrawing(
 ): boolean {
   const drawing = getDrawing(sheet, drawingId);
   if (drawing === undefined) return false;
+
+  // Validate all requested edits before mutating the drawing.
+  const shapeChanged =
+    changes.fill !== undefined || changes.line !== undefined || changes.lineWidth !== undefined || changes.text !== undefined;
+  let nextFill: string | null | undefined;
+  let nextLine: string | null | undefined;
+  let nextLineWidth: number | undefined;
+  let nextText: string | undefined;
+  if (shapeChanged) {
+    if (drawing.shape === undefined) throw new Error('Only a shape has a fill, an outline or text');
+    if (changes.fill !== undefined) {
+      nextFill = changes.fill === null ? null : normalizeColor(changes.fill);
+    }
+    if (changes.line !== undefined) {
+      nextLine = changes.line === null ? null : normalizeColor(changes.line);
+    }
+    if (changes.lineWidth !== undefined) {
+      nextLineWidth = checkExtent('line width', changes.lineWidth);
+    }
+    if (changes.text !== undefined) {
+      nextText = changes.text.replace(/\r\n?/g, '\n');
+    }
+  }
+
   if (changes.name !== undefined && changes.name !== '') drawing.name = changes.name;
   if (changes.description !== undefined) {
     if (changes.description === '') delete drawing.description;
     else drawing.description = changes.description;
   }
-  const shapeChanged =
-    changes.fill !== undefined || changes.line !== undefined || changes.lineWidth !== undefined || changes.text !== undefined;
-  if (shapeChanged) {
-    if (drawing.shape === undefined) throw new Error('Only a shape has a fill, an outline or text');
+  if (shapeChanged && drawing.shape !== undefined) {
     const shape = drawing.shape;
-    if (changes.fill !== undefined) {
-      if (changes.fill === null) delete shape.fill;
-      else shape.fill = normalizeColor(changes.fill);
-    }
-    if (changes.line !== undefined) {
-      if (changes.line === null) delete shape.line;
-      else shape.line = normalizeColor(changes.line);
-    }
-    if (changes.lineWidth !== undefined) shape.lineWidth = checkExtent('line width', changes.lineWidth);
-    if (changes.text !== undefined) {
-      const text = changes.text.replace(/\r\n?/g, '\n');
-      if (text === '') delete shape.text;
-      else shape.text = text;
+    if (nextFill === null) delete shape.fill;
+    else if (nextFill !== undefined) shape.fill = nextFill;
+    if (nextLine === null) delete shape.line;
+    else if (nextLine !== undefined) shape.line = nextLine;
+    if (nextLineWidth !== undefined) shape.lineWidth = nextLineWidth;
+    if (nextText !== undefined) {
+      if (nextText === '') delete shape.text;
+      else shape.text = nextText;
     }
   }
   return true;

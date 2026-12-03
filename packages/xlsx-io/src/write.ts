@@ -6,9 +6,9 @@
  * as a degradation in the report rather than dropped in silence.
  */
 
+import { zipSync } from 'fflate';
 import {
   formatRangeA1,
-  getUsedRange,
   normalizeRange,
   resolveStyle,
   type CellModel,
@@ -20,21 +20,24 @@ import {
 // eslint-disable-next-line no-restricted-imports -- the only entry point the library exposes
 import { write } from 'xlsx-format';
 
-import { applyCharts, workbookHasCharts } from './charts.js';
-import { applyPivots, workbookHasPivots } from './pivots.js';
-import { applyTables, workbookHasTables } from './tables.js';
-import { applyExternalLinks, workbookHasExternalLinks } from './external-links.js';
-import { applyQueries, workbookHasQueries } from './queries.js';
-import { applyComments, workbookHasComments } from './comments.js';
-import { applyDrawings, workbookHasDrawings } from './drawings.js';
+import { ArchiveLimitError, safeUnzip } from './archive.js';
+import { applyChartsArchive, workbookHasCharts } from './charts.js';
+import { applyPivotsArchive, workbookHasPivots } from './pivots.js';
+import { applyTablesArchive, workbookHasTables } from './tables.js';
+import { applyExternalLinksArchive, workbookHasExternalLinks } from './external-links.js';
+import { applyQueriesArchive, workbookHasQueries } from './queries.js';
+import { applyCommentsArchive, workbookHasComments } from './comments.js';
+import { applyDrawingsArchive, workbookHasDrawings } from './drawings.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import { toFileFormula } from './formula-names.js';
 import {
+  MAX_DENSE_ROW_INDEX,
   decorationPlan,
+  hyperlinksPlan,
   structurePlan,
   needsStyleExtras,
-  patchWorkbookArchive,
+  patchWorkbookArchiveEntries,
   preservedPlan,
   preservedStylesPlan,
   relationshipsPlan,
@@ -68,6 +71,9 @@ const WRITABLE_BORDER_STYLES = new Set(['thin', 'medium']);
 const WRITABLE_HORIZONTAL = new Set(['left', 'center', 'right']);
 const WRITABLE_VERTICAL = new Set(['top', 'middle', 'bottom']);
 
+/** Maximum zero-based Excel column index (`XFD`). */
+const MAX_COLUMN_INDEX = 16_383;
+
 /**
  * Serializes a workbook to `.xlsx` bytes.
  *
@@ -91,7 +97,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (properties !== undefined) workbook.Props = properties;
 
   for (const sheet of model.sheets) {
-    const worksheet = toWorksheet(sheet, model, report);
+    const worksheet = toWorksheet(sheet, model);
     workbook.Sheets[sheet.name] = worksheet;
     workbook.SheetNames.push(sheet.name);
     workbook.Workbook!.Sheets!.push({
@@ -112,101 +118,89 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   const styleExtras = styleExtrasPlan(model);
   const structure = structurePlan(model);
   const preserved = preservedPlan(model);
+  const hyperlinks = hyperlinksPlan(model);
   const tabColors = tabColorPlan(model);
   const pageSetUpPr = pageSetUpPrPlan(model);
   const sheetNamespaces = sheetNamespacePlan(model);
   const preservedStyles = preservedStylesPlan(model);
   const relationships = relationshipsPlan(model);
   const workbookParts = workbookPartsPlan(model);
-  const patched = patchWorkbookArchive(written, {
-    decorations,
-    styleExtras,
-    structure,
-    preserved,
-    tabColors,
-    ...(pageSetUpPr.size === 0 ? {} : { pageSetUpPr }),
-    ...(sheetNamespaces.size === 0 ? {} : { sheetNamespaces }),
-    preservedStyles,
-    preservedParts: model.preservedParts,
-    relationships,
-    ...(workbookParts === undefined ? {} : { workbookParts }),
-    ...(model.preservedContentTypes === undefined
-      ? {}
-      : { preservedContentTypes: model.preservedContentTypes }),
-    coreProperties: model.props,
-    fullRecalculation: true,
-  });
-  const base = patched ?? written;
-  // Charts, drawings, pivots, tables and comments are written after the hybrid patches: they need a complete
-  // package (content types, sheet parts, relationships) to hang onto.
-  let output = base;
-  if (workbookHasCharts(model)) output = applyCharts(output, model);
-  // Pictures and shapes share the sheet's drawing part with the charts just written.
-  if (workbookHasDrawings(model)) output = applyDrawings(output, model, report);
-  if (workbookHasPivots(model)) output = applyPivots(output, model);
-  if (workbookHasTables(model)) output = applyTables(output, model, report);
-  if (workbookHasComments(model)) output = applyComments(output, model, report);
-  if (workbookHasExternalLinks(model)) output = applyExternalLinks(output, model, report);
-  if (workbookHasQueries(model)) output = applyQueries(output, model, report);
-  if (
-    workbookHasCharts(model) ||
-    workbookHasPivots(model) ||
-    workbookHasTables(model) ||
-    workbookHasComments(model) ||
-    workbookHasExternalLinks(model) ||
-    workbookHasQueries(model) ||
-    workbookHasDrawings(model)
-  ) {
-    return output;
+  let archive: Record<string, Uint8Array> | undefined;
+  try {
+    archive = safeUnzip(written);
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) throw error;
+    archive = undefined;
   }
-  if (patched !== undefined) return patched;
 
-  // A patch that could not be applied is the one failure that must not pass in
-  // silence: the file would look right while carrying less than the model holds.
-  if (report !== undefined) {
-    if (decorations.size > 0) {
-      reportDegradation(report, 'fontDecoration');
-    }
-    if (styleExtras.size > 0) {
-      reportDegradation(report, 'cellStyles');
-    }
-    if (structure.size > 0) {
-      reportDegradation(report, 'sheetStructure');
-    }
-    if (preserved.size > 0) {
-      reportDegradation(report, 'preservedParts');
-    }
-    if (tabColors.size > 0) {
-      reportDegradation(report, 'tabColor');
-    }
-    if (preservedStyles.size > 0) {
-      reportDegradation(report, 'differentialStyles');
-    }
+  let archiveChanged = false;
+  if (archive !== undefined) {
+    archiveChanged = patchWorkbookArchiveEntries(archive, {
+      decorations,
+      styleExtras,
+      structure,
+      preserved,
+      ...(hyperlinks.size === 0 ? {} : { hyperlinks }),
+      tabColors,
+      ...(pageSetUpPr.size === 0 ? {} : { pageSetUpPr }),
+      ...(sheetNamespaces.size === 0 ? {} : { sheetNamespaces }),
+      preservedStyles,
+      preservedParts: model.preservedParts,
+      relationships,
+      ...(workbookParts === undefined ? {} : { workbookParts }),
+      ...(model.preservedContentTypes === undefined
+        ? {}
+        : { preservedContentTypes: model.preservedContentTypes }),
+      coreProperties: model.props,
+      fullRecalculation: true,
+    });
   }
-  return written;
+
+  // Always report unapplied hybrid patches even when satellite modules also run.
+  if (!archiveChanged && report !== undefined) {
+    if (decorations.size > 0) reportDegradation(report, 'fontDecoration');
+    if (styleExtras.size > 0) reportDegradation(report, 'cellStyles');
+    if (structure.size > 0) reportDegradation(report, 'sheetStructure');
+    if (preserved.size > 0) reportDegradation(report, 'preservedParts');
+    if (tabColors.size > 0) reportDegradation(report, 'tabColor');
+    if (preservedStyles.size > 0) reportDegradation(report, 'differentialStyles');
+  }
+
+  if (archive === undefined) {
+    if (report !== undefined) {
+      if (workbookHasCharts(model)) reportDegradation(report, 'charts');
+      if (workbookHasDrawings(model)) reportDegradation(report, 'drawings');
+      if (workbookHasPivots(model)) reportDegradation(report, 'pivotTables');
+      if (workbookHasTables(model)) reportDegradation(report, 'tables');
+      if (workbookHasComments(model)) reportDegradation(report, 'comments');
+      if (workbookHasExternalLinks(model)) reportDegradation(report, 'externalLinks');
+      if (workbookHasQueries(model)) reportDegradation(report, 'queries');
+    }
+    return written;
+  }
+
+  if (workbookHasCharts(model)) archiveChanged = applyChartsArchive(archive, model) || archiveChanged;
+  if (workbookHasDrawings(model)) archiveChanged = applyDrawingsArchive(archive, model, report) || archiveChanged;
+  if (workbookHasPivots(model)) archiveChanged = applyPivotsArchive(archive, model) || archiveChanged;
+  if (workbookHasTables(model)) archiveChanged = applyTablesArchive(archive, model, report) || archiveChanged;
+  if (workbookHasComments(model)) archiveChanged = applyCommentsArchive(archive, model, report) || archiveChanged;
+  if (workbookHasExternalLinks(model)) archiveChanged = applyExternalLinksArchive(archive, model, report) || archiveChanged;
+  if (workbookHasQueries(model)) archiveChanged = applyQueriesArchive(archive, model, report) || archiveChanged;
+  return archiveChanged ? zipSync(archive, { level: 6 }) : written;
 }
 
 /**
  * Builds the worksheet record.
  *
- * The whole sheet is passed rather than its parts: an enumeration of the fields
- * the writer must not forget is an enumeration that will eventually be forgotten
- * — an auto-filter was, silently, for exactly that reason.
- *
  * @param sheet Worksheet to convert.
  * @param model Workbook owning the style table.
- * @param report Report receiving degradations.
  * @returns The worksheet record.
  */
-function toWorksheet(
-  sheet: SheetModel,
-  model: WorkbookModel,
-  report: CompatibilityReport | undefined,
-): XlsxWorksheet {
+function toWorksheet(sheet: SheetModel, model: WorkbookModel): XlsxWorksheet {
   const worksheet: XlsxWorksheet = {};
 
   for (const [key, cell] of sheet.cells) {
-    worksheet[key] = toXlsxCell(cell, model, report);
+    worksheet[key] = toXlsxCell(cell, model);
   }
 
   const used = usedExtent(sheet.cells, sheet.merges);
@@ -233,25 +227,43 @@ function toWorksheet(
   }
 
   if (sheet.colWidths.size > 0 || sheet.hiddenCols.size > 0) {
-    const highest = Math.max(...sheet.colWidths.keys(), ...sheet.hiddenCols, -1);
-    const columns: { width?: number; hidden?: boolean }[] = [];
-    for (let index = 0; index <= highest; index += 1) {
-      const width = sheet.colWidths.get(index);
-      const hidden = sheet.hiddenCols.has(index);
-      columns.push({ ...(width === undefined ? {} : { width }), ...(hidden ? { hidden: true } : {}) });
+    let highest = -1;
+    for (const index of sheet.colWidths.keys()) {
+      if (Number.isInteger(index) && index >= 0 && index <= MAX_COLUMN_INDEX && index > highest) highest = index;
     }
-    worksheet['!cols'] = columns;
+    for (const index of sheet.hiddenCols) {
+      if (Number.isInteger(index) && index >= 0 && index <= MAX_COLUMN_INDEX && index > highest) highest = index;
+    }
+    if (highest >= 0) {
+      const columns: { width?: number; hidden?: boolean }[] = [];
+      for (let index = 0; index <= highest; index += 1) {
+        const width = sheet.colWidths.get(index);
+        const hidden = sheet.hiddenCols.has(index);
+        columns.push({ ...(width === undefined ? {} : { width }), ...(hidden ? { hidden: true } : {}) });
+      }
+      worksheet['!cols'] = columns;
+    }
   }
 
   if (sheet.rowHeights.size > 0 || sheet.hiddenRows.size > 0) {
-    const highest = Math.max(...sheet.rowHeights.keys(), ...sheet.hiddenRows, -1);
-    const rows: { hpt?: number; hidden?: boolean }[] = [];
-    for (let index = 0; index <= highest; index += 1) {
-      const height = sheet.rowHeights.get(index);
-      const hidden = sheet.hiddenRows.has(index);
-      rows.push({ ...(height === undefined ? {} : { hpt: height }), ...(hidden ? { hidden: true } : {}) });
+    // Only populate the dense `!rows` array below `MAX_DENSE_ROW_INDEX`; higher
+    // indices are emitted sparsely by `applyStructure` without OOM or stack overflow.
+    let highest = -1;
+    for (const index of sheet.rowHeights.keys()) {
+      if (Number.isInteger(index) && index >= 0 && index < MAX_DENSE_ROW_INDEX && index > highest) highest = index;
     }
-    worksheet['!rows'] = rows;
+    for (const index of sheet.hiddenRows) {
+      if (Number.isInteger(index) && index >= 0 && index < MAX_DENSE_ROW_INDEX && index > highest) highest = index;
+    }
+    if (highest >= 0) {
+      const rows: { hpt?: number; hidden?: boolean }[] = [];
+      for (let index = 0; index <= highest; index += 1) {
+        const height = sheet.rowHeights.get(index);
+        const hidden = sheet.hiddenRows.has(index);
+        rows.push({ ...(height === undefined ? {} : { hpt: height }), ...(hidden ? { hidden: true } : {}) });
+      }
+      worksheet['!rows'] = rows;
+    }
   }
 
   return worksheet;
@@ -280,7 +292,7 @@ function usedExtent(cells: Map<string, CellModel>, merges: readonly CellRange[])
   };
 
   for (const [key, cell] of cells) {
-    if (cell.t === 'z' && cell.s === undefined && cell.z === undefined) continue;
+    if (cell.t === 'z' && cell.s === undefined && cell.z === undefined && cell.l === undefined) continue;
     const ref = /^([A-Z]+)(\d+)$/.exec(key);
     if (ref === null) continue;
     let col = 0;
@@ -295,27 +307,25 @@ function usedExtent(cells: Map<string, CellModel>, merges: readonly CellRange[])
 /**
  * Converts a model cell to a file cell.
  *
- * A serial date is written as a number, which is how Excel itself stores dates;
- * the number format is what turns it back into a date on screen.
- *
  * @param cell Model cell.
  * @param model Workbook owning the style table.
- * @param report Report receiving degradations.
  * @returns The file cell.
  */
-function toXlsxCell(cell: CellModel, model: WorkbookModel, report: CompatibilityReport | undefined): XlsxCell {
-  const output: XlsxCell = { t: cell.t === 'd' ? 'n' : cell.t };
+function toXlsxCell(cell: CellModel, model: WorkbookModel): XlsxCell {
+  // An uncached formula (`cell.v === undefined`) must be written with `t: 'n'`
+  // and no `v` so `xlsx-format` omits `<v>` instead of writing `<v>undefined</v>`.
+  const isUncachedFormula = cell.f !== undefined && cell.v === undefined;
+  const output: XlsxCell = {
+    t: isUncachedFormula ? 'n' : cell.t === 'd' ? 'n' : cell.t,
+  };
   if (cell.t === 'e' && typeof cell.v === 'string') {
-    // A classic error travels as its code; one with no code travels as its own
-    // text, which is exactly what Excel writes for `#SPILL!` and the like. The
-    // value and the type come back unchanged, so there is nothing to report —
-    // and a warning that fires on a file that lost nothing is a warning users
-    // learn to ignore.
     output.v = errorCodeOf(cell.v) ?? cell.v;
   } else if (typeof cell.v === 'string') {
     output.v = normalizeSpreadsheetNewlines(cell.v);
   } else if (cell.v !== undefined) {
     output.v = cell.v;
+  } else if (cell.t === 's' && cell.f === undefined) {
+    output.v = '';
   }
   if (cell.f !== undefined) output.f = toFileFormula(normalizeSpreadsheetNewlines(cell.f));
   if (cell.F !== undefined) output.F = cell.F;
@@ -333,13 +343,6 @@ const DEFAULT_TEXT_COLOR = 'FF000000';
 
 /**
  * Gives a cell that holds nothing but a decoration a style the library keeps.
- *
- * The library drops a styled cell whose style it cannot express — and italic,
- * underline, and strikethrough are exactly that — so the cell would never reach
- * the sheet part and the decoration would have nowhere to attach. Stating the
- * default text colour, which is what Excel writes next to a decorated font, is
- * enough to carry the cell through; {@link applyFontDecorations} then adds the
- * decoration itself.
  *
  * @param style Model style of the cell.
  * @returns A minimal style, or `undefined` when the cell needs no carrier.
@@ -359,11 +362,6 @@ function decorationCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
 /**
  * Gives a cell whose whole style the library refuses something it will keep.
  *
- * The writer drops a cell that holds no value, no formula, and no style it can
- * express, so a formatted empty cell would simply not reach the sheet part and
- * the patch that adds the style would have nothing to patch. Stating the default
- * text colour is the smallest thing the library accepts.
- *
  * @param style Model style of the cell.
  * @returns A minimal carrier, or `undefined` when the cell needs none.
  */
@@ -375,12 +373,6 @@ function styleCarrier(style: CellStyleModel): XlsxCellStyle | undefined {
 
 /**
  * Converts a model style to a file style record.
- *
- * Only what the library carries is put here: italic, underline, and
- * strikethrough, borders other than thin and medium, pattern fills, and the
- * alignment attributes it ignores are added to the archive afterwards, once the
- * style indices exist. Sending it what it would refuse only loses information
- * earlier.
  *
  * @param style Model style.
  * @returns The file style, or `undefined` when the style carries nothing the
@@ -447,7 +439,7 @@ function toDefinedNames(model: WorkbookModel): XlsxDefinedName[] {
     const sheetIndex = name.sheetId === undefined ? -1 : model.sheets.findIndex((sheet) => sheet.id === name.sheetId);
     return {
       Name: name.name,
-      Ref: name.refersTo,
+      Ref: toFileFormula(normalizeSpreadsheetNewlines(name.refersTo)),
       ...(sheetIndex < 0 ? {} : { Sheet: sheetIndex }),
       ...(name.hidden === true ? { Hidden: true } : {}),
     };
@@ -471,6 +463,3 @@ function toProperties(model: WorkbookModel): XlsxProperties | undefined {
   if (props.description !== undefined) output.Description = props.description;
   return Object.keys(output).length === 0 ? undefined : output;
 }
-
-/** Exposed so the application can size a new document from an existing one. */
-export { getUsedRange };

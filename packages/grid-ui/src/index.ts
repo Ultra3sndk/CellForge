@@ -6,6 +6,38 @@
  */
 
 export { AppShell, type AppShellProps } from './AppShell.js';
+export {
+  GoalSeekDialog,
+  SolverDialog,
+  type GoalSeekDialogDraft,
+  type GoalSeekDialogOutcome,
+  type GoalSeekDialogProps,
+  type SolverConstraintDraft,
+  type SolverDialogDraft,
+  type SolverDialogOutcome,
+  type SolverDialogProps,
+} from './AnalysisDialogs.js';
+export { ChartDialog, type ChartDialogDraft, type ChartDialogProps } from './ChartDialog.js';
+export { ChartLayer, type ChartLayerProps } from './ChartLayer.js';
+export {
+  ExternalLinksDialog,
+  QueriesDialog,
+  type ExternalLinksDialogProps,
+  type PickedDataFile,
+  type QueriesDialogProps,
+} from './DataDialogs.js';
+export { PageSetupPdfDialog, type PageSetupPdfDialogProps } from './PageSetupPdfDialog.js';
+export {
+  CommentDialog,
+  DrawingDialog,
+  PivotDialog,
+  TableDialog,
+  type CommentDialogProps,
+  type DrawingDialogProps,
+  type PickedImageFile,
+  type PivotDialogProps,
+  type TableDialogProps,
+} from './SheetObjectsDialogs.js';
 export { editsDocument } from './commands.js';
 export { CellForgeGrid, type CellForgeGridProps, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
 export { copyFor, localeFromLanguages, type GridCopy, type GridLocale } from './i18n.js';

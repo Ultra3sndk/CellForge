@@ -33,6 +33,8 @@ describe('the dialog strings', () => {
       }
       expect(copy.discardMessage('Budget.xlsx'), locale).toContain('Budget.xlsx');
     }
+    expect(dialogCopyFor('fr').untitled).toBe('Sans titre');
+    expect(dialogCopyFor('en').untitled).toBe('Untitled');
   });
 
   it('say different things in the two languages', () => {

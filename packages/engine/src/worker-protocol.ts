@@ -7,7 +7,7 @@
 
 import type { CellType } from '@cellforge/model';
 
-import type { ComputedCell, EngineChange, EvaluateRequest } from './ports.js';
+import type { ComputedCell, EngineChange, EvaluateRequest, RecalcResult } from './ports.js';
 
 /** A whole worksheet, as sent to the worker when a workbook is loaded. */
 export interface WorkbookHandoff {
@@ -17,21 +17,22 @@ export interface WorkbookHandoff {
 
 /** Requests the user interface sends to the worker. */
 export type EngineRequest =
-  | { readonly kind: 'load'; readonly workbook: WorkbookHandoff }
+  | { readonly kind: 'load'; readonly requestId?: number; readonly workbook: WorkbookHandoff }
   | { readonly kind: 'recalc'; readonly requestId: number; readonly changes: readonly EngineChange[] }
   | { readonly kind: 'evaluate'; readonly requestId: number; readonly request: EvaluateRequest }
-  | { readonly kind: 'dispose' };
+  | { readonly kind: 'dispose'; readonly requestId?: number };
 
 /** A cell the worker computed, tagged with the worksheet that owns it. */
 export type EngineCell = ComputedCell;
 
 /** Replies the worker sends back. */
 export type EngineResponse =
-  | { readonly kind: 'loaded' }
+  | { readonly kind: 'loaded'; readonly requestId?: number }
   | {
       readonly kind: 'recalculated';
       readonly requestId: number;
       readonly computed: readonly EngineCell[];
+      readonly failures: RecalcResult['failures'];
       readonly durationMs: number;
     }
   | { readonly kind: 'evaluated'; readonly requestId: number; readonly cell: EngineCell | undefined }

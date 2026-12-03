@@ -163,4 +163,47 @@ describe('spills typed in the grid', () => {
     expect(anchor.fd).toBe(1);
     expect(anchor.ref).toBe('C1:C3');
   });
+
+  it('does not extend a staggered spill into cells already claimed by a neighbouring spill', () => {
+    const model = createEmptyWorkbook({ firstSheetName: 'S' });
+    const sheet = model.sheets[0]!;
+    // Insert A2 before B1 on purpose so iteration order cannot mask the overlap.
+    setCell(sheet, 'A2', { t: 'n', v: 10, f: 'SEQUENCE(2,1,10)' });
+    setCell(sheet, 'B1', { t: 'n', v: 1, f: 'SEQUENCE(3)' });
+    const source = worksheetShowing({
+      '0,1': { f: '=SEQUENCE(3)', v: 1, t: 2, isInArrayFormulaRange: true },
+      '1,1': { v: 2, t: 2, isInArrayFormulaRange: true },
+      '2,1': { v: 3, t: 2, isInArrayFormulaRange: true },
+      '1,0': { f: '=SEQUENCE(2,1,10)', v: 10, t: 2, isInArrayFormulaRange: true },
+      '2,0': { v: 11, t: 2, isInArrayFormulaRange: true },
+    });
+
+    const cells = fromUniverWorkbook(snapshotOf(model), {
+      previous: model,
+      spillSources: new Map([[sheet.id, source]]),
+    }).sheets[0]!.cells;
+
+    expect(cells.get('B1')).toMatchObject({ D: true, F: 'B1:B3', v: 1 });
+    expect(cells.get('A2')).toMatchObject({ D: true, F: 'A2:A3', v: 10 });
+    expect(cells.get('B2')).toEqual({ t: 'n', v: 2 });
+    expect(cells.get('A3')).toEqual({ t: 'n', v: 11 });
+  });
+
+  it('refreshes the anchor value and type from the live SpillSource', () => {
+    const model = createEmptyWorkbook({ firstSheetName: 'S' });
+    const sheet = model.sheets[0]!;
+    setCell(sheet, 'C1', { t: 'n', f: 'SEQUENCE(2)' });
+    const source = worksheetShowing({
+      '0,2': { f: '=SEQUENCE(2)', v: 42, t: 2, isInArrayFormulaRange: true },
+      '1,2': { v: 43, t: 2, isInArrayFormulaRange: true },
+    });
+
+    const cells = fromUniverWorkbook(snapshotOf(model), {
+      previous: model,
+      spillSources: new Map([[sheet.id, source]]),
+    }).sheets[0]!.cells;
+
+    expect(cells.get('C1')).toMatchObject({ t: 'n', v: 42, D: true, F: 'C1:C2' });
+    expect(cells.get('C2')).toEqual({ t: 'n', v: 43 });
+  });
 });

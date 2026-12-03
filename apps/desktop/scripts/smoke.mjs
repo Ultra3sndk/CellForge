@@ -24,6 +24,9 @@ import { applicationArguments, applicationExecutable, buildApplication } from '.
 const profileDirectory = fileURLToPath(new URL('../.cache/smoke-profile', import.meta.url));
 const logPath = fileURLToPath(new URL('../.cache/smoke.log', import.meta.url));
 
+/** Parent-side safety timeout in case Electron hangs before arming its own timer. */
+const TIMEOUT_MS = 90_000;
+
 /** Prints whatever the application managed to record before exiting. */
 function printLog() {
   try {
@@ -36,6 +39,7 @@ function printLog() {
 
 await buildApplication();
 
+rmSync(profileDirectory, { recursive: true, force: true });
 mkdirSync(profileDirectory, { recursive: true });
 rmSync(logPath, { force: true });
 
@@ -48,9 +52,23 @@ const child = spawn(applicationExecutable(), applicationArguments(['--smoke-test
   },
 });
 
+let timedOut = false;
+const watchdog = setTimeout(() => {
+  timedOut = true;
+  console.error(`cellforge: smoke test timed out after ${String(TIMEOUT_MS / 1000)} s`);
+  child.kill('SIGKILL');
+}, TIMEOUT_MS);
+
+child.on('error', (error) => {
+  clearTimeout(watchdog);
+  console.error(`cellforge: failed to launch smoke test: ${error.message}`);
+  process.exit(1);
+});
+
 child.on('exit', (code) => {
+  clearTimeout(watchdog);
   printLog();
-  if (code === 0) console.log('cellforge: smoke test passed');
-  else console.error(`cellforge: smoke test failed with exit code ${String(code)}`);
-  process.exit(code ?? 1);
+  if (!timedOut && code === 0) console.log('cellforge: smoke test passed');
+  else if (!timedOut) console.error(`cellforge: smoke test failed with exit code ${String(code)}`);
+  process.exit(!timedOut && code === 0 ? 0 : 1);
 });

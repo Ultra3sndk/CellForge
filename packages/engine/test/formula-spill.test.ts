@@ -400,10 +400,145 @@ describe('the engine as a calculation port', () => {
     const empty = new FormulaEngine();
     await expect(empty.recalc([])).rejects.toThrow(/no workbook/);
 
-    const { workbook } = fixture();
+    const { workbook, sheet } = fixture();
+    setFormula(sheet, 'H1', 'SUM(B1:B6)');
+    empty.load(workbook);
+    const loaded = await empty.recalc([]);
+    expect(loaded.computed.find((c) => c.key === 'H1')?.value).toBe(22);
+
     const engine = createFormulaEngine(workbook);
     engine.dispose();
     expect(() => engine.calculate()).toThrow(/disposed/);
     await expect(engine.evaluate({ sheetId: 'x', formula: '1' })).rejects.toThrow(/disposed/);
+  });
+
+  it('handles A1# on 1x1 dynamic results, errors, cycles, and multi-cell ranges', () => {
+    const { workbook, sheet } = fixture();
+    setFormula(sheet, 'H1', 'FILTER(B1:B6,B1:B6=8)');
+    setFormula(sheet, 'J1', 'SUM(H1#)');
+    setFormula(sheet, 'J2', 'ROWS(H1#)');
+    setFormula(sheet, 'J3', 'SUM(H1:H2#)');
+
+    setCellValue(sheet, 'L2', 'blocker');
+    setFormula(sheet, 'L1', 'SEQUENCE(3)');
+    setFormula(sheet, 'M1', 'SUM(L1#)');
+
+    setFormula(sheet, 'N1', '1/0');
+    setFormula(sheet, 'O1', 'N1#');
+
+    setFormula(sheet, 'P1', 'SUM(P1#)');
+
+    const cells = calculateWorkbook(workbook).cells.get(sheet.id)!;
+    expect(cells.get('J1')?.value).toBe(8);
+    expect(cells.get('J2')?.value).toBe(1);
+    expect(cells.get('J3')?.value).toBe('#VALUE!');
+    expect(cells.get('M1')?.value).toBe('#SPILL!');
+    expect(cells.get('O1')?.value).toBe('#DIV/0!');
+    expect(cells.get('P1')?.value).toBe('#CALC!');
+  });
+
+  it('reads unquoted accented sheet names and evaluates @ implicit intersection at cell row', () => {
+    const { workbook, sheet } = fixture();
+    const other = { ...sheet, id: 's-accent', name: 'Données', cells: new Map() };
+    setCellValue(other, 'A1', 42);
+    workbook.sheets.push(other);
+    setFormula(sheet, 'H1', 'Données!A1');
+    setFormula(sheet, 'H4', '@B1:B6');
+
+    const cells = calculateWorkbook(workbook).cells.get(sheet.id)!;
+    expect(cells.get('H1')?.value).toBe(42);
+    expect(cells.get('H4')?.value).toBe(8);
+  });
+
+  it('bounds legacy CSE ranges, broadcasts scalars/vectors across CSE F, and bounds evaluate() preview spills', async () => {
+    const { workbook, sheet } = fixture();
+    setCell(sheet, 'H1', { t: 'n', f: '5', F: 'H1:H4', v: 0 });
+    setCell(sheet, 'I1', { t: 'n', f: 'D1:E1', F: 'I1:J3', v: 0 });
+    setCell(sheet, 'K1', { t: 'n', f: '1', F: 'A1:XFD1048576', v: 0 });
+    applyCalculation(workbook, calculateWorkbook(workbook));
+
+    expect([1, 2, 3, 4].map((r) => sheet.cells.get(`H${r}`)?.v)).toEqual([5, 5, 5, 5]);
+    expect(sheet.cells.get('I3')?.v).toBe(1);
+    expect(sheet.cells.get('J3')?.v).toBe(2);
+    expect(sheet.cells.get('K1')?.v).toBe('#NUM!');
+
+    const engine = createFormulaEngine(workbook);
+    const preview = await engine.evaluate({
+      sheetId: sheet.id,
+      formula: 'SEQUENCE(10)',
+      at: { row: 1_048_570, col: 0 },
+    });
+    expect(preview).toMatchObject({ type: 'e', value: '#SPILL!', spill: 'A1048571' });
+  });
+
+  it('avoids false #CALC! when a remembered spill stops spilling and sees a replacement spill on released cells', () => {
+    const { workbook, sheet } = fixture();
+    setCellValue(sheet, 'C1', 1);
+    setFormula(sheet, 'H1', 'IF(C1=1,SEQUENCE(3),H2+1)');
+    applyCalculation(workbook, calculateWorkbook(workbook));
+    expect(sheet.cells.get('H1')).toMatchObject({ v: 1, F: 'H1:H3', D: true });
+
+    // Now C1=0: H1 stops spilling and reads H2 (which is now released blank), so H1 = 1 (not #CALC!).
+    setCellValue(sheet, 'C1', 0);
+    const calc1 = calculateWorkbook(workbook);
+    expect(calc1.cells.get(sheet.id)?.get('H1')?.value).toBe(1);
+
+    // Another spill G2:I2 claims H2 while earlier cell C2 reads H2: C2 must see the new spill value 11.
+    setFormula(sheet, 'C2', 'H2');
+    setFormula(sheet, 'G2', 'SEQUENCE(1,3,10)');
+    const calc2 = calculateWorkbook(workbook);
+    expect(calc2.cells.get(sheet.id)?.get('C2')?.value).toBe(11);
+    expect(calc2.cells.get(sheet.id)?.get('H1')?.value).toBe(12);
+  });
+
+  it('clears stale formatted w and preserves hyperlinks on spilled and released cells', () => {
+    const { workbook, sheet } = fixture();
+    setCell(sheet, 'H1', { t: 'n', v: 1, w: 'stale', f: 'SEQUENCE(B1)' });
+    setCell(sheet, 'H2', { t: 'z', l: { target: 'https://example.com', tooltip: 'Link 2' } });
+    setCell(sheet, 'H3', { t: 'z', l: { target: 'https://example.org' } });
+    applyCalculation(workbook, calculateWorkbook(workbook));
+
+    expect(sheet.cells.get('H1')?.w).toBeUndefined();
+    expect(sheet.cells.get('H2')?.l).toEqual({ target: 'https://example.com', tooltip: 'Link 2' });
+    expect(sheet.cells.get('H3')?.l).toEqual({ target: 'https://example.org' });
+
+    setCellValue(sheet, 'B1', 2);
+    applyCalculation(workbook, calculateWorkbook(workbook));
+    expect(sheet.cells.get('H3')).toEqual({ t: 'z', l: { target: 'https://example.org' } });
+  });
+
+  it('reports released cells and 1x1 spill shrinkage in FormulaEngine.recalc()', async () => {
+    const { workbook, sheet } = fixture();
+    setFormula(sheet, 'H1', 'SEQUENCE(B1)');
+    const engine = createFormulaEngine(workbook);
+    engine.apply();
+    expect(sheet.cells.get('H1')).toMatchObject({ v: 1, F: 'H1:H3', D: true });
+
+    // Shrink spill to 1x1 while anchor value remains 1!
+    setCellValue(sheet, 'B1', 1);
+    const shrunk = await engine.recalc([]);
+    expect(shrunk.computed.find((c) => c.key === 'H1')).toMatchObject({ key: 'H1', value: 1 });
+    expect(shrunk.computed.find((c) => c.key === 'H2')).toMatchObject({ key: 'H2', type: 'z', display: '' });
+    expect(shrunk.computed.find((c) => c.key === 'H3')).toMatchObject({ key: 'H3', type: 'z', display: '' });
+
+    engine.apply();
+    expect((await engine.recalc([])).computed).toEqual([]);
+  });
+
+  it('reports a failure when spill dependencies exceed MAX_PASSES', () => {
+    const { workbook, sheet } = fixture();
+    sheet.cells.clear();
+    setFormula(sheet, 'A1', 'B2');
+    setFormula(sheet, 'B1', 'IF(C2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'C1', 'IF(D2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'D1', 'IF(E2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'E1', 'IF(F2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'F1', 'IF(G2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'G1', 'IF(H2>0,SEQUENCE(2),0)');
+    setFormula(sheet, 'H1', 'SEQUENCE(2)');
+
+    const calculation = calculateWorkbook(workbook);
+    expect(calculation.failures.length).toBeGreaterThan(0);
+    expect(calculation.failures[0]?.reason).toMatch(/passes/i);
   });
 });

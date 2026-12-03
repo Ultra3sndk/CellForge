@@ -61,6 +61,9 @@ describe('cell keys', () => {
 
   it('rejects malformed addresses', () => {
     expect(parseCellKey('A0')).toBeUndefined();
+    expect(parseCellKey('A01')).toBeUndefined();
+    expect(parseCellKey('$A$01')).toBeUndefined();
+    expect(parseCellKey('B002')).toBeUndefined();
     expect(parseCellKey('1A')).toBeUndefined();
     expect(parseCellKey('A')).toBeUndefined();
     expect(parseCellKey('XFE1')).toBeUndefined();
@@ -132,5 +135,14 @@ describe('formula references', () => {
     expect(quoteSheetName('Q1 2026')).toBe("'Q1 2026'");
     expect(quoteSheetName("Bob's sheet")).toBe("'Bob''s sheet'");
     expect(qualifyReference('Q1 2026', 'A1')).toBe("'Q1 2026'!A1");
+  });
+
+  it('quotes names colliding with A1 addresses, R1C1 tokens, or booleans', () => {
+    for (const ambiguous of ['A1', 'Q1', 'FY2026', 'XFD1048576', 'R1C1', 'RC', 'r2c3', 'R', 'C', 'TRUE', 'FALSE', 'true']) {
+      expect(quoteSheetName(ambiguous), ambiguous).toBe(`'${ambiguous}'`);
+    }
+    expect(quoteSheetName('XFE1')).toBe('XFE1');
+    expect(quoteSheetName('A1048577')).toBe('A1048577');
+    expect(quoteSheetName('Sheet1')).toBe('Sheet1');
   });
 });

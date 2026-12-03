@@ -100,10 +100,26 @@ describe('references', () => {
     expect(shown('SUM(A1#)')).toBe('SUM((A1#))');
   });
 
+  it('reads Unicode unquoted sheet names and identifiers', () => {
+    expect(shown('Prêt!B3')).toBe('Prêt!B3');
+    expect(shown('Données!A1:B2')).toBe('Données!A1:B2');
+    expect(shown('LET(coût,10,coût*2)')).toBe('LET($COÛT 10 ($COÛT * 2))');
+    expect(shown('Sheet1!A1:Sheet1!B2')).toBe('Sheet1!A1:B2');
+  });
+
+  it('reads the implicit intersection operator @', () => {
+    expect(shown('@A1:A3')).toBe('(@A1:A3)');
+    expect(shown('-@A1:A3')).toBe('(-(@A1:A3))');
+    expect(shown('@A1#')).toBe('(@(A1#))');
+    expect(shown('@SEQUENCE(3)')).toBe('(@SEQUENCE(3))');
+  });
+
   it('tells a name from a cell, and a function from a name', () => {
     expect(shown('LET(x,1,x)')).toBe('LET($X 1 $X)');
     expect(shown('LOG10(100)')).toBe('LOG10(100)');
     expect(shown('ABCD1')).toBe('$ABCD1');
+    expect(shown('M01')).toBe('$M01');
+    expect(shown('Q01')).toBe('$Q01');
     expect(shown('rate')).toBe('$RATE');
   });
 });
@@ -140,8 +156,34 @@ describe('what it refuses', () => {
     ['A:A', 'Whole row and column'],
     ['1 ? 2', 'Unexpected'],
     ["'sheet'", 'must be a sheet'],
+    ['$A$0', 'Invalid cell reference'],
+    ['$XFE$1', 'Invalid cell reference'],
+    ['$A$01', 'Invalid cell reference'],
+    ['$A$1(2)', 'Invalid cell reference'],
+    ['$A$1!B1', 'Invalid sheet name'],
+    ['Sheet1!A1:Sheet2!B2', '3D sheet ranges'],
+    ['A1:Sheet2!B2', '3D sheet ranges'],
+    ['{A1}', 'literal values'],
+    ['{SUM(1,2)}', 'literal values'],
+    ['{{1,2}}', 'literal values'],
+    ['{1+2}', 'Expected'],
+    ['{}', 'literal values'],
   ])('rejects %j', (text, reason) => {
     expect(() => parseFormula(text)).toThrow(FormulaSyntaxError);
     expect(() => parseFormula(text)).toThrow(new RegExp(reason, 'i'));
+  });
+
+  it('rejects deeply nested formulas with FormulaSyntaxError instead of overflowing the stack', () => {
+    const deepParens = `${'('.repeat(200)}1${')'.repeat(200)}`;
+    const deepUnary = `${'-'.repeat(200)}1`;
+    const deepCalls = `${'SUM('.repeat(200)}1${')'.repeat(200)}`;
+    expect(() => parseFormula(deepParens)).toThrow(FormulaSyntaxError);
+    expect(() => parseFormula(deepUnary)).toThrow(FormulaSyntaxError);
+    expect(() => parseFormula(deepCalls)).toThrow(FormulaSyntaxError);
+  });
+
+  it('tokenizes large flat formulas in linear time', () => {
+    const formula = Array.from({ length: 3000 }, (_, i) => `A${(i % 10) + 1}`).join('+');
+    expect(parseFormula(formula).t).toBe('binary');
   });
 });

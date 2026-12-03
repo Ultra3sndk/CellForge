@@ -5,10 +5,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DATE_SYSTEM_OFFSET_DAYS,
+  addChart,
   addExternalLink,
+  addPivot,
   cloneWorkbook,
+  createChart,
   createEmptyWorkbook,
   createExternalLink,
+  createPivotTable,
   externalLinkFingerprint,
   externalReferenceText,
   findExternalReferences,
@@ -16,6 +21,7 @@ import {
   getExternalLink,
   refreshExternalLink,
   removeExternalLink,
+  setCell,
   setCellValue,
   setExternalCell,
   setExternalLinkTarget,
@@ -54,6 +60,18 @@ describe('findExternalReferences', () => {
     expect(reference?.sheet).toBe("L'an 2");
     expect(externalReferenceText(1, "L'an 2", 'A1')).toBe("'[1]L''an 2'!A1");
   });
+
+  it('finds sheet-scoped defined names, whole column/row ranges, unquoted Unicode sheets, and quotes inside sheet names', () => {
+    const found = findExternalReferences(
+      `[1]Sheet1!TaxRate+SUM([1]Données!A:B)+SUM([2]Prix!$1:$5)+'[1]Sheet "A"'!C3+"[2]Ignored!D4"`,
+    );
+    expect(found.map((r) => [r.link, r.sheet, r.ref, r.text])).toEqual([
+      [1, 'Sheet1', undefined, 'TaxRate'],
+      [1, 'Données', 'A:B', 'A:B'],
+      [2, 'Prix', '1:5', '$1:$5'],
+      [1, 'Sheet "A"', 'C3', 'C3'],
+    ]);
+  });
 });
 
 describe('the link list', () => {
@@ -82,6 +100,10 @@ describe('the link list', () => {
     setExternalCell(link, 'S', 'A1', undefined);
     expect(getExternalCell(link, 'S', 'A1')).toBeUndefined();
     expect(() => setExternalCell(link, 'S', 'ZZZ', 1)).toThrow(/Invalid cell/);
+    expect(() => setExternalCell(link, 'S', 'A4', { error: 'boom' })).toThrow(TypeError);
+    expect(() => setExternalCell(link, 'S', 'A4', Number.NaN)).toThrow(TypeError);
+    expect(() => setExternalCell(link, 'S', 'A4', Number.POSITIVE_INFINITY)).toThrow(TypeError);
+    expect(getExternalCell(link, 'S', 'A4')).toBeUndefined();
   });
 
   it('survives a clone as an independent copy', () => {
@@ -97,18 +119,36 @@ describe('the link list', () => {
 });
 
 describe('removeExternalLink', () => {
-  it('turns its references into #REF! and renumbers the later links', () => {
+  it('turns its references into #REF!, renumbers later links, updates charts/pivots, drops stale cache, and leaves lower links verbatim', () => {
     const workbook = createEmptyWorkbook();
     const sheet = workbook.sheets[0]!;
     for (const name of ['un.xlsx', 'deux.xlsx', 'trois.xlsx']) addExternalLink(workbook, createExternalLink({ target: name }));
-    setFormula(sheet, 'A1', '[1]S!A1+[2]S!A1+\'[3]Deux mots\'!B2');
+    setCell(sheet, 'A1', { t: 'n', v: 42, w: '42', f: "[1]S!A1+[2]S!A1+'[3]Deux mots'!B2" });
+    setCell(sheet, 'A2', { t: 'n', v: 5, f: "'[1]S'!A1" });
     workbook.definedNames.push({ name: 'Taux', refersTo: '[2]!Taux' });
+
+    setCellValue(sheet, 'C1', 'K');
+    setCellValue(sheet, 'D1', 'V');
+    setCellValue(sheet, 'C2', 'x');
+    setCellValue(sheet, 'D2', 1);
+    const chart = createChart(sheet, { type: 'col', dataRange: 'C1:D2' });
+    chart.series[0]!.values = '[3]Prix!$B$2:$B$5';
+    addChart(sheet, chart);
+    const pivot = createPivotTable(workbook, sheet, { sourceRange: 'C1:D2', rowFields: ['K'], dataFields: ['V'] });
+    pivot.sourceRef = '[2]Prix!$A$1:$B$5';
+    addPivot(sheet, pivot);
 
     const { removed, formulasRewritten } = removeExternalLink(workbook, 2);
 
     expect(removed.target).toBe('deux.xlsx');
-    expect(formulasRewritten).toBe(2);
+    expect(formulasRewritten).toBe(4);
     expect(sheet.cells.get('A1')!.f).toBe("[1]S!A1+#REF!+'[2]Deux mots'!B2");
+    expect(sheet.cells.get('A1')!.v).toBeUndefined();
+    expect(sheet.cells.get('A1')!.w).toBeUndefined();
+    // Link 1 was not touched or unnecessarily reformatted.
+    expect(sheet.cells.get('A2')!.f).toBe("'[1]S'!A1");
+    expect(chart.series[0]!.values).toBe('[2]Prix!$B$2:$B$5');
+    expect(pivot.sourceRef).toBe('#REF!');
     expect(workbook.definedNames[0]!.refersTo).toBe('#REF!');
     expect(workbook.externalLinks!.map((link) => link.target)).toEqual(['un.xlsx', 'trois.xlsx']);
     removeExternalLink(workbook, 1);
@@ -156,16 +196,37 @@ describe('refreshExternalLink', () => {
     expect(sheet.cells.get('A2')).toMatchObject({ v: 20 });
   });
 
-  it('reports a missing sheet and keeps its old values, flagged', () => {
+  it('reports a missing sheet, keeps its old values flagged, and does not clobber referencing cells with 0', () => {
     const { workbook } = linked();
     const source = target();
     source.sheets[0]!.name = 'Renommee';
     const result = refreshExternalLink(workbook, 1, source);
     const link = workbook.externalLinks![0]!;
     expect(result.missingSheets).toEqual(['Prix']);
+    expect(result.updatedFormulas).toBe(0);
+    expect(result.staleFormulas).toBe(4);
     expect(link.cache[0]).toMatchObject({ sheet: 'Prix', refreshError: true });
     expect(getExternalCell(link, 'Prix', 'B2')?.v).toBe(10);
+    expect(workbook.sheets[0]!.cells.get('A3')).toMatchObject({ t: 's', v: 'old' });
     expect(link.sheetNames).toEqual(['Renommee']);
+  });
+
+  it('compensates DATE_SYSTEM_OFFSET_DAYS on date cells when dateSystem differs between workbooks', () => {
+    const source1904 = createEmptyWorkbook({ firstSheetName: 'Dates', dateSystem: '1904' });
+    setCell(source1904.sheets[0]!, 'A1', { t: 'd', v: 43_830 });
+    const dest1900 = createEmptyWorkbook({ firstSheetName: 'Main', dateSystem: '1900' });
+    addExternalLink(dest1900, createExternalLink({ target: 'dates.xlsx', sheetNames: ['Dates'] }));
+    setFormula(dest1900.sheets[0]!, 'A1', '[1]Dates!A1');
+    refreshExternalLink(dest1900, 1, source1904);
+    expect(dest1900.sheets[0]!.cells.get('A1')?.v).toBe(43_830 + DATE_SYSTEM_OFFSET_DAYS);
+
+    const source1900 = createEmptyWorkbook({ firstSheetName: 'Dates', dateSystem: '1900' });
+    setCell(source1900.sheets[0]!, 'A1', { t: 'd', v: 45_292 });
+    const dest1904 = createEmptyWorkbook({ firstSheetName: 'Main', dateSystem: '1904' });
+    addExternalLink(dest1904, createExternalLink({ target: 'dates.xlsx', sheetNames: ['Dates'] }));
+    setFormula(dest1904.sheets[0]!, 'A1', '[1]Dates!A1');
+    refreshExternalLink(dest1904, 1, source1900);
+    expect(dest1904.sheets[0]!.cells.get('A1')?.v).toBe(45_292 - DATE_SYSTEM_OFFSET_DAYS);
   });
 
   it('counts nothing as changed when the source still says the same', () => {

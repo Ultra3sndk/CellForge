@@ -96,6 +96,45 @@ export async function roundTrip(bytes: Uint8Array, rounds = 3): Promise<RoundTri
 const STYLE_WARNINGS = ['gradientFills', 'fontAttributes', 'fillPatterns', 'borderStyles', 'alignment'];
 
 /**
+ * Warnings that explain a change in each slot of {@link styleKey}'s 5-tuple:
+ * `[font, fill, border, alignment, numFmt]`.
+ */
+const STYLE_SLOT_WARNINGS: readonly (readonly string[])[] = [
+  ['fontAttributes', 'themeColors'],
+  ['gradientFills', 'fillPatterns', 'themeColors'],
+  ['borderStyles', 'themeColors'],
+  ['alignment'],
+  [],
+];
+
+/**
+ * Reports whether the flagged warnings explain the specific style slot(s) that
+ * differed in `detail`. Prevents a fill warning from hiding a lost font or border.
+ */
+function explainsStyle(detail: string, predicted: ReadonlySet<string>): boolean {
+  const match = /^style (.+) became (.+)$/.exec(detail);
+  if (match !== null) {
+    try {
+      const left = JSON.parse(match[1]!) as unknown;
+      const right = JSON.parse(match[2]!) as unknown;
+      if (Array.isArray(left) && Array.isArray(right) && left.length === 5 && right.length === 5) {
+        let changed = false;
+        for (let slot = 0; slot < 5; slot += 1) {
+          if (JSON.stringify(left[slot]) === JSON.stringify(right[slot])) continue;
+          changed = true;
+          const allowed = STYLE_SLOT_WARNINGS[slot] ?? [];
+          if (!allowed.some((feature) => predicted.has(feature))) return false;
+        }
+        return changed;
+      }
+    } catch {
+      // Fall through for synthetic test strings.
+    }
+  }
+  return STYLE_WARNINGS.some((feature) => predicted.has(feature));
+}
+
+/**
  * The features that explain a part the writer does not carry, keyed by the part.
  *
  * A part the file holds and the writer drops on purpose has to be announced in
@@ -159,7 +198,7 @@ function explainsPart(difference: Difference, predicted: ReadonlySet<string>): b
  */
 function isExcusable(difference: Difference, predicted: ReadonlySet<string>): boolean {
   if (difference.detail.startsWith('style ')) {
-    return STYLE_WARNINGS.some((feature) => predicted.has(feature));
+    return explainsStyle(difference.detail, predicted);
   }
   // The number format needs no excuse of its own any more: it is compared on the
   // cell, where the format's own default is read as no statement, so a format the

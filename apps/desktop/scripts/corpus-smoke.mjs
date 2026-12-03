@@ -18,13 +18,12 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { applicationArguments, applicationExecutable, buildApplication } from './application.mjs';
+import { applicationArguments, applicationExecutable, buildApplication, readLog } from './application.mjs';
 
-const appDirectory = fileURLToPath(new URL('..', import.meta.url));
 const corpusDirectory = fileURLToPath(new URL('../../../fixtures/private/', import.meta.url));
 const profileDirectory = fileURLToPath(new URL('../.cache/corpus-profile', import.meta.url));
 const logPath = fileURLToPath(new URL('../.cache/corpus.log', import.meta.url));
@@ -64,19 +63,6 @@ await buildApplication();
 rmSync(profileDirectory, { recursive: true, force: true });
 
 /**
- * Reads the application log, tolerating its absence.
- *
- * @returns The log content, or an empty string.
- */
-function readLog() {
-  try {
-    return readFileSync(logPath, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
-/**
  * Opens one file in the application and waits for what the grid gave back.
  *
  * @param file Workbook to open.
@@ -97,15 +83,15 @@ async function checkOne(file) {
   const deadline = Date.now() + TIMEOUT_MS;
   let outcome;
   while (outcome === undefined && Date.now() < deadline) {
-    const log = readLog();
+    const log = readLog(logPath);
     outcome = markers.find((marker) => log.includes(marker));
     if (outcome === undefined) {
-      if (child.exitCode !== null) outcome = markers.find((marker) => readLog().includes(marker));
+      if (child.exitCode !== null) outcome = markers.find((marker) => readLog(logPath).includes(marker));
       else await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
   }
 
-  const log = readLog().trim();
+  const log = readLog(logPath).trim();
   child.kill('SIGKILL');
   // Signalled is not gone: a launch that still holds this script's pipes makes
   // the caller wait for a process nobody is looking at any more.
