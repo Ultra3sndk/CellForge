@@ -1,0 +1,139 @@
+# Guide utilisateur — CellForge
+
+> Mis à jour le 03/12/2026. Voir [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md),
+> [SHORTCUTS](SHORTCUTS.md), [COMPATIBILITY](COMPATIBILITY.md) et [EXPLOITATION](EXPLOITATION.md).
+
+## Ouvrir l'application
+
+CellForge s'utilise comme application desktop autonome sur Windows 11, macOS et Linux.
+
+- **Depuis l'application empaquetée (macOS)** : ouvrir `apps/desktop/release/mac-universal/CellForge.app` ou monter l'image disque `apps/desktop/release/CellForge-0.1.0-universal.dmg`. Les paquets de distribution privée n'étant pas signés (décision du 13/10/2026), macOS Gatekeeper (ou Windows SmartScreen sur l'installeur Windows) affiche un avertissement au premier lancement : confirmer l'ouverture après vérification de l'empreinte `SHA256SUMS.txt` si nécessaire.
+- **Depuis les sources (développement)** :
+  ```bash
+  pnpm install
+  pnpm dev
+  ```
+- **Ouvrir directement un fichier** : passer le chemin d'un fichier `.xlsx` ou `.xlsm` en argument au lancement ou l'ouvrir via le système. CellForge utilise un verrou d'instance unique : une seconde invocation ramène la fenêtre déjà ouverte au premier plan et y charge le classeur demandé.
+
+La langue des menus, des boîtes de dialogue et de la grille suit automatiquement la langue du système (**français** par défaut, **anglais** si la langue système commence par `en`). L'enveloppe s'adapte également au thème clair ou sombre du système (`prefers-color-scheme`).
+
+## Découvrir l'écran principal
+
+La fenêtre principale s'organise de haut en bas en six zones :
+
+1. **Barre de menus native** : `Fichier`, `Édition`, `Insertion`, `Données`, `Outils`, `Affichage` et `Fenêtre` (tous les raccourcis sont détaillés dans [SHORTCUTS.md](SHORTCUTS.md)).
+2. **Barre d'en-tête** : logo `CF`, nom du classeur actif (accompagné d'une pastille orange lorsque des modifications ne sont pas encore enregistrées), et boutons d'action rapide : `Nouveau`, `Ouvrir`, `Enregistrer`, `Enregistrer sous`, `Importer un CSV`, `Exporter en CSV`, `PDF`, `Insérer un graphique`.
+3. **Bandeaux contextuels** (affichés à la demande) :
+   - **Champ de recherche** (`Ctrl+F` / `Cmd+F`) : recherche dans tout le classeur ;
+   - **Bandeau d'information** : confirmations d'import/export CSV, restauration après arrêt brutal ou messages d'erreur (fermable par `×`) ;
+   - **Bandeau de compatibilité** : liste les fonctionnalités du fichier qui seraient dégradées ou perdues à l'enregistrement.
+4. **Barre de formule** : référence de la sélection active (`A1` ou `A1:C4`), icône `fx` et champ d'édition directe d'une valeur ou formule (`Entrée` pour valider, `Échap` pour rétablir le contenu précédent).
+5. **Grille tableur (Univer 1.0 OSS)** : barre d'outils de mise en forme, grille canvas, poignée de recopie (carré en bas à droite de la sélection), onglets de feuilles, zoom en pied de grille et calque interactif des graphiques (`ChartLayer`).
+6. **Barre d'état** : état courant (`Prêt`) et statistiques instantanées de la sélection (`Nombre`, `Somme`, `Moyenne` dès qu'au moins une cellule numérique est sélectionnée, jusqu'à 200 000 cellules).
+
+## Utilisation pas à pas
+
+### 1. Créer, ouvrir et enregistrer un classeur `.xlsx`
+
+1. **Créer** : cliquer sur `Nouveau` ou appuyer sur `Ctrl+N` (`Cmd+N` sur macOS). Un classeur vierge s'ouvre avec une feuille nommée `Feuille1` (ou `Sheet1` en anglais).
+2. **Ouvrir** : cliquer sur `Ouvrir` (`Ctrl+O` / `Cmd+O`) et choisir un classeur `.xlsx` ou `.xlsm`. Les 10 derniers fichiers ouverts encore présents sur le disque sont accessibles dans `Fichier ▸ Ouvrir un fichier récent` (le chemin complet apparaît en infobulle pour distinguer deux fichiers homonymes).
+3. **Vérifier le bandeau de compatibilité** : à l'ouverture, CellForge inventorie l'archive. Si un élément est dégradé ou non pris en charge (par exemple des macros VBA, du texte enrichi multi-styles dans une même cellule ou un format par défaut de ligne/colonne), le bandeau jaune **Compatibilité** l'indique immédiatement.
+4. **Enregistrer** : cliquer sur `Enregistrer` (`Ctrl+S` / `Cmd+S`) ou `Enregistrer sous` (`Ctrl+Shift+S` / `Cmd+Shift+S`). L'écriture est atomique (fichier temporaire + synchronisation disque + renommage) afin d'éviter tout fichier tronqué en cas de coupure.
+5. **Cas des classeurs avec macros (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`)** : CellForge ne conserve pas les macros VBA. Appuyer sur `Enregistrer` n'écrase jamais le fichier d'origine : l'application affiche un avertissement et ouvre le dialogue d'enregistrement pour créer une copie `.xlsx` séparée.
+
+### 2. Saisir, calculer et mettre en forme
+
+1. Cliquer sur une cellule et saisir une valeur (nombre, texte, booléen) ou une formule commençant par `=`. Les modifications peuvent aussi être saisies dans la barre de formule (`fx`) puis validées par `Entrée`.
+2. Les formules courantes et les tableaux dynamiques (`FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA`…) sont recalculés par la grille. Lors de l'enregistrement, CellForge inscrit `<calcPr calcId="0" fullCalcOnLoad="1"/>` ainsi que les préfixes `_xlfn.` attendus par Excel.
+3. Utiliser la barre d'outils de la grille pour appliquer polices, gras, italique, souligné, barré, couleurs, remplissages, bordures, alignements, renvoi à la ligne, fusions et formats numériques.
+4. Utiliser la poignée de recopie pour étendre une série ou recopier une formule, et `Ctrl+Z` / `Ctrl+Y` (`Cmd+Z` / `Cmd+Shift+Z` sur macOS) pour annuler ou rétablir.
+5. Les attributs de style ou de feuille que la grille ne dessine pas (motifs de remplissage, dégradés, retraits, regroupements de lignes/colonnes, volets fractionnés, mise en forme conditionnelle, validation de données, protection) sont préservés en mémoire tant que vous ne les écrasez pas, puis réécrits tels quels dans le `.xlsx`.
+
+### 3. Copier et coller avec Excel ou d'autres applications
+
+- `Ctrl+C`, `Ctrl+X` et `Ctrl+V` (`Cmd+C`, `Cmd+X`, `Cmd+V` sur macOS) sont gérés par CellForge avec une double représentation `text/html` (`<table>` avec attribut `x:num` pour les nombres) et `text/plain` (TSV).
+- Au collage depuis Excel, CellForge lit d'abord le tableau HTML (conservant nombres, booléens, erreurs et formules `x:fmla`), puis se replie sur le texte tabulé. Un nombre copié depuis une locale française (`1250,5`) ou anglaise (`1250.5`) est conservé comme nombre.
+
+### 4. Rechercher dans le classeur
+
+1. Appuyer sur `Ctrl+F` (`Cmd+F` sur macOS) ou ouvrir `Édition ▸ Rechercher…`.
+2. Saisir le texte recherché puis appuyer sur `Entrée` (ou cliquer sur `Suivant`).
+3. La recherche parcourt toutes les feuilles visibles du classeur (les feuilles masquées sont ignorées), sans distinction de casse, sur le **texte affiché** des cellules (donc sur le résultat des formules).
+4. La barre indique la feuille, l'adresse A1, le rang (`Feuille1!C3 (1/2)`) et la mention `retour au début` lorsqu'elle boucle après la dernière occurrence. Appuyer sur `Échap` pour fermer le champ. Rechercher ne marque pas le classeur comme modifié.
+
+### 5. Insérer et modifier un graphique
+
+1. Sélectionner la plage de données dans la grille (par exemple `A1:C6`).
+2. Cliquer sur `Insérer un graphique` dans la barre d'en-tête, ou utiliser `Insertion ▸ Graphique…` (`Ctrl+Shift+G` / `Cmd+Shift+G`).
+3. Dans la boîte de dialogue, choisir :
+   - **Type** : Histogramme (colonnes), Barres, Lignes, Secteurs, Anneau, Aires, Nuage de points, Radar (avec option `Radar rempli`), Bulles ou Surface ;
+   - **Empilement** (`Groupé`, `Empilé`, `Empilé 100 %` pour colonnes, barres, lignes et aires), **Étiquettes de données** et **Courbe de tendance linéaire** ;
+   - **Rendu 3D** : disponible pour Histogramme, Barres, Lignes, Aires, Secteurs et Surface ;
+   - **Titre**, **Plage de données**, **Afficher la légende** et **Position de la légende** (`Droite`, `Haut droite`, `Gauche`, `Haut`, `Bas`).
+4. Valider pour afficher le graphique en surcouche sur la feuille.
+5. **Déplacer / redimensionner / éditer** : cliquer-glisser le graphique pour le déplacer, tirer la poignée en bas à droite lorsqu'il est sélectionné pour le redimensionner, ou double-cliquer dessus pour rouvrir le dialogue de modification. Les graphiques importés d'un type non éditable (graphiques combinés, boursiers…) restent affichés en lecture seule et sont réécrits à l'octet près.
+
+### 6. Importer et exporter des fichiers CSV
+
+- **Importer un CSV** : cliquer sur `Importer un CSV` ou `Fichier ▸ Importer un CSV…` (extensions `.csv`, `.txt`, `.tsv`). CellForge décode en UTF-8 strict avec repli automatique en Windows-1252, reconnaît la directive `sep=` d'Excel et détecte automatiquement le séparateur parmi `,`, `;`, tabulation et `|`. Le résultat ouvre un nouveau classeur « Sans titre » afin de ne jamais écraser le CSV source.
+- **Exporter en CSV** : cliquer sur `Exporter en CSV` ou `Fichier ▸ Exporter en CSV…`. Seule la **feuille active** est exportée, en UTF-8 avec marque d'ordre des octets (BOM) pour préserver les accents dans Excel. Si la feuille contient des formules sans valeur calculée, le bandeau d'information signale leurs références (exportées vides).
+
+### 7. Reprise après arrêt brutal et fermeture protégée
+
+- Tant que le document comporte des modifications non enregistrées, CellForge écrit automatiquement une copie de secours dans `<userData>/recovery/` toutes les **20 secondes**.
+- En cas d'arrêt brutal, le lancement suivant charge automatiquement la copie de secours en tant que document non enregistré et affiche un bandeau précisant le nom du classeur et l'horodatage de la sauvegarde. Enregistrer le classeur (ou choisir `Ne pas enregistrer` à la fermeture) efface la copie de secours.
+- Avant toute action remplaçant le document courant (`Nouveau`, `Ouvrir`, `Importer un CSV`, fermeture de fenêtre), une boîte de confirmation s'affiche si le classeur est modifié.
+
+### 8. Mise en page PDF, objets structurés, données et analyse
+
+Les fonctionnalités avancées de la phase 5 sont directement accessibles depuis les menus et raccourcis :
+
+- **Mise en page et export PDF** (`Fichier ▸ Mise en page et PDF…`, `Cmd+P` / `Ctrl+P`, ou bouton `PDF`) : choix de l'orientation, du format de papier, de l'échelle ou de l'ajustement aux pages, des marges, du quadrillage, des en-têtes/pieds de page avec compteur de pages estimées en direct, enregistrement de la mise en page sur la feuille et export en PDF vectoriel (bordures, remplissages et graphiques inclus).
+- **Tableaux structurés** (`Insertion ▸ Tableau structuré…`, `Cmd+T` / `Ctrl+T`) : création depuis la sélection, choix du style, ligne d'en-tête, bascule de la ligne de totaux (`SOUS.TOTAL`) et suppression.
+- **Tableaux croisés dynamiques** (`Insertion ▸ Tableau croisé dynamique…`) : détection automatique des champs d'en-tête, choix des champs lignes/colonnes/valeurs et de l'agrégation, actualisation et suppression.
+- **Notes de cellule** (`Insertion ▸ Note de cellule…`) : ajout, édition (auteur, texte, visibilité permanente) et suppression des notes de la feuille active.
+- **Formes et images** (`Insertion ▸ Forme ou image…`) : insertion de formes vectorielles prédéfinies (couleur et texte) ou d'images locales (`PNG`, `JPEG`, `GIF`, `BMP`), et suppression.
+- **Requêtes d'import et liaisons externes** (`Données ▸ Requêtes d’import…` et `Données ▸ Liaisons externes…`) : création et actualisation de requêtes CSV/JSON locales ou web (protégées contre le SSRF par le processus principal) et actualisation manuelle du cache des liaisons vers d'autres classeurs `.xlsx`.
+- **Valeur cible et Solveur** (`Outils ▸ Valeur cible…` et `Outils ▸ Solveur…`) : recherche de valeur cible avec bornes optionnelles et optimisation linéaire (Simplexe / entiers) ou non linéaire avec contraintes dynamiques, calculés hors thread UI dans le Web Worker avant application au classeur.
+
+## Erreurs fréquentes
+
+| Message ou situation | Cause | Solution |
+| --- | --- | --- |
+| `Ce fichier n'a pas pu être ouvert` | Fichier corrompu, non-ZIP, format binaire `.xls`/`.xlsb` non pris en charge, ou dépassement d'un plafond de sécurité (`80 Mio` compressé, `200 Mio` décompressé, `100 Mio` IPC). | Vérifier que le fichier est bien un `.xlsx`/`.xlsm` valide et de taille inférieure aux limites ; réenregistrer en `.xlsx` depuis Excel ou LibreOffice si nécessaire. |
+| `L'accès aux fichiers n'est disponible que dans l'application.` | Interface ouverte directement dans un navigateur web via l'URL Vite, sans pont preload Electron. | Lancer l'application via `pnpm dev` ou via le binaire `CellForge.app`. |
+| `Cette feuille est vide : il n'y a rien à exporter.` | Tentative d'export CSV sur une feuille active ne contenant aucune cellule. | Sélectionner l'onglet contenant les données avant de lancer `Exporter en CSV`. |
+| `Formules sans résultat calculé, exportées vides` | La feuille active contenait des formules sans valeur en cache au moment de l'export CSV. | Laisser la grille recalculer la feuille ou recalculer dans Excel avant l'export CSV. |
+| `Ce classeur contient des macros, que cette version ne sait pas écrire...` | Tentative d'enregistrement d'un `.xlsm` (ou `.xlsb`/`.xltm`/`.xlam`). | Comportement de protection normal : valider l'enregistrement en copie `.xlsx` ; le classeur original avec macros reste intact. |
+| `Ce type de graphique est conservé tel quel et ne peut pas être modifié.` | Graphique importé d'un type non éditable (ex. combiné, boursier). | Le graphique est conservé à l'octet près à l'enregistrement mais ne peut être modifié que dans Excel ou LibreOffice. |
+| `Aucun résultat` dans la recherche | Texte absent des feuilles visibles (ou présent uniquement dans une formule et non dans son résultat affiché, ou dans une feuille masquée). | Vérifier l'orthographe et noter que la recherche porte sur les valeurs affichées des feuilles visibles. |
+
+## Bonnes pratiques
+
+- Consulter systématiquement le bandeau **Compatibilité** à l'ouverture d'un classeur métier avant de l'enregistrer sur place ; utiliser `Enregistrer sous` en cas de doute.
+- Privilégier le format `.xlsx` pour travailler : l'export CSV ne conserve qu'une seule feuille et ses valeurs affichées (ni formules, ni styles, ni graphiques).
+- Ne pas supprimer manuellement les fichiers dans `<userData>/recovery/` pendant que CellForge est ouvert ; laisser l'application gérer le cycle de récupération.
+
+## FAQ
+
+**Pourquoi mes macros VBA ne sont-elles pas conservées ?**
+CellForge écrit uniquement des classeurs `.xlsx` (sans macros). Un projet VBA (`xl/vbaProject.bin`) exige un classeur macro-enabled `.xlsm`. Pour éviter toute perte définitive, CellForge refuse d'écraser le fichier `.xlsm` d'origine et propose une copie `.xlsx`.
+
+**Pourquoi un classeur contenant une mise en forme conditionnelle, des listes déroulantes ou des commentaires Excel reste-t-il intact après enregistrement ?**
+CellForge utilise une couche OOXML hybride : tout élément ou partie d'archive qu'il ne sait pas éditer dans son interface est transporté tel quel en mémoire (`preservedParts` / `preservedElements`) et réécrit à l'octet près avec ses relations et types de contenu.
+
+**Pourquoi la position de mon curseur dans un fichier rouvert correspond-elle à celle du fichier d'origine ?**
+La grille Univer ne fournit pas la sélection dans son instantané d'enregistrement ; CellForge reporte donc délibérément les `<selection>` d'origine du fichier afin de ne pas réinitialiser la vue d'un classeur existant.
+
+**Comment changer la langue ou le thème ?**
+Il n'y a pas d'écran de réglages interne : la langue (`fr` ou `en`) suit celle du système d'exploitation et le thème clair/sombre de l'enveloppe suit l'apparence système.
+
+**CellForge propose-t-il une édition collaborative en temps réel ?**
+Non. L'édition collaborative temps réel est explicitement hors périmètre : CellForge est un tableur local mono-utilisateur.
+
+## Capture
+
+![Aperçu visuel et architecture — cellforge](apercu.png)
+
+> *Fiche visuelle générée depuis la documentation vérifiée (remplaçable par une capture d'écran native lors d'un lancement interactif).*
+

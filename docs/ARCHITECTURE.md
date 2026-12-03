@@ -1,8 +1,10 @@
-# Architecture
+# Architecture — CellForge
+
+> Mis à jour le 03/12/2026. Voir [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [COMPATIBILITY](COMPATIBILITY.md).
 
 ## Couches
 
-```
+```text
 .xlsx ──readWorkbook──▶ WorkbookModel ──toUniverWorkbook──▶ grille (canvas)
                             ▲   (source de vérité)              │
                             └────── fromUniverWorkbook ◀────────┘
@@ -11,11 +13,26 @@ WorkbookModel ──writeWorkbook──▶ .xlsx
 
 | Couche | Paquet | Responsabilité | Interdits |
 | --- | --- | --- | --- |
-| Modèle | `@cellforge/model` | Adresses A1, cellules creuses, feuilles, styles internés, dates sérialisées | DOM, Node, dépendance externe |
-| Fichiers | `@cellforge/xlsx-io` | Lire, écrire, mesurer la compatibilité, CSV | Accès disque, `node:*` (test automatisé) |
-| Vue | `@cellforge/grid-ui` | Rendre, éditer, thème, i18n, presse-papiers | Connaître le disque ou Electron |
-| Calcul | `@cellforge/engine` | `IEnginePort` et protocole worker | Connaître la vue |
-| Coque | `@cellforge/desktop` | Fenêtre, menus, disque, IPC | Décider du contenu du classeur |
+| Modèle | `@cellforge/model` | Adresses A1, cellules creuses, feuilles, styles internés, dates sérialisées, graphiques, TCD, tableaux, notes, dessins, liaisons externes, requêtes, mise en page | DOM, Node, dépendance externe |
+| Fichiers | `@cellforge/xlsx-io` | Lire, écrire, mesurer la compatibilité, CSV, PDF 1.4, couche OOXML hybride | Accès disque, `node:*` (vérifié par `portability.test.ts`) |
+| Vue | `@cellforge/grid-ui` | Rendre, éditer, calque de graphiques, recherche, thème système clair/sombre, i18n `fr`/`en`, presse-papiers | Connaître le disque ou Electron |
+| Calcul | `@cellforge/engine` | `IEnginePort`, protocole worker, `NullEngine`, `CachedEngine`, `FormulaEngine` (tableaux dynamiques), valeur cible et solveur | Connaître la vue |
+| Coque | `@cellforge/desktop` | Fenêtre Electron, menus natifs, dialogues, écriture atomique, récupération, IPC sécurisé | Décider du contenu du classeur |
+
+## Flux principal
+
+1. **Ouverture** : l'utilisateur choisit un fichier (dialogue natif, liste des récents ou ouverture par le système). Le processus principal (`apps/desktop/src/main/main.ts`) ajoute le chemin à la liste blanche (`allowed-paths.ts`), lit les octets (plafond `MAX_IPC_BYTES` = 100 Mio) et les transmet au renderer via le pont preload `window.cellforge`.
+2. **Lecture et inventaire** : `@cellforge/xlsx-io` (`readWorkbook`) décompresse l'archive de façon bornée (`safeUnzip`), produit le `CompatibilityReport`, passe les octets réparés (`readableArchive`) à `xlsx-format`, fusionne les parties XML brutes (`mergeRawParts`) puis remonte les objets modélisés (`extractCharts`, `extractPivots`, `extractTables`, `extractExternalLinks`, `extractQueries`, `extractComments`, `extractDrawings`).
+3. **Montage dans la grille** : `CellForgeGrid` convertit `WorkbookModel` en instantané Univer (`toUniverWorkbook`), active l'onglet courant (`activeSheet`), calcule le résumé de sélection et superpose le calque de graphiques (`ChartLayer`).
+4. **Édition et recalcul** : Univer gère la saisie, la mise en forme et le recalcul asynchrone des formules dans le renderer. Chaque commande qui modifie réellement le document (`commands.ts`) passe l'état en `dirty`, déclenchant l'autosave de secours toutes les 20 secondes vers `<userData>/recovery/`.
+5. **Relecture et enregistrement** : `fromUniverWorkbook` réconcilie l'instantané Univer avec le `WorkbookModel` précédent (en préservant tout ce que la grille ne représente pas) et relève les débordements de tableaux dynamiques (`SpillSource`). `writeWorkbook` génère l'archive via `xlsx-format`, applique les correctifs hybrides (`patchWorkbookArchive`) puis les parties modélisées (`applyCharts`, `applyDrawings`, `applyPivots`, `applyTables`, `applyComments`, `applyExternalLinks`, `applyQueries`).
+6. **Écriture atomique** : le processus principal vérifie le chemin autorisé et la taille IPC, écrit dans un fichier temporaire du même répertoire, appelle `fsync` (`handle.sync()`) puis remplace la cible par `rename` (`writeFileAtomic`). Un classeur macro (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`) n'est jamais écrasé en place (`save-path.ts`).
+
+## Modèle de données
+
+`WorkbookModel` (`packages/model/src/types.ts`) est l'unique source de vérité en mémoire. Il regroupe la liste des feuilles (`SheetModel`, stockage creux `Map<CellKey, CellModel>`), la table de styles internés (`StyleTableModel`), le système de dates (`1900` ou `1904`), les noms définis, les propriétés de document, la palette de thème (`themePalette`), les liaisons externes, les requêtes d'import et les sacs de préservation verbatim (`preservedParts`, `preservedContentTypes`, `preservedWorkbookElements`, `preservedWorkbookNamespaces`, `preservedWorkbookRelationships`).
+
+Le contrat détaillé des structures, des formats `.xlsx`/`customXml`/CSV/presse-papiers, des fichiers locaux `preferences.json` et `recovery.json` ainsi que des canaux IPC est documenté dans [`FORMAT-DONNEES.md`](FORMAT-DONNEES.md).
 
 **Règle de propriété.** Le modèle possède tout ce que la grille ne représente pas.
 Lire la grille (`fromUniverWorkbook`) met à jour les cellules, styles, fusions et
@@ -76,18 +93,20 @@ découpage a commencé :
 
 | Module | Rôle |
 | --- | --- |
-| `xlsx-io/src/archive.ts` | Décompression ZIP bornée (`safeUnzip`) |
+| `xlsx-io/src/archive.ts` | Décompression ZIP bornée (`safeUnzip`, plafonds anti-zip-bomb) |
 | `xlsx-io/src/library-repairs.ts` | Contournements pré-lecture pour les regex de `xlsx-format` |
-| `xlsx-io/src/xml-text.ts` | Scanners XML partagés, plafond de taille par partie, lecture d'attributs linéaire (S11) |
-| `xlsx-io/src/ooxml.ts` | Styles, structure/vues, parties préservées, relations, patch |
+| `xlsx-io/src/xml-text.ts` | Scanners XML partagés, plafond `MAX_XML_PART_CHARS` (32 Mio), lecture d'attributs linéaire |
+| `xlsx-io/src/ooxml.ts` | Façade et orchestrateur du patch hybride (`patchWorkbookArchive`, `mergeRawParts`) |
+| `xlsx-io/src/ooxml-{shared,props,styles,structure,preserved}.ts` | Modules découpés : utilitaires XML/relations, propriétés `core.xml`, styles étendus + protection + internage d'archive, vues/dimensions/regroupements/`colStyles`/`rowStyles`, éléments/parties/relations préservés |
+| `xlsx-io/src/package-parts.ts` | Plomberie de paquet partagée et estampille CellForge (`urn:cellforge:stamp:1`) |
+| `xlsx-io/src/{charts,drawings,pivots,tables,comments,external-links,queries,page-setup}.ts` | Extraction sélective et réécriture des parties OOXML modélisées |
+| `xlsx-io/src/{external-refresh,query-source,formula-names,csv,pdf}.ts` | Actualisation de liens, requêtes d'import, préfixes `_xlfn.`, CSV, export PDF 1.4 vectoriel (bordures, graphiques, translittération Unicode) |
 
-Les extractions suivantes (styles / structure / preserved / relationships) restent
-sur la piste phase 4 ; la surface publique de `@cellforge/xlsx-io` ne change pas.
+La surface publique de `@cellforge/xlsx-io` reste centralisée dans `packages/xlsx-io/src/index.ts`.
 
-`@cellforge/engine` expose désormais, outre `NullEngine`, un `CachedEngine` (réponses
-connues pour les tests Node) et `dispatchEngineRequest` (routage du protocole
-worker en processus). Le calcul réel de l'application reste Univer dans le
-renderer.
+Côté renderer (`apps/desktop/src/renderer/`), les opérations lourdes (`readWorkbook`, `writeWorkbook`, `workbookToPdf`, `csvToWorkbook`, `workbookToCsv`, `goalSeekWorkbook`, `solveWorkbook`) sont déportées hors thread UI dans un Web Worker inline (`io-worker.ts` / `io-worker-client.ts`, compatible `http://` dev et `file://` empaqueté grâce à `worker-src 'self' blob:`), avec repli transparent en processus pour les tests Node/jsdom. Le build Vite (`apps/desktop/vite.config.ts`) élague les 73 tables de césure TeX inutilisées d'Univer (ne conservant que `fr`, `en-us`, `en-gb`), découpe le bundle en chunks (`univer-render`, `univer-formula`, `univer-ui`, `univer-core`, `xlsx-io`, `io-worker`) et génère automatiquement `dist/THIRD-PARTY-NOTICES.txt` (`generate-notices.mjs`, audité dans `app.asar`). Le processus principal (`apps/desktop/src/main/safe-fetch.ts`) implémente un client HTTP/HTTPS pur Node (zéro `node_modules` dans `app.asar`) avec contrôle SSRF IP/DNS et validation de chaque redirection pour les requêtes web.
+
+`@cellforge/engine` expose `NullEngine`, `CachedEngine` (réponses connues pour les tests Node), `dispatchEngineRequest` (routage du protocole worker en processus), `FormulaEngine` (`packages/engine/src/formula/`, évaluation headless des tableaux dynamiques, noms définis, références structurées et `SUBTOTAL`), `IncrementalWorkbookCalculator` (graphe de dépendances statique AST pour recalcul incrémental dans les boucles itératives) ainsi que la valeur cible (`goalSeek` / `goalSeekWorkbook`) et le solveur (`solveWorkbook`, simplexe en deux phases + séparation-évaluation entière + recherche non linéaire locale dans `packages/engine/src/solver/`). Le calcul interactif de l'application desktop reste Univer dans le renderer.
 
 ## Vérification
 
@@ -237,22 +256,52 @@ Deux étapes d'optimisation restent prévues : réduire les locales importées
 d'Univer, et sortir `xlsx-io` et le recalcul dans un worker pour que le rendu ne
 se bloque pas sur un gros fichier.
 
-## Schéma d'ensemble (Mermaid)
+## Décisions et limites
 
-> Section ajoutée le 13 nov 2026 lors de l'audit de documentation ; elle reprend les couches et processus décrits plus haut.
+- **Electron 45 plutôt qu'un WebView natif par OS** : moteur Chromium unique sur Windows, macOS et Linux ; comportements canvas, polices et presse-papiers identiques.
+- **Univer 1.6.2 OSS sans dépendance Pro** : rendu canvas rapide et moteur de formules intégré, tandis que toute la couche `.xlsx` reste maîtrisée dans `@cellforge/xlsx-io` (licence permissive Apache-2.0 / MIT partout, voir [`LICENSING.md`](LICENSING.md)).
+- **Isolation et défense en profondeur** : `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`, CSP stricte sans `localhost` en production, liste blanche de chemins (`allowed-paths.ts`), plafonds IPC (`100 Mio`) et ZIP (`80 Mio` compressé / `200 Mio` décompressé), filtrage des URL externes (`external-url.ts`).
+- **Fidélité honnête par estampillage** : les tableaux structurés, notes et dessins ne sont remontés dans le modèle que s'ils portent l'estampille CellForge (`{43656C6C-466F-7267-6500-000000000001}`) et se resérialisent à l'octet près ; tout contenu tiers est préservé verbatim.
+- **Limites assumées** :
+  - Macros VBA (`xl/vbaProject.bin`) non conservées (un `.xlsx` ne porte pas de macros ; la sauvegarde d'un `.xlsm` écrit une copie `.xlsx`).
+  - L'édition collaborative temps réel est hors périmètre.
+  - Les parties XML sont encore parcourues par scanners dédiés bornés (`xml-text.ts`) plutôt que par un parseur DOM complet.
+  - Plusieurs modules déjà complets dans `@cellforge/model`, `@cellforge/xlsx-io` et `@cellforge/engine` (valeur cible/solveur, requêtes d'import, export PDF de classeur, édition de TCD, tableaux, notes et formes) n'ont pas encore de commande dans l'interface graphique.
+
+## Points d'extension
+
+- **Nouvel élément OOXML** : ajouter les types dans `packages/model/src/types.ts`, les aides dans `packages/model/src/`, la lecture/écriture dans `packages/xlsx-io/src/` en réutilisant `package-parts.ts`, déclarer le champ dans `packages/grid-ui/test/carried-fields.test.ts` et `tools/corpus/test/coverage.test.ts`, puis ajouter un vérificateur indépendant dans `tools/xlsx-verify/`.
+- **Exposition UI des modules prêts** : brancher les dialogues React dans `packages/grid-ui/src/` et les commandes de menu dans `apps/desktop/src/main/menu-template.ts` et `apps/desktop/src/shared/ipc.cts` (en mettant à jour les dictionnaires `fr`/`en` et `docs/SHORTCUTS.md`).
+- **Moteur de calcul alternatif ou déporté en worker** : implémenter `IEnginePort` (`packages/engine/src/ports.ts`) et relier le protocole de messages `worker-protocol.ts` (piste `FormulaEngine` ou moteur headless externe).
+- **Nouvelle langue d'interface** : ajouter un dictionnaire typé dans `packages/grid-ui/src/i18n.ts`, `apps/desktop/src/renderer/app-copy.ts`, `apps/desktop/src/main/menu-template.ts` et `apps/desktop/src/main/dialog-copy.ts`.
+- **Signature et mise à jour automatique** : points d'ancrage prêts et désactivés dans `apps/desktop/electron-builder.config.mjs` et `apps/desktop/src/main/auto-update.ts` (voir [`DISTRIBUTION.md`](DISTRIBUTION.md)).
+
+## Schéma d'ensemble (Mermaid)
 
 ```mermaid
 flowchart LR
   subgraph Desktop["@cellforge/desktop (Electron 44)"]
-    MAIN["main (ESM)<br/>fenêtre, menus, dialogues, writeFileAtomic,<br/>recovery/ toutes les 20 s"] <-->|IPC window.cellforge| PRE["preload (CJS, sandboxé)"]
-    PRE <--> REN["renderer (sandboxé)<br/>React + Univer"]
+    MAIN["main (ESM) - fenetre, menus, dialogues, writeFileAtomic, recovery"] <-->|IPC window.cellforge| PRE["preload (CJS, sandboxe)"]
+    PRE <--> REN["renderer (sandboxe) - React + Univer"]
   end
-  REN --> GRID["@cellforge/grid-ui<br/>grille Univer, barre de formule, i18n fr/en"]
-  REN --> IO["@cellforge/xlsx-io<br/>readWorkbook / writeWorkbook, CSV,<br/>rapport de compatibilité, couche OOXML maison"]
-  REN --> ENG["@cellforge/engine<br/>IEnginePort, worker, FormulaEngine"]
-  IO --> MODEL["@cellforge/model<br/>WorkbookModel (source de vérité)"]
+  REN --> GRID["@cellforge/grid-ui - grille Univer, barre de formule, graphiques, i18n fr/en"]
+  REN --> IO["@cellforge/xlsx-io - readWorkbook / writeWorkbook, CSV, PDF, couche OOXML"]
+  REN --> ENG["@cellforge/engine - IEnginePort, worker, FormulaEngine, solveur"]
+  IO --> MODEL["@cellforge/model - WorkbookModel (source de verite)"]
   GRID <-->|toUniverWorkbook / fromUniverWorkbook| MODEL
   IO <--> XLSX[".xlsx / .csv sur disque (via main)"]
   MAIN --> UD["userData : preferences.json, recovery/"]
-  TOOLS["tools/ : xlsx-verify (openpyxl), corpus, libreoffice, excel"] -.->|vérifient| IO
+  TOOLS["tools/ : xlsx-verify (openpyxl), corpus, libreoffice, excel"] -.->|verifient| IO
 ```
+
+## Références
+
+- [Guide utilisateur](UTILISATION.md)
+- [Format des données](FORMAT-DONNEES.md)
+- [Exploitation](EXPLOITATION.md)
+- [Tests](TESTS.md)
+- [Compatibilité](COMPATIBILITY.md)
+- [Distribution](DISTRIBUTION.md)
+- [Raccourcis clavier](SHORTCUTS.md)
+- [Licences](LICENSING.md)
+- [Feuille de route](ROADMAP.md)

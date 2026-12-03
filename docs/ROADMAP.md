@@ -95,7 +95,7 @@ Les macros VBA restent exclues par décision.
       teintes à l'entier près d'Excel (écart d'un cran sur certaines teintes).
 - [x] **Lot 7 — Fonctions de tableaux dynamiques** (FILTRE, TRIER, UNIQUE, SEQUENCE,
       XLOOKUP, LET, LAMBDA) + débordement.
-      **Dans la grille** : Univer 1.0.3 calcule déjà les sept (vérifié en le faisant
+      **Dans la grille** : Univer 1.6.2 calcule déjà les sept (vérifié en le faisant
       tourner sans interface : `SEQUENCE`, `SORT`, `UNIQUE`, `FILTER`, `XLOOKUP`, `LET`,
       `LAMBDA(x,x+1)(4)`, avec `#SPILL!` quand une cellule gêne). Il garde le résultat
       d'un débordement dans ses données de formule, **pas dans l'instantané** : une

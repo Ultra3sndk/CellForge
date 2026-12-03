@@ -20,10 +20,12 @@ diffèrent que par leurs mots.
 | `Ctrl+O` | `Cmd+O` | Ouvrir un classeur |
 | `Ctrl+S` | `Cmd+S` | Enregistrer |
 | `Ctrl+Shift+S` | `Cmd+Shift+S` | Enregistrer sous |
+| `Ctrl+P` | `Cmd+P` | Mise en page et export PDF (Fichier ▸ Mise en page et PDF…) |
 | `Ctrl+Z` | `Cmd+Z` | Annuler |
 | `Ctrl+Y` | `Cmd+Shift+Z` | Rétablir |
 | `Ctrl+F` | `Cmd+F` | Ouvrir le champ de recherche |
 | `Ctrl+Shift+G` | `Cmd+Shift+G` | Insérer un graphique (Insertion ▸ Graphique…) |
+| `Ctrl+T` | `Cmd+T` | Tableaux structurés (Insertion ▸ Tableau structuré…) |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | `Cmd+X` / `Cmd+C` / `Cmd+V` | Couper, copier, coller |
 | `Ctrl+A` | `Cmd+A` | Tout sélectionner |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Cmd+=` / `Cmd+-` / `Cmd+0` | Agrandir, réduire, taille réelle |
@@ -32,7 +34,11 @@ diffèrent que par leurs mots.
 | `Ctrl+Q` | `Cmd+Q` | Quitter — sur macOS, « Fermer la fenêtre » est dans le menu Fichier |
 
 L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
-(Fichier ▸ Importer un CSV… / Exporter en CSV…).
+(Fichier ▸ Importer un CSV… / Exporter en CSV…). Il en va de même pour les
+commandes d'objets et d'analyse accessibles dans les menus `Insertion`
+(`Tableau croisé dynamique…`, `Note de cellule…`, `Forme ou image…`), `Données`
+(`Requêtes d’import…`, `Liaisons externes…`) et `Outils` (`Valeur cible…`,
+`Solveur…`).
 
 ## Recherche
 
