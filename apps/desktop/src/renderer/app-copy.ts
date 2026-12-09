@@ -49,6 +49,14 @@ export interface AppCopy {
   queriesRefreshedNotice(refreshed: number, failed: number): string;
   /** Shown after an external link cache is refreshed. */
   externalLinkRefreshedNotice(name: string, updatedCells: number): string;
+  /** Shown after removing duplicate rows. */
+  duplicatesRemovedNotice(removed: number): string;
+  /** Shown after splitting text into columns. */
+  textToColsNotice(rows: number, cols: number): string;
+  /** Shown after freezing or unfreezing panes. */
+  panesUpdatedNotice: string;
+  /** Shown when data validation rejects a value. */
+  validationRejectedNotice(reason: string): string;
 }
 
 const FRENCH: AppCopy = {
@@ -70,8 +78,10 @@ const FRENCH: AppCopy = {
       'Les requêtes d’import (CSV, JSON, web) créées ici sont enregistrées dans le fichier ; les requêtes Power Query d’Excel sont conservées à l’identique, non éditables ici.',
     drawings:
       'Les formes simples créées ici sont lues et réécrites ; les autres formes et zones de texte sont conservées à l’identique.',
-    conditionalFormatting: 'La mise en forme conditionnelle est conservée telle quelle, non éditable ici.',
-    dataValidation: 'Les listes déroulantes et les règles de saisie sont conservées telles quelles, non éditables ici.',
+    conditionalFormatting:
+      'Les règles de mise en forme conditionnelle créées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
+    dataValidation:
+      'Les listes déroulantes et règles de validation créées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
     sheetProtection: 'La protection de feuille est conservée telle quelle, non éditable ici.',
     cells: 'Valeurs, textes, booléens et erreurs.',
     formulas: 'Formules et formules matricielles.',
@@ -113,6 +123,14 @@ const FRENCH: AppCopy = {
       : `${String(refreshed)} actualisée(s), ${String(failed)} en échec`,
   externalLinkRefreshedNotice: (name, updatedCells) =>
     `Liaison actualisée depuis ${name} (${String(updatedCells)} ${updatedCells <= 1 ? 'cellule mise à jour' : 'cellules mises à jour'})`,
+  duplicatesRemovedNotice: (removed) =>
+    removed === 0
+      ? 'Aucun doublon détecté dans la plage sélectionnée.'
+      : `${String(removed)} ${removed === 1 ? 'ligne en double supprimée' : 'lignes en double supprimées'}.`,
+  textToColsNotice: (rows, cols) =>
+    `${String(rows)} ${rows <= 1 ? 'ligne découpée' : 'lignes découpées'} sur ${String(cols)} ${cols <= 1 ? 'colonne' : 'colonnes'}.`,
+  panesUpdatedNotice: 'Volets de la feuille mis à jour.',
+  validationRejectedNotice: (reason) => `Saisie refusée par la validation : ${reason}`,
 };
 
 const ENGLISH: AppCopy = {
@@ -133,8 +151,10 @@ const ENGLISH: AppCopy = {
       'Import queries (CSV, JSON, web) created here are saved in the file; Excel’s own Power Query queries are kept byte for byte, and cannot be edited here.',
     drawings:
       'Simple shapes created here are read and rewritten; other shapes and text boxes are kept byte for byte.',
-    conditionalFormatting: 'Conditional formatting is kept as it is, and cannot be edited here.',
-    dataValidation: 'Drop-down lists and input rules are kept as they are, and cannot be edited here.',
+    conditionalFormatting:
+      'Conditional formatting rules created here are read and rewritten; rules written by another tool are kept byte for byte.',
+    dataValidation:
+      'Drop-down lists and validation rules created here are read and rewritten; rules written by another tool are kept byte for byte.',
     sheetProtection: 'Sheet protection is kept as it is, and cannot be edited here.',
     cells: 'Values, text, booleans, and errors.',
     formulas: 'Formulas and array formulas.',
@@ -174,6 +194,14 @@ const ENGLISH: AppCopy = {
       : `${String(refreshed)} refreshed, ${String(failed)} failed`,
   externalLinkRefreshedNotice: (name, updatedCells) =>
     `Link refreshed from ${name} (${String(updatedCells)} ${updatedCells === 1 ? 'cell updated' : 'cells updated'})`,
+  duplicatesRemovedNotice: (removed) =>
+    removed === 0
+      ? 'No duplicate rows found in the selected range.'
+      : `${String(removed)} duplicate ${removed === 1 ? 'row removed' : 'rows removed'}.`,
+  textToColsNotice: (rows, cols) =>
+    `${String(rows)} ${rows === 1 ? 'row split' : 'rows split'} into ${String(cols)} ${cols === 1 ? 'column' : 'columns'}.`,
+  panesUpdatedNotice: 'Worksheet panes updated.',
+  validationRejectedNotice: (reason) => `Input rejected by validation rule: ${reason}`,
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };

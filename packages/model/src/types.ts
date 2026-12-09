@@ -451,6 +451,116 @@ export interface SheetModel {
    * `getPrintArea` and `getPrintTitles` read them.
    */
   pageSetup?: PageSetupModel;
+  /**
+   * Conditional formatting rules authored in CellForge (and stamped round-trip rules).
+   * Foreign rules from Excel stay byte-for-byte in {@link SheetModel.preservedElements}.
+   */
+  conditionalFormats?: ConditionalFormatRuleModel[];
+  /**
+   * Data validation rules authored in CellForge (and stamped round-trip rules).
+   * Foreign rules from Excel stay byte-for-byte in {@link SheetModel.preservedElements}.
+   */
+  dataValidations?: DataValidationModel[];
+}
+
+/** Rule kinds supported by CellForge conditional formatting. */
+export type ConditionalFormatRuleKind =
+  | 'cellIs'
+  | 'containsText'
+  | 'notContainsText'
+  | 'beginsWith'
+  | 'endsWith'
+  | 'duplicateValues'
+  | 'uniqueValues'
+  | 'top10'
+  | 'aboveAverage'
+  | 'dataBar'
+  | 'colorScale'
+  | 'expression';
+
+/** Comparison operator for `cellIs` conditional formatting rules. */
+export type ConditionalFormatOperator =
+  | 'greaterThan'
+  | 'lessThan'
+  | 'greaterThanOrEqual'
+  | 'lessThanOrEqual'
+  | 'equal'
+  | 'notEqual'
+  | 'between'
+  | 'notBetween';
+
+/** Visual differential style applied when a conditional formatting rule matches. */
+export interface ConditionalFormatStyleModel {
+  /** Solid fill hex (RGB or ARGB, e.g. `D8EFE6`). */
+  fillColor?: string;
+  /** Font colour hex (RGB or ARGB, e.g. `0B6E4F`). */
+  fontColor?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+
+/** One conditional formatting rule on a worksheet. */
+export interface ConditionalFormatRuleModel {
+  id: string;
+  /** Space-separated A1 ranges, e.g. `B2:B20`. */
+  sqref: string;
+  kind: ConditionalFormatRuleKind;
+  priority: number;
+  stopIfTrue?: boolean;
+  operator?: ConditionalFormatOperator;
+  formula1?: string;
+  formula2?: string;
+  text?: string;
+  /** Rank for `top10` rules (default `10`). */
+  rank?: number;
+  /** Whether `top10` rank is a percentage. */
+  percent?: boolean;
+  /** Whether `top10` selects bottom values instead of top values. */
+  bottom?: boolean;
+  /** Whether `aboveAverage` selects above (`true`) or below (`false`). */
+  aboveAverage?: boolean;
+  style?: ConditionalFormatStyleModel;
+  /** Fill colour hex for `dataBar` rules. */
+  dataBarColor?: string;
+  /** Two or three RGB/ARGB hex colours `[min, mid?, max]` for `colorScale` rules. */
+  colorScaleColors?: string[];
+}
+
+/** Validation rule kinds Excel supports. */
+export type DataValidationType = 'list' | 'whole' | 'decimal' | 'date' | 'textLength' | 'custom';
+
+/** Comparison operator for numeric, date, and text-length data validations. */
+export type DataValidationOperator =
+  | 'between'
+  | 'notBetween'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'greaterThanOrEqual'
+  | 'lessThanOrEqual';
+
+/** One data validation rule on a worksheet. */
+export interface DataValidationModel {
+  id: string;
+  /** Space-separated A1 ranges, e.g. `C2:C50`. */
+  sqref: string;
+  type: DataValidationType;
+  operator?: DataValidationOperator;
+  /** Validation formula, e.g. `"Oui,Non"` or `=A1:A5` or `0`. */
+  formula1: string;
+  /** Upper bound for `between` / `notBetween`. */
+  formula2?: string;
+  /** Whether empty cells are permitted (default `true`). */
+  allowBlank?: boolean;
+  /** Show in-cell dropdown for `list` validations (default `true`). */
+  showDropDown?: boolean;
+  promptTitle?: string;
+  prompt?: string;
+  errorTitle?: string;
+  error?: string;
+  errorStyle?: 'stop' | 'warning' | 'information';
 }
 
 /** Paper orientation. */

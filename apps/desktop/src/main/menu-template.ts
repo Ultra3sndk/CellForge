@@ -41,7 +41,9 @@ export interface MenuCopy {
   cut: string;
   copy: string;
   paste: string;
+  pasteSpecial: string;
   find: string;
+  replace: string;
   selectAll: string;
   insert: string;
   insertChart: string;
@@ -49,13 +51,24 @@ export interface MenuCopy {
   insertPivot: string;
   insertComment: string;
   insertDrawing: string;
+  insertHyperlink: string;
   data: string;
+  sortFilter: string;
+  conditionalFormat: string;
+  dataValidation: string;
+  removeDuplicates: string;
+  textToColumns: string;
+  nameManager: string;
   manageQueries: string;
   manageExternalLinks: string;
   tools: string;
   goalSeek: string;
   solver: string;
   view: string;
+  freezePanes: string;
+  freezeTopRow: string;
+  freezeFirstCol: string;
+  unfreezePanes: string;
   commandPalette: string;
   shortcuts: string;
   reload: string;
@@ -89,7 +102,9 @@ const FRENCH: MenuCopy = {
   cut: 'Couper',
   copy: 'Copier',
   paste: 'Coller',
+  pasteSpecial: 'Collage spécial…',
   find: 'Rechercher…',
+  replace: 'Rechercher et remplacer…',
   selectAll: 'Tout sélectionner',
   insert: 'Insertion',
   insertChart: 'Graphique…',
@@ -97,13 +112,24 @@ const FRENCH: MenuCopy = {
   insertPivot: 'Tableau croisé dynamique…',
   insertComment: 'Note de cellule…',
   insertDrawing: 'Forme ou image…',
+  insertHyperlink: 'Lien hypertexte…',
   data: 'Données',
+  sortFilter: 'Trier et filtrer…',
+  conditionalFormat: 'Mise en forme conditionnelle…',
+  dataValidation: 'Validation des données…',
+  removeDuplicates: 'Supprimer les doublons…',
+  textToColumns: 'Convertir (texte en colonnes)…',
+  nameManager: 'Gestionnaire de noms…',
   manageQueries: 'Requêtes d’import…',
   manageExternalLinks: 'Liaisons externes…',
   tools: 'Outils',
   goalSeek: 'Valeur cible…',
   solver: 'Solveur…',
   view: 'Affichage',
+  freezePanes: 'Figer les volets (cellule active)',
+  freezeTopRow: 'Figer la ligne supérieure',
+  freezeFirstCol: 'Figer la première colonne',
+  unfreezePanes: 'Libérer les volets',
   commandPalette: 'Palette de commandes…',
   shortcuts: 'Raccourcis clavier…',
   reload: 'Recharger',
@@ -137,7 +163,9 @@ const ENGLISH: MenuCopy = {
   cut: 'Cut',
   copy: 'Copy',
   paste: 'Paste',
+  pasteSpecial: 'Paste special…',
   find: 'Find…',
+  replace: 'Find and replace…',
   selectAll: 'Select all',
   insert: 'Insert',
   insertChart: 'Chart…',
@@ -145,13 +173,24 @@ const ENGLISH: MenuCopy = {
   insertPivot: 'Pivot table…',
   insertComment: 'Cell note…',
   insertDrawing: 'Shape or image…',
+  insertHyperlink: 'Hyperlink…',
   data: 'Data',
+  sortFilter: 'Sort and filter…',
+  conditionalFormat: 'Conditional formatting…',
+  dataValidation: 'Data validation…',
+  removeDuplicates: 'Remove duplicates…',
+  textToColumns: 'Text to columns…',
+  nameManager: 'Name manager…',
   manageQueries: 'Import queries…',
   manageExternalLinks: 'External links…',
   tools: 'Tools',
   goalSeek: 'Goal Seek…',
   solver: 'Solver…',
   view: 'View',
+  freezePanes: 'Freeze panes (active cell)',
+  freezeTopRow: 'Freeze top row',
+  freezeFirstCol: 'Freeze first column',
+  unfreezePanes: 'Unfreeze panes',
   commandPalette: 'Command palette…',
   shortcuts: 'Keyboard shortcuts…',
   reload: 'Reload',
@@ -269,8 +308,10 @@ export function applicationMenu(
         { role: 'cut', label: copy.cut },
         { role: 'copy', label: copy.copy },
         { role: 'paste', label: copy.paste },
+        { label: copy.pasteSpecial, accelerator: 'CmdOrCtrl+Shift+V', click: () => send({ command: 'paste-special' }) },
         { type: 'separator' },
         { label: copy.find, accelerator: 'CmdOrCtrl+F', click: () => send({ command: 'find' }) },
+        { label: copy.replace, accelerator: 'CmdOrCtrl+H', click: () => send({ command: 'replace' }) },
         { role: 'selectAll', label: copy.selectAll },
       ],
     },
@@ -283,11 +324,20 @@ export function applicationMenu(
         { type: 'separator' },
         { label: copy.insertComment, accelerator: 'CmdOrCtrl+Shift+M', click: () => send({ command: 'insert-comment' }) },
         { label: copy.insertDrawing, click: () => send({ command: 'insert-drawing' }) },
+        { label: copy.insertHyperlink, accelerator: 'CmdOrCtrl+K', click: () => send({ command: 'insert-hyperlink' }) },
       ],
     },
     {
       label: copy.data,
       submenu: [
+        { label: copy.sortFilter, accelerator: 'CmdOrCtrl+Shift+F', click: () => send({ command: 'sort-filter' }) },
+        { label: copy.conditionalFormat, click: () => send({ command: 'conditional-format' }) },
+        { label: copy.dataValidation, click: () => send({ command: 'data-validation' }) },
+        { type: 'separator' },
+        { label: copy.removeDuplicates, click: () => send({ command: 'remove-duplicates' }) },
+        { label: copy.textToColumns, click: () => send({ command: 'text-to-columns' }) },
+        { label: copy.nameManager, accelerator: 'CmdOrCtrl+F3', click: () => send({ command: 'name-manager' }) },
+        { type: 'separator' },
         { label: copy.manageQueries, click: () => send({ command: 'manage-queries' }) },
         { label: copy.manageExternalLinks, click: () => send({ command: 'manage-external-links' }) },
       ],
@@ -312,6 +362,11 @@ export function applicationMenu(
           accelerator: 'CmdOrCtrl+/',
           click: () => send({ command: 'shortcuts' }),
         },
+        { type: 'separator' },
+        { label: copy.freezePanes, click: () => send({ command: 'freeze-panes' }) },
+        { label: copy.freezeTopRow, click: () => send({ command: 'freeze-top-row' }) },
+        { label: copy.freezeFirstCol, click: () => send({ command: 'freeze-first-col' }) },
+        { label: copy.unfreezePanes, click: () => send({ command: 'unfreeze-panes' }) },
         { type: 'separator' },
         { role: 'reload', label: copy.reload },
         { role: 'toggleDevTools', label: copy.developerTools },

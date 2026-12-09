@@ -27,6 +27,7 @@ import { cloneExternalLink } from './external-links.js';
 import { clonePageSetup, retargetPrintNames } from './print.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
+import { cloneConditionalFormat, cloneDataValidation } from './rules.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -792,6 +793,12 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
       copy.drawings = sheet.drawings.map((drawing) => cloneDrawing(drawing));
     }
     if (sheet.pageSetup !== undefined) copy.pageSetup = clonePageSetup(sheet.pageSetup);
+    if (sheet.conditionalFormats !== undefined) {
+      copy.conditionalFormats = sheet.conditionalFormats.map((rule) => cloneConditionalFormat(rule));
+    }
+    if (sheet.dataValidations !== undefined) {
+      copy.dataValidations = sheet.dataValidations.map((rule) => cloneDataValidation(rule));
+    }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
       if (cell.l !== undefined) cellCopy.l = { ...cell.l };

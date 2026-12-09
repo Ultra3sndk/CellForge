@@ -448,6 +448,57 @@ function compareStructure(
     into.push({ where: where('drawings'), detail: `${drawingsOf(left)} became ${drawingsOf(right)}` });
   }
 
+  const conditionalFormatsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.conditionalFormats ?? []).map((rule) => ({
+        sqref: rule.sqref,
+        kind: rule.kind,
+        priority: rule.priority,
+        operator: rule.operator ?? null,
+        formula1: rule.formula1 ?? null,
+        formula2: rule.formula2 ?? null,
+        text: rule.text ?? null,
+        rank: rule.rank ?? null,
+        percent: rule.percent === true,
+        bottom: rule.bottom === true,
+        aboveAverage: rule.aboveAverage ?? null,
+        stopIfTrue: rule.stopIfTrue === true,
+        style: rule.style ?? null,
+        dataBarColor: rule.dataBarColor ?? null,
+        colorScaleColors: rule.colorScaleColors ?? null,
+      })),
+    );
+  if (conditionalFormatsOf(left) !== conditionalFormatsOf(right)) {
+    into.push({
+      where: where('conditionalFormats'),
+      detail: `${conditionalFormatsOf(left)} became ${conditionalFormatsOf(right)}`,
+    });
+  }
+
+  const dataValidationsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.dataValidations ?? []).map((rule) => ({
+        sqref: rule.sqref,
+        type: rule.type,
+        operator: rule.operator ?? null,
+        formula1: rule.formula1 ?? null,
+        formula2: rule.formula2 ?? null,
+        allowBlank: rule.allowBlank !== false,
+        showDropDown: rule.showDropDown !== false,
+        promptTitle: rule.promptTitle ?? null,
+        prompt: rule.prompt ?? null,
+        errorStyle: rule.errorStyle ?? 'stop',
+        errorTitle: rule.errorTitle ?? null,
+        error: rule.error ?? null,
+      })),
+    );
+  if (dataValidationsOf(left) !== dataValidationsOf(right)) {
+    into.push({
+      where: where('dataValidations'),
+      detail: `${dataValidationsOf(left)} became ${dataValidationsOf(right)}`,
+    });
+  }
+
   // The elements carried verbatim are compared by what their references *mean*,
   // not by the relationship ids they use: those ids are internal names, and a
   // save renames them on purpose so they cannot collide with the writer's own.

@@ -30,6 +30,7 @@ import { extractExternalLinks } from './external-links.js';
 import { extractQueries } from './queries.js';
 import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
+import { extractSheetRules } from './rules.js';
 import {
   inventoryArchive,
   inventoryWorkbook,
@@ -159,6 +160,7 @@ export async function readWorkbook(
   extractQueries(model);
   extractComments(model);
   extractDrawings(model);
+  extractSheetRules(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }

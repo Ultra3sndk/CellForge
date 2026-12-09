@@ -34,7 +34,7 @@ import {
   IconSun,
   IconUpload,
 } from './icons.js';
-import type { FindPosition } from './search.js';
+import type { FindMatch, FindPosition } from './search.js';
 
 /** Theme preference shared across the Forge Suite (PageForge & CellForge). */
 export type ForgeThemeMode = 'system' | 'light' | 'dark';
@@ -100,12 +100,18 @@ export interface AppShellProps {
    * shortcut again — brings the field back to the front instead of doing nothing.
    */
   findRequest?: number;
+  /** Counter incremented by menu command to open Find & Replace. */
+  replaceRequest?: number;
   /** Counter incremented by menu command to open the command palette. */
   paletteRequest?: number;
   /** Counter incremented by menu command to open the shortcuts guide. */
   shortcutsRequest?: number;
   /** Additional host commands surfaced in the command palette (tables, pivot, solver, etc.). */
   extraCommands?: readonly PaletteCommand[];
+  /** Called when the user clicks an external hyperlink from the grid. */
+  onOpenHyperlink?(target: string): void;
+  /** Called when data validation rejects a cell edit. */
+  onValidationRejected?(message: string): void;
 }
 
 /**
@@ -121,9 +127,12 @@ export function AppShell(props: AppShellProps): ReactElement {
   const [summary, setSummary] = useState<SelectionSummary | undefined>(undefined);
   const [formulaText, setFormulaText] = useState('');
   const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [replaceText, setReplaceText] = useState('');
   const [findMatchCase, setFindMatchCase] = useState(false);
   const [findEntireCell, setFindEntireCell] = useState(false);
+  const [findInFormulas, setFindInFormulas] = useState(false);
   const [findMessage, setFindMessage] = useState<string | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -134,7 +143,9 @@ export function AppShell(props: AppShellProps): ReactElement {
   // The match the search is standing on, so that "next" moves on rather than
   // landing twice on the same cell.
   const findAnchorRef = useRef<FindPosition | undefined>(undefined);
+  const lastMatchRef = useRef<FindMatch | undefined>(undefined);
   const lastFindRequest = useRef(props.findRequest);
+  const lastReplaceRequest = useRef(props.replaceRequest);
   const lastPaletteRequest = useRef(props.paletteRequest);
   const lastShortcutsRequest = useRef(props.shortcutsRequest);
 
@@ -165,11 +176,23 @@ export function AppShell(props: AppShellProps): ReactElement {
     setFindEpoch((epoch) => epoch + 1);
   }, []);
 
+  const openReplace = useCallback(() => {
+    setFindOpen(true);
+    setReplaceOpen(true);
+    setFindEpoch((epoch) => epoch + 1);
+  }, []);
+
   useEffect(() => {
     if (props.findRequest === undefined || props.findRequest === lastFindRequest.current) return;
     lastFindRequest.current = props.findRequest;
     openFind();
   }, [openFind, props.findRequest]);
+
+  useEffect(() => {
+    if (props.replaceRequest === undefined || props.replaceRequest === lastReplaceRequest.current) return;
+    lastReplaceRequest.current = props.replaceRequest;
+    openReplace();
+  }, [openReplace, props.replaceRequest]);
 
   useEffect(() => {
     if (props.paletteRequest === undefined || props.paletteRequest === lastPaletteRequest.current) return;
@@ -209,6 +232,7 @@ export function AppShell(props: AppShellProps): ReactElement {
   // Switching documents invalidates any previous search anchor and result label.
   useEffect(() => {
     findAnchorRef.current = undefined;
+    lastMatchRef.current = undefined;
     setFindMessage(undefined);
   }, [props.documentName]);
 
@@ -217,6 +241,7 @@ export function AppShell(props: AppShellProps): ReactElement {
     // A new query is a new search: keeping the old position would skip every
     // match before it, which is the one thing a search must not do.
     findAnchorRef.current = undefined;
+    lastMatchRef.current = undefined;
     setFindMessage(undefined);
   }, []);
 
@@ -225,19 +250,85 @@ export function AppShell(props: AppShellProps): ReactElement {
     if (handle === undefined || findQuery === '') return;
     const found = handle.findNext(
       findQuery,
-      { matchCase: findMatchCase, entireCell: findEntireCell },
+      { matchCase: findMatchCase, entireCell: findEntireCell, ...(findInFormulas ? { searchInFormulas: true } : {}) },
       findAnchorRef.current,
     );
     if (found === undefined) {
       findAnchorRef.current = undefined;
+      lastMatchRef.current = undefined;
       setFindMessage(copy.searchNoResult);
       return;
     }
     findAnchorRef.current = { sheetId: found.match.sheetId, row: found.match.row, col: found.match.col };
+    lastMatchRef.current = found.match;
     const where = `${found.match.sheetName}!${found.match.a1}`;
     const rank = `${found.index}/${found.total}`;
     setFindMessage(`${where} (${rank})${found.wrapped ? ` · ${copy.searchWrapped}` : ''}`);
-  }, [copy.searchNoResult, copy.searchWrapped, findEntireCell, findMatchCase, findQuery]);
+  }, [copy.searchNoResult, copy.searchWrapped, findEntireCell, findInFormulas, findMatchCase, findQuery]);
+
+  const replaceCurrentMatch = useCallback(() => {
+    const handle = handleRef.current;
+    if (handle === undefined || findQuery === '') return;
+    const options = {
+      matchCase: findMatchCase,
+      entireCell: findEntireCell,
+      ...(findInFormulas ? { searchInFormulas: true } : {}),
+    };
+    let target = lastMatchRef.current;
+    if (target === undefined) {
+      const found = handle.findNext(findQuery, options, findAnchorRef.current);
+      if (found === undefined) {
+        setFindMessage(copy.searchNoResult);
+        return;
+      }
+      target = found.match;
+    }
+    const ok = handle.replaceMatch(target, findQuery, replaceText, options);
+    if (!ok) {
+      setFindMessage(copy.searchNoResult);
+      return;
+    }
+    findAnchorRef.current = { sheetId: target.sheetId, row: target.row, col: target.col };
+    lastMatchRef.current = undefined;
+    const next = handle.findNext(findQuery, options, findAnchorRef.current);
+    if (next !== undefined) {
+      findAnchorRef.current = { sheetId: next.match.sheetId, row: next.match.row, col: next.match.col };
+      lastMatchRef.current = next.match;
+    }
+    setFindMessage(copy.searchReplacedOne);
+  }, [
+    copy.searchNoResult,
+    copy.searchReplacedOne,
+    findEntireCell,
+    findInFormulas,
+    findMatchCase,
+    findQuery,
+    replaceText,
+  ]);
+
+  const replaceAllMatches = useCallback(() => {
+    const handle = handleRef.current;
+    if (handle === undefined || findQuery === '') return;
+    const count = handle.replaceAll(findQuery, replaceText, {
+      matchCase: findMatchCase,
+      entireCell: findEntireCell,
+      ...(findInFormulas ? { searchInFormulas: true } : {}),
+    });
+    findAnchorRef.current = undefined;
+    lastMatchRef.current = undefined;
+    if (count === 0) setFindMessage(copy.searchNoResult);
+    else if (count === 1) setFindMessage(copy.searchReplacedOne);
+    else setFindMessage(`${String(count)} ${copy.searchReplacedMany}`);
+  }, [
+    copy.searchNoResult,
+    copy.searchReplacedMany,
+    copy.searchReplacedOne,
+    findEntireCell,
+    findInFormulas,
+    findMatchCase,
+    findQuery,
+    replaceText,
+  ]);
 
   const onReady = useCallback(
     (handle: GridHandle) => {
@@ -299,6 +390,7 @@ export function AppShell(props: AppShellProps): ReactElement {
         run: () => handleRef.current?.redo(),
       },
       { id: 'find', category: copy.categoryEdit, label: copy.search, shortcut: `${mod}F`, run: openFind },
+      { id: 'replace', category: copy.categoryEdit, label: copy.searchReplaceOne, shortcut: `${mod}H`, run: openReplace },
       {
         id: 'insert-chart',
         category: copy.categoryInsert,
@@ -333,6 +425,7 @@ export function AppShell(props: AppShellProps): ReactElement {
     isMac,
     mod,
     openFind,
+    openReplace,
     props.extraCommands,
     props.onExportCsv,
     props.onImportCsv,
@@ -362,6 +455,9 @@ export function AppShell(props: AppShellProps): ReactElement {
           { label: copy.actionUndo, keys: `${mod}Z` },
           { label: copy.actionRedo, keys: isMac ? `${mod}${shiftKey}Z` : 'Ctrl+Y' },
           { label: copy.search, keys: `${mod}F` },
+          { label: copy.searchReplaceOne, keys: `${mod}H` },
+          { label: copy.pasteSpecialTitle, keys: `${mod}${shiftKey}V` },
+          { label: copy.hyperlinkTitle, keys: `${mod}K` },
           { label: copy.shortcutClipboard, keys: `${mod}X / C / V` },
           { label: copy.shortcutSelectAll, keys: `${mod}A` },
         ],
@@ -536,12 +632,60 @@ export function AppShell(props: AppShellProps): ReactElement {
           />
           <button
             type="button"
+            className="cf-button cf-button-sm"
+            onClick={() => setReplaceOpen((open) => !open)}
+            aria-label={copy.searchToggleReplace}
+            title={copy.searchToggleReplace}
+          >
+            {replaceOpen ? '▾' : '▸'}
+          </button>
+          <button
+            type="button"
             className="cf-button"
             onClick={findNextMatch}
             disabled={findQuery === ''}
           >
             {copy.searchNext}
           </button>
+          {replaceOpen ? (
+            <>
+              <input
+                className="cf-search-input cf-replace-input"
+                type="text"
+                value={replaceText}
+                placeholder={copy.searchReplacePlaceholder}
+                aria-label={copy.searchReplacePlaceholder}
+                spellCheck={false}
+                onChange={(event) => setReplaceText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    replaceCurrentMatch();
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setFindOpen(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="cf-button"
+                onClick={replaceCurrentMatch}
+                disabled={findQuery === ''}
+              >
+                {copy.searchReplaceOne}
+              </button>
+              <button
+                type="button"
+                className="cf-button"
+                onClick={replaceAllMatches}
+                disabled={findQuery === ''}
+              >
+                {copy.searchReplaceAll}
+              </button>
+            </>
+          ) : null}
           <label className="cf-search-option">
             <input
               type="checkbox"
@@ -549,6 +693,7 @@ export function AppShell(props: AppShellProps): ReactElement {
               onChange={(event) => {
                 setFindMatchCase(event.target.checked);
                 findAnchorRef.current = undefined;
+                lastMatchRef.current = undefined;
                 setFindMessage(undefined);
               }}
             />
@@ -561,10 +706,24 @@ export function AppShell(props: AppShellProps): ReactElement {
               onChange={(event) => {
                 setFindEntireCell(event.target.checked);
                 findAnchorRef.current = undefined;
+                lastMatchRef.current = undefined;
                 setFindMessage(undefined);
               }}
             />
             <span>{copy.searchEntireCell}</span>
+          </label>
+          <label className="cf-search-option">
+            <input
+              type="checkbox"
+              checked={findInFormulas}
+              onChange={(event) => {
+                setFindInFormulas(event.target.checked);
+                findAnchorRef.current = undefined;
+                lastMatchRef.current = undefined;
+                setFindMessage(undefined);
+              }}
+            />
+            <span>{copy.searchInFormulas}</span>
           </label>
           <span className="cf-search-status" role="status">
             {findMessage ?? ''}
@@ -638,6 +797,8 @@ export function AppShell(props: AppShellProps): ReactElement {
           onSelectionChange={onSelectionChange}
           onDirtyChange={props.onDirtyChange}
           {...(props.onDocumentEdit === undefined ? {} : { onDocumentEdit: props.onDocumentEdit })}
+          {...(props.onOpenHyperlink === undefined ? {} : { onOpenHyperlink: props.onOpenHyperlink })}
+          {...(props.onValidationRejected === undefined ? {} : { onValidationRejected: props.onValidationRejected })}
         />
       </main>
 

@@ -18,6 +18,8 @@ import { LocaleType, type IWorkbookData } from '@univerjs/core';
 import {
   addSheet,
   createChart,
+  createConditionalFormatRule,
+  createDataValidation,
   createEmptyWorkbook,
   createComment,
   addExternalLink,
@@ -94,6 +96,8 @@ const SHEET_FIELDS = [
   'tables',
   'comments',
   'drawings',
+  'conditionalFormats',
+  'dataValidations',
 ] as const;
 
 /** Every field of a workbook. */
@@ -205,6 +209,23 @@ function completeWorkbook(): WorkbookModel {
   first.drawings = [
     createImage(first, { data: PNG_1X1, at: 'M2', description: 'Logo' }),
     createShape(first, { preset: 'ellipse', at: 'M10', fill: '4472C4', text: 'Forme' }),
+  ];
+  first.conditionalFormats = [
+    createConditionalFormatRule(first, {
+      sqref: 'B2:B3',
+      kind: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '10',
+      style: { fillColor: 'D9EAD3', bold: true },
+    }),
+  ];
+  first.dataValidations = [
+    createDataValidation({
+      sqref: 'A2:A3',
+      type: 'list',
+      formula1: '"Oui,Non"',
+      showDropDown: true,
+    }),
   ];
 
   const second = addSheet(workbook, 'Deux');

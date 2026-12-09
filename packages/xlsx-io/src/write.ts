@@ -28,6 +28,7 @@ import { applyExternalLinksArchive, workbookHasExternalLinks } from './external-
 import { applyQueriesArchive, workbookHasQueries } from './queries.js';
 import { applyCommentsArchive, workbookHasComments } from './comments.js';
 import { applyDrawingsArchive, workbookHasDrawings } from './drawings.js';
+import { applySheetRulesArchive, workbookHasSheetRules } from './rules.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import { toFileFormula } from './formula-names.js';
@@ -186,6 +187,7 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (workbookHasComments(model)) archiveChanged = applyCommentsArchive(archive, model, report) || archiveChanged;
   if (workbookHasExternalLinks(model)) archiveChanged = applyExternalLinksArchive(archive, model, report) || archiveChanged;
   if (workbookHasQueries(model)) archiveChanged = applyQueriesArchive(archive, model, report) || archiveChanged;
+  if (workbookHasSheetRules(model)) archiveChanged = applySheetRulesArchive(archive, model) || archiveChanged;
   return archiveChanged ? zipSync(archive, { level: 6 }) : written;
 }
 

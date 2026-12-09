@@ -54,12 +54,12 @@ La fenêtre principale s'organise de haut en bas en six zones :
 - `Ctrl+C`, `Ctrl+X` et `Ctrl+V` (`Cmd+C`, `Cmd+X`, `Cmd+V` sur macOS) sont gérés par CellForge avec une double représentation `text/html` (`<table>` avec attribut `x:num` pour les nombres) et `text/plain` (TSV).
 - Au collage depuis Excel, CellForge lit d'abord le tableau HTML (conservant nombres, booléens, erreurs et formules `x:fmla`), puis se replie sur le texte tabulé. Un nombre copié depuis une locale française (`1250,5`) ou anglaise (`1250.5`) est conservé comme nombre.
 
-### 4. Rechercher dans le classeur
+### 4. Rechercher et remplacer dans le classeur
 
-1. Appuyer sur `Ctrl+F` (`Cmd+F` sur macOS) ou ouvrir `Édition ▸ Rechercher…`.
-2. Saisir le texte recherché puis appuyer sur `Entrée` (ou cliquer sur `Suivant`).
-3. La recherche parcourt toutes les feuilles visibles du classeur (les feuilles masquées sont ignorées), sans distinction de casse, sur le **texte affiché** des cellules (donc sur le résultat des formules).
-4. La barre indique la feuille, l'adresse A1, le rang (`Feuille1!C3 (1/2)`) et la mention `retour au début` lorsqu'elle boucle après la dernière occurrence. Appuyer sur `Échap` pour fermer le champ. Rechercher ne marque pas le classeur comme modifié.
+1. Appuyer sur `Ctrl+F` (`Cmd+F` sur macOS) pour rechercher, ou `Ctrl+H` (`Cmd+H`) pour ouvrir directement le mode **Rechercher et remplacer**.
+2. Saisir le texte recherché puis appuyer sur `Entrée` (ou cliquer sur `Suivant`). Les options `Respecter la casse`, `Cellule entière` et `Dans les formules` permettent d'affiner la portée.
+3. En mode remplacement, saisir le texte de substitution puis cliquer sur `Remplacer` ou `Tout remplacer`.
+4. La barre indique la feuille, l'adresse A1, le rang (`Feuille1!C3 (1/2)`) ou le nombre de remplacements effectués. Appuyer sur `Échap` pour fermer le champ. Rechercher seul ne marque pas le classeur comme modifié.
 
 ### 5. Insérer et modifier un graphique
 
@@ -95,6 +95,9 @@ Les fonctionnalités avancées de la phase 5 sont directement accessibles depuis
 - **Formes et images** (`Insertion ▸ Forme ou image…`) : insertion de formes vectorielles prédéfinies (couleur et texte) ou d'images locales (`PNG`, `JPEG`, `GIF`, `BMP`), et suppression.
 - **Requêtes d'import et liaisons externes** (`Données ▸ Requêtes d’import…` et `Données ▸ Liaisons externes…`) : création et actualisation de requêtes CSV/JSON locales ou web (protégées contre le SSRF par le processus principal) et actualisation manuelle du cache des liaisons vers d'autres classeurs `.xlsx`.
 - **Valeur cible et Solveur** (`Outils ▸ Valeur cible…` et `Outils ▸ Solveur…`) : recherche de valeur cible avec bornes optionnelles et optimisation linéaire (Simplexe / entiers) ou non linéaire avec contraintes dynamiques, calculés hors thread UI dans le Web Worker avant application au classeur.
+- **Tri multicolonne et filtre automatique** (`Données ▸ Trier et filtrer…`, `Cmd/Ctrl+Shift+F`) : tri à plusieurs niveaux (croissant/décroissant, avec ou sans en-tête) et boutons de filtre interactifs directement sur la ligne d'en-tête dans la grille.
+- **Mise en forme conditionnelle et validation des données** (`Données ▸ Mise en forme conditionnelle…` / `Validation des données…`) : règles colorées, barres de données et nuances de couleurs évaluées en direct sur la grille, listes déroulantes cliquables en cellule, info-bulles d'aide et contrôle de saisie.
+- **Collage spécial, liens hypertexte, gestionnaire de noms, doublons, texte en colonnes et volets figés** : accessibles dans `Édition ▸ Collage spécial…` (`Cmd/Ctrl+Shift+V`), `Insertion ▸ Lien hypertexte…` (`Cmd/Ctrl+K`), `Données ▸ Gestionnaire de noms…` (`Cmd/Ctrl+F3`), `Supprimer les doublons…`, `Convertir (texte en colonnes)…` et `Affichage ▸ Figer / Libérer les volets`.
 
 ## Erreurs fréquentes
 

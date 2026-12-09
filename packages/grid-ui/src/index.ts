@@ -27,6 +27,23 @@ export {
 } from './AnalysisDialogs.js';
 export { ChartDialog, type ChartDialogDraft, type ChartDialogProps } from './ChartDialog.js';
 export { ChartLayer, type ChartLayerProps } from './ChartLayer.js';
+export { SheetRulesLayer, type SheetRulesLayerProps } from './SheetRulesLayer.js';
+export {
+  ConditionalFormatDialog,
+  DataToolsDialog,
+  DataValidationDialog,
+  HyperlinkDialog,
+  NameManagerDialog,
+  PasteSpecialDialog,
+  SortFilterDialog,
+  type ConditionalFormatDialogProps,
+  type DataToolsDialogProps,
+  type DataValidationDialogProps,
+  type HyperlinkDialogProps,
+  type NameManagerDialogProps,
+  type PasteSpecialDialogProps,
+  type SortFilterDialogProps,
+} from './Palier1Dialogs.js';
 export {
   ExternalLinksDialog,
   QueriesDialog,
@@ -61,6 +78,8 @@ export {
   displayTextOf,
   findAll,
   findNext,
+  replaceAllInWorkbook,
+  replaceMatchInWorkbook,
   type FindMatch,
   type FindOptions,
   type FindPosition,

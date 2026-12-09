@@ -51,6 +51,137 @@ export interface GridCopy {
   searchWrapped: string;
   searchMatchCase: string;
   searchEntireCell: string;
+  searchInFormulas: string;
+  searchReplacePlaceholder: string;
+  searchReplaceOne: string;
+  searchReplaceAll: string;
+  searchToggleReplace: string;
+  searchReplacedOne: string;
+  searchReplacedMany: string;
+  /** Palier 1: Sort & Filter, Conditional Formatting, Data Validation, Names, Hyperlinks, Paste Special, Data Tools, Freeze. */
+  sortFilterTitle: string;
+  sortSectionTitle: string;
+  filterSectionTitle: string;
+  sortRangeLabel: string;
+  sortHasHeader: string;
+  sortColumnLabel: string;
+  sortDirectionAsc: string;
+  sortDirectionDesc: string;
+  sortAddLevel: string;
+  sortApply: string;
+  filterColumnLabel: string;
+  filterSelectAll: string;
+  filterBlankValue: string;
+  filterApply: string;
+  filterClear: string;
+  cfTitle: string;
+  cfRange: string;
+  cfKind: string;
+  cfOperator: string;
+  cfValue1: string;
+  cfValue2: string;
+  cfFillColor: string;
+  cfTextColor: string;
+  cfBold: string;
+  cfDataBarColor: string;
+  cfColorScale: string;
+  cfScaleRedYellowGreen: string;
+  cfScaleGreenYellowRed: string;
+  cfScaleWhiteBlue: string;
+  cfAddRule: string;
+  cfExisting: string;
+  cfKindCellIs: string;
+  cfKindContainsText: string;
+  cfKindNotContainsText: string;
+  cfKindBeginsWith: string;
+  cfKindEndsWith: string;
+  cfKindDuplicate: string;
+  cfKindUnique: string;
+  cfKindTop10: string;
+  cfKindAboveAverage: string;
+  cfKindDataBar: string;
+  cfKindColorScale: string;
+  opGreaterThan: string;
+  opGreaterThanOrEqual: string;
+  opLessThan: string;
+  opLessThanOrEqual: string;
+  opEqual: string;
+  opNotEqual: string;
+  opBetween: string;
+  opNotBetween: string;
+  dvTitle: string;
+  dvRange: string;
+  dvType: string;
+  dvOperator: string;
+  dvFormula1: string;
+  dvFormula2: string;
+  dvAllowBlank: string;
+  dvShowDropDown: string;
+  dvPromptTitle: string;
+  dvPrompt: string;
+  dvErrorTitle: string;
+  dvError: string;
+  dvAddRule: string;
+  dvExisting: string;
+  dvTypeList: string;
+  dvTypeWhole: string;
+  dvTypeDecimal: string;
+  dvTypeDate: string;
+  dvTypeTextLength: string;
+  dvTypeCustom: string;
+  dvDropdownAria: string;
+  nameManagerTitle: string;
+  nameManagerName: string;
+  nameManagerRefersTo: string;
+  nameManagerScope: string;
+  nameManagerScopeWorkbook: string;
+  nameManagerSave: string;
+  nameManagerExisting: string;
+  hyperlinkTitle: string;
+  hyperlinkCell: string;
+  hyperlinkTarget: string;
+  hyperlinkLabel: string;
+  hyperlinkTooltip: string;
+  hyperlinkSave: string;
+  hyperlinkRemove: string;
+  hyperlinkOpen: string;
+  hyperlinkExisting: string;
+  pasteSpecialTitle: string;
+  pasteSpecialSource: string;
+  pasteSpecialTarget: string;
+  pasteSpecialMode: string;
+  pasteSpecialValues: string;
+  pasteSpecialFormulas: string;
+  pasteSpecialFormats: string;
+  pasteSpecialValuesAndFormats: string;
+  pasteSpecialTranspose: string;
+  pasteSpecialAdd: string;
+  pasteSpecialSubtract: string;
+  pasteSpecialMultiply: string;
+  pasteSpecialDivide: string;
+  pasteSpecialApply: string;
+  dataToolsTitle: string;
+  dataToolsTabDuplicates: string;
+  dataToolsTabTextToCols: string;
+  duplicatesRange: string;
+  duplicatesHasHeader: string;
+  duplicatesColumnsHint: string;
+  duplicatesRun: string;
+  textToColsRange: string;
+  textToColsDelimiter: string;
+  textToColsDelimComma: string;
+  textToColsDelimSemicolon: string;
+  textToColsDelimTab: string;
+  textToColsDelimSpace: string;
+  textToColsDelimCustom: string;
+  textToColsConsecutive: string;
+  textToColsParseTypes: string;
+  textToColsPreview: string;
+  textToColsRun: string;
+  freezePanes: string;
+  freezeTopRow: string;
+  freezeFirstCol: string;
+  unfreezePanes: string;
   /** Charts. */
   chartInsert: string;
   chartEdit: string;
@@ -273,6 +404,136 @@ const FRENCH: GridCopy = {
   searchWrapped: 'retour au début',
   searchMatchCase: 'Respecter la casse',
   searchEntireCell: 'Cellule entière',
+  searchInFormulas: 'Dans les formules',
+  searchReplacePlaceholder: 'Remplacer par…',
+  searchReplaceOne: 'Remplacer',
+  searchReplaceAll: 'Tout remplacer',
+  searchToggleReplace: 'Afficher le remplacement',
+  searchReplacedOne: '1 remplacement effectué',
+  searchReplacedMany: 'remplacements effectués',
+  sortFilterTitle: 'Trier et filtrer',
+  sortSectionTitle: 'Tri multicolonne',
+  filterSectionTitle: 'Filtre automatique',
+  sortRangeLabel: 'Plage de cellules',
+  sortHasHeader: 'La première ligne contient des en-têtes',
+  sortColumnLabel: 'Colonne',
+  sortDirectionAsc: 'Croissant (A → Z / 0 → 9)',
+  sortDirectionDesc: 'Décroissant (Z → A / 9 → 0)',
+  sortAddLevel: 'Ajouter un niveau de tri',
+  sortApply: 'Appliquer le tri',
+  filterColumnLabel: 'Filtrer la colonne',
+  filterSelectAll: 'Tout sélectionner',
+  filterBlankValue: '(Vide)',
+  filterApply: 'Appliquer le filtre',
+  filterClear: 'Effacer le filtre',
+  cfTitle: 'Mise en forme conditionnelle',
+  cfRange: 'Plage cible (ex. B2:B20)',
+  cfKind: 'Type de règle',
+  cfOperator: 'Condition',
+  cfValue1: 'Valeur / texte / formule',
+  cfValue2: 'Seconde borne (si Entre)',
+  cfFillColor: 'Couleur de fond',
+  cfTextColor: 'Couleur de texte',
+  cfBold: 'Texte en gras',
+  cfDataBarColor: 'Couleur de la barre',
+  cfColorScale: 'Palette de nuances',
+  cfScaleRedYellowGreen: 'Rouge → Jaune → Vert',
+  cfScaleGreenYellowRed: 'Vert → Jaune → Rouge',
+  cfScaleWhiteBlue: 'Blanc → Bleu',
+  cfAddRule: 'Ajouter la règle',
+  cfExisting: 'Règles actives sur cette feuille',
+  cfKindCellIs: 'Valeur de la cellule',
+  cfKindContainsText: 'Contient le texte',
+  cfKindNotContainsText: 'Ne contient pas le texte',
+  cfKindBeginsWith: 'Commence par',
+  cfKindEndsWith: 'Se termine par',
+  cfKindDuplicate: 'Valeurs en double',
+  cfKindUnique: 'Valeurs uniques',
+  cfKindTop10: 'Premiers N éléments',
+  cfKindAboveAverage: 'Au-dessus de la moyenne',
+  cfKindDataBar: 'Barre de données',
+  cfKindColorScale: 'Nuance de couleurs',
+  opGreaterThan: 'Supérieur à',
+  opGreaterThanOrEqual: 'Supérieur ou égal à',
+  opLessThan: 'Inférieur à',
+  opLessThanOrEqual: 'Inférieur ou égal à',
+  opEqual: 'Égal à',
+  opNotEqual: 'Différent de',
+  opBetween: 'Compris entre',
+  opNotBetween: 'Non compris entre',
+  dvTitle: 'Validation des données',
+  dvRange: 'Plage cible (ex. C2:C50)',
+  dvType: 'Autoriser',
+  dvOperator: 'Données',
+  dvFormula1: 'Source ou borne min (ex. "Oui,Non" ou =A1:A5)',
+  dvFormula2: 'Borne maximale (si Entre)',
+  dvAllowBlank: 'Ignorer si vide',
+  dvShowDropDown: 'Afficher la liste déroulante dans la cellule',
+  dvPromptTitle: 'Titre d’aide à la saisie (optionnel)',
+  dvPrompt: 'Message d’aide (optionnel)',
+  dvErrorTitle: 'Titre d’alerte (optionnel)',
+  dvError: 'Message d’erreur (optionnel)',
+  dvAddRule: 'Ajouter la validation',
+  dvExisting: 'Règles de validation sur cette feuille',
+  dvTypeList: 'Liste déroulante',
+  dvTypeWhole: 'Nombre entier',
+  dvTypeDecimal: 'Décimal',
+  dvTypeDate: 'Date (numéro de série)',
+  dvTypeTextLength: 'Longueur du texte',
+  dvTypeCustom: 'Personnalisé (formule)',
+  dvDropdownAria: 'Ouvrir la liste de validation',
+  nameManagerTitle: 'Gestionnaire de noms',
+  nameManagerName: 'Nom défini',
+  nameManagerRefersTo: 'Fait référence à (ex. =Feuille1!$A$1:$B$10)',
+  nameManagerScope: 'Étendue',
+  nameManagerScopeWorkbook: 'Classeur entier',
+  nameManagerSave: 'Enregistrer le nom',
+  nameManagerExisting: 'Noms définis du classeur',
+  hyperlinkTitle: 'Lien hypertexte',
+  hyperlinkCell: 'Cellule',
+  hyperlinkTarget: 'Adresse (https://…, mailto:… ou #Feuille!A1)',
+  hyperlinkLabel: 'Texte affiché (optionnel)',
+  hyperlinkTooltip: 'Info-bulle (optionnel)',
+  hyperlinkSave: 'Enregistrer le lien',
+  hyperlinkRemove: 'Supprimer le lien',
+  hyperlinkOpen: 'Ouvrir le lien',
+  hyperlinkExisting: 'Liens sur cette feuille',
+  pasteSpecialTitle: 'Collage spécial',
+  pasteSpecialSource: 'Plage source (ex. A1:C5)',
+  pasteSpecialTarget: 'Cellule de destination (ex. E1)',
+  pasteSpecialMode: 'Mode de collage',
+  pasteSpecialValues: 'Valeurs uniquement',
+  pasteSpecialFormulas: 'Formules uniquement',
+  pasteSpecialFormats: 'Formats uniquement',
+  pasteSpecialValuesAndFormats: 'Valeurs et formats',
+  pasteSpecialTranspose: 'Transposer (lignes ↔ colonnes)',
+  pasteSpecialAdd: 'Additionner aux cellules cibles',
+  pasteSpecialSubtract: 'Soustraire aux cellules cibles',
+  pasteSpecialMultiply: 'Multiplier les cellules cibles',
+  pasteSpecialDivide: 'Diviser les cellules cibles',
+  pasteSpecialApply: 'Appliquer le collage',
+  dataToolsTitle: 'Outils de données',
+  dataToolsTabDuplicates: 'Supprimer les doublons',
+  dataToolsTabTextToCols: 'Convertir (texte en colonnes)',
+  duplicatesRange: 'Plage à dédoublonner',
+  duplicatesHasHeader: 'Mes données ont des en-têtes',
+  duplicatesColumnsHint: 'Indices de colonnes clés (vide = toutes, ex. 1,2)',
+  duplicatesRun: 'Supprimer les doublons',
+  textToColsRange: 'Plage source (colonne à découper)',
+  textToColsDelimiter: 'Séparateur',
+  textToColsDelimComma: 'Virgule (,)',
+  textToColsDelimSemicolon: 'Point-virgule (;)',
+  textToColsDelimTab: 'Tabulation',
+  textToColsDelimSpace: 'Espace',
+  textToColsDelimCustom: 'Autre caractère',
+  textToColsConsecutive: 'Traiter les séparateurs consécutifs comme un seul',
+  textToColsParseTypes: 'Convertir automatiquement nombres et booléens',
+  textToColsPreview: 'Aperçu du découpage',
+  textToColsRun: 'Convertir en colonnes',
+  freezePanes: 'Figer les volets (cellule active)',
+  freezeTopRow: 'Figer la ligne supérieure',
+  freezeFirstCol: 'Figer la première colonne',
+  unfreezePanes: 'Libérer les volets',
   chartInsert: 'Insérer un graphique',
   chartEdit: 'Modifier le graphique',
   chartDelete: 'Supprimer',
@@ -483,6 +744,136 @@ const ENGLISH: GridCopy = {
   searchWrapped: 'restarted from the top',
   searchMatchCase: 'Match case',
   searchEntireCell: 'Entire cell',
+  searchInFormulas: 'In formulas',
+  searchReplacePlaceholder: 'Replace with…',
+  searchReplaceOne: 'Replace',
+  searchReplaceAll: 'Replace all',
+  searchToggleReplace: 'Toggle replace',
+  searchReplacedOne: '1 replacement made',
+  searchReplacedMany: 'replacements made',
+  sortFilterTitle: 'Sort & Filter',
+  sortSectionTitle: 'Multi-column sort',
+  filterSectionTitle: 'AutoFilter',
+  sortRangeLabel: 'Cell range',
+  sortHasHeader: 'First row has headers',
+  sortColumnLabel: 'Column',
+  sortDirectionAsc: 'Ascending (A → Z / 0 → 9)',
+  sortDirectionDesc: 'Descending (Z → A / 9 → 0)',
+  sortAddLevel: 'Add sort level',
+  sortApply: 'Apply sort',
+  filterColumnLabel: 'Filter column',
+  filterSelectAll: 'Select all',
+  filterBlankValue: '(Blank)',
+  filterApply: 'Apply filter',
+  filterClear: 'Clear filter',
+  cfTitle: 'Conditional formatting',
+  cfRange: 'Target range (e.g. B2:B20)',
+  cfKind: 'Rule type',
+  cfOperator: 'Condition',
+  cfValue1: 'Value / text / formula',
+  cfValue2: 'Second bound (for Between)',
+  cfFillColor: 'Fill color',
+  cfTextColor: 'Text color',
+  cfBold: 'Bold text',
+  cfDataBarColor: 'Data bar color',
+  cfColorScale: 'Color scale palette',
+  cfScaleRedYellowGreen: 'Red → Yellow → Green',
+  cfScaleGreenYellowRed: 'Green → Yellow → Red',
+  cfScaleWhiteBlue: 'White → Blue',
+  cfAddRule: 'Add rule',
+  cfExisting: 'Active rules on this sheet',
+  cfKindCellIs: 'Cell value',
+  cfKindContainsText: 'Contains text',
+  cfKindNotContainsText: 'Does not contain text',
+  cfKindBeginsWith: 'Begins with',
+  cfKindEndsWith: 'Ends with',
+  cfKindDuplicate: 'Duplicate values',
+  cfKindUnique: 'Unique values',
+  cfKindTop10: 'Top N items',
+  cfKindAboveAverage: 'Above average',
+  cfKindDataBar: 'Data bar',
+  cfKindColorScale: 'Color scale',
+  opGreaterThan: 'Greater than',
+  opGreaterThanOrEqual: 'Greater than or equal',
+  opLessThan: 'Less than',
+  opLessThanOrEqual: 'Less than or equal',
+  opEqual: 'Equal to',
+  opNotEqual: 'Not equal to',
+  opBetween: 'Between',
+  opNotBetween: 'Not between',
+  dvTitle: 'Data validation',
+  dvRange: 'Target range (e.g. C2:C50)',
+  dvType: 'Allow',
+  dvOperator: 'Data',
+  dvFormula1: 'Source or min bound (e.g. "Yes,No" or =A1:A5)',
+  dvFormula2: 'Max bound (for Between)',
+  dvAllowBlank: 'Ignore blank',
+  dvShowDropDown: 'Show in-cell dropdown list',
+  dvPromptTitle: 'Input prompt title (optional)',
+  dvPrompt: 'Input message (optional)',
+  dvErrorTitle: 'Error alert title (optional)',
+  dvError: 'Error message (optional)',
+  dvAddRule: 'Add validation',
+  dvExisting: 'Validation rules on this sheet',
+  dvTypeList: 'Dropdown list',
+  dvTypeWhole: 'Whole number',
+  dvTypeDecimal: 'Decimal',
+  dvTypeDate: 'Date (serial)',
+  dvTypeTextLength: 'Text length',
+  dvTypeCustom: 'Custom (formula)',
+  dvDropdownAria: 'Open validation list',
+  nameManagerTitle: 'Name Manager',
+  nameManagerName: 'Defined name',
+  nameManagerRefersTo: 'Refers to (e.g. =Sheet1!$A$1:$B$10)',
+  nameManagerScope: 'Scope',
+  nameManagerScopeWorkbook: 'Entire workbook',
+  nameManagerSave: 'Save name',
+  nameManagerExisting: 'Workbook defined names',
+  hyperlinkTitle: 'Hyperlink',
+  hyperlinkCell: 'Cell',
+  hyperlinkTarget: 'Address (https://…, mailto:… or #Sheet!A1)',
+  hyperlinkLabel: 'Display text (optional)',
+  hyperlinkTooltip: 'Tooltip (optional)',
+  hyperlinkSave: 'Save link',
+  hyperlinkRemove: 'Remove link',
+  hyperlinkOpen: 'Open link',
+  hyperlinkExisting: 'Links on this sheet',
+  pasteSpecialTitle: 'Paste Special',
+  pasteSpecialSource: 'Source range (e.g. A1:C5)',
+  pasteSpecialTarget: 'Destination cell (e.g. E1)',
+  pasteSpecialMode: 'Paste mode',
+  pasteSpecialValues: 'Values only',
+  pasteSpecialFormulas: 'Formulas only',
+  pasteSpecialFormats: 'Formats only',
+  pasteSpecialValuesAndFormats: 'Values and formats',
+  pasteSpecialTranspose: 'Transpose (rows ↔ columns)',
+  pasteSpecialAdd: 'Add to target cells',
+  pasteSpecialSubtract: 'Subtract from target cells',
+  pasteSpecialMultiply: 'Multiply target cells',
+  pasteSpecialDivide: 'Divide target cells',
+  pasteSpecialApply: 'Apply paste',
+  dataToolsTitle: 'Data tools',
+  dataToolsTabDuplicates: 'Remove duplicates',
+  dataToolsTabTextToCols: 'Text to columns',
+  duplicatesRange: 'Range to deduplicate',
+  duplicatesHasHeader: 'My data has headers',
+  duplicatesColumnsHint: 'Key column numbers (blank = all, e.g. 1,2)',
+  duplicatesRun: 'Remove duplicates',
+  textToColsRange: 'Source range (column to split)',
+  textToColsDelimiter: 'Delimiter',
+  textToColsDelimComma: 'Comma (,)',
+  textToColsDelimSemicolon: 'Semicolon (;)',
+  textToColsDelimTab: 'Tab',
+  textToColsDelimSpace: 'Space',
+  textToColsDelimCustom: 'Custom character',
+  textToColsConsecutive: 'Treat consecutive delimiters as one',
+  textToColsParseTypes: 'Automatically parse numbers and booleans',
+  textToColsPreview: 'Split preview',
+  textToColsRun: 'Split into columns',
+  freezePanes: 'Freeze panes (active cell)',
+  freezeTopRow: 'Freeze top row',
+  freezeFirstCol: 'Freeze first column',
+  unfreezePanes: 'Unfreeze panes',
   chartInsert: 'Insert chart',
   chartEdit: 'Edit chart',
   chartDelete: 'Delete',

@@ -215,6 +215,30 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  conditionalFormats: (sheet) => {
+    sheet.conditionalFormats = [
+      {
+        id: 'cf-broken',
+        sqref: 'A1:B2',
+        kind: 'cellIs',
+        priority: 1,
+        operator: 'lessThan',
+        formula1: '0',
+        style: { fillColor: 'FF0000' },
+      },
+    ];
+  },
+  dataValidations: (sheet) => {
+    sheet.dataValidations = [
+      {
+        id: 'dv-broken',
+        sqref: 'A1:A5',
+        type: 'whole',
+        operator: 'greaterThan',
+        formula1: '10',
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -378,6 +402,26 @@ function completeWorkbook(): WorkbookModel {
       name: 'Forme',
       anchor: { kind: 'oneCell', from: { col: 12, row: 1, colOff: 0, rowOff: 0 }, ext: { cx: 1_828_800, cy: 914_400 } },
       shape: { preset: 'ellipse', fill: '4472C4', text: 'Forme' },
+    },
+  ];
+  first.conditionalFormats = [
+    {
+      id: 'cf-fixture',
+      sqref: 'B2:B3',
+      kind: 'cellIs',
+      priority: 1,
+      operator: 'greaterThan',
+      formula1: '10',
+      style: { fillColor: 'D9EAD3', bold: true },
+    },
+  ];
+  first.dataValidations = [
+    {
+      id: 'dv-fixture',
+      sqref: 'A1:A2',
+      type: 'list',
+      formula1: '"Oui,Non"',
+      showDropDown: true,
     },
   ];
 

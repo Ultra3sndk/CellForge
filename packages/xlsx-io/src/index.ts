@@ -92,6 +92,13 @@ export {
 export { applyTables, extractTables, parseTable, serializeTable, workbookHasTables } from './tables.js';
 
 export {
+  applySheetRulesArchive,
+  extractSheetRules,
+  inspectForeignSheetRules,
+  workbookHasSheetRules,
+} from './rules.js';
+
+export {
   decorationPlan,
   structurePlan,
   mergeRawParts,

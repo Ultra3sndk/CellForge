@@ -15,10 +15,14 @@ import { createUniver, mergeLocales, type FUniver } from '@univerjs/presets';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/sheets/facade';
 import {
+  cloneWorkbook,
   createChart,
   createEmptyWorkbook,
   defaultView3D,
+  parseCellKey,
   supportsView3D,
+  validateCellInput,
+  validationForCell,
   type ChartModel,
   type ChartType,
   type WorkbookModel,
@@ -32,10 +36,14 @@ import { editsDocument } from './commands.js';
 import { copyFor, type GridLocale } from './i18n.js';
 import {
   findNext as searchDocument,
+  replaceAllInWorkbook,
+  replaceMatchInWorkbook,
+  type FindMatch,
   type FindOptions,
   type FindPosition,
   type FindResult,
 } from './search.js';
+import { SheetRulesLayer } from './SheetRulesLayer.js';
 import {
   serializeClipboardHtml,
   serializeClipboardText,
@@ -80,6 +88,12 @@ export interface GridHandle {
    * @returns The match and its rank, or `undefined` when nothing matches.
    */
   findNext(query: string, options?: FindOptions, from?: FindPosition): FindResult | undefined;
+  /** Replaces text inside a previously located match. */
+  replaceMatch(match: FindMatch, query: string, replacement: string, options?: FindOptions): boolean;
+  /** Replaces every matching visible cell in the workbook. */
+  replaceAll(query: string, replacement: string, options?: FindOptions): number;
+  /** Activates a worksheet (optional) and selects an A1 address. */
+  goToCell(sheetName: string | undefined, a1: string): boolean;
   undo(): void;
   redo(): void;
   /** Reports whether the document changed since the last load or save. */
@@ -104,6 +118,10 @@ export interface CellForgeGridProps {
   onDirtyChange(dirty: boolean): void;
   /** Called on every edit, including edits after the document is already dirty. */
   onDocumentEdit?(): void;
+  /** Called when the user clicks an external hyperlink chip. */
+  onOpenHyperlink?(target: string): void;
+  /** Called when a data validation rule rejects an edit. */
+  onValidationRejected?(message: string): void;
 }
 
 /** Number of cells above which the status bar stops aggregating. */
@@ -149,6 +167,7 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
   propsRef.current = props;
   const copy = useMemo(() => copyFor(props.locale), [props.locale]);
   const [, setChartTick] = useState(0);
+  const [activeCellA1, setActiveCellA1] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<
     { mode: 'insert' | 'edit'; chart?: ChartModel; range: string } | undefined
   >(undefined);
@@ -204,7 +223,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     if (api === undefined) return;
     const initial = api.getActiveWorkbook()?.getActiveSheet()?.getSelection()?.getActiveRange();
     if (initial !== undefined && initial !== null) {
-      propsRef.current.onSelectionChange(summarize(api, [initial.getRange()]));
+      const summary = summarize(api, [initial.getRange()]);
+      setActiveCellA1(summary?.a1);
+      propsRef.current.onSelectionChange(summary);
     }
   }, []);
 
@@ -263,13 +284,20 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         univerAPI.getActiveWorkbook()?.onCommandExecuted((command) => {
           const isEdit = editsDocument(command.id);
           if (isEdit) {
-            const hasCharts = modelRef.current?.sheets.some((entry) => (entry.charts?.length ?? 0) > 0) === true;
+            const hasOverlay =
+              modelRef.current?.sheets.some(
+                (entry) =>
+                  (entry.charts?.length ?? 0) > 0 ||
+                  (entry.conditionalFormats?.length ?? 0) > 0 ||
+                  (entry.dataValidations?.length ?? 0) > 0 ||
+                  entry.autoFilter !== undefined,
+              ) === true;
             const currentId = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
             const unknownSheet =
               currentId !== undefined &&
               modelRef.current !== undefined &&
               !modelRef.current.sheets.some((entry) => entry.id === currentId);
-            if (hasCharts || unknownSheet) {
+            if (hasOverlay || unknownSheet) {
               syncModel();
               refreshCharts();
             }
@@ -289,7 +317,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
           }
         }),
         univerAPI.getActiveWorkbook()?.onSelectionChange((selections) => {
-          propsRef.current.onSelectionChange(summarize(univerAPI, selections));
+          const summary = summarize(univerAPI, selections);
+          setActiveCellA1(summary?.a1);
+          propsRef.current.onSelectionChange(summary);
         }),
       ];
 
@@ -318,10 +348,33 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         const worksheet = apiRef.current?.getActiveWorkbook()?.getActiveSheet();
         const range = worksheet?.getActiveRange();
         if (range === undefined || range === null) return;
+        const currentModel = modelRef.current;
+        const currentSheet = currentModel?.sheets.find((entry) => entry.id === worksheet?.getSheetId());
+        const cellKey = range.getA1Notation().split(':')[0]?.replace(/\$/g, '').toUpperCase();
+        if (currentModel !== undefined && currentSheet !== undefined && cellKey !== undefined) {
+          const rule = validationForCell(currentSheet, cellKey);
+          if (rule !== undefined) {
+            const check = validateCellInput(currentModel, currentSheet, rule, text);
+            if (!check.valid) {
+              const msg = [check.title, check.message].filter(Boolean).join(' : ') || rule.formula1;
+              propsRef.current.onValidationRejected?.(msg);
+              if (check.errorStyle !== 'information' && check.errorStyle !== 'warning') {
+                return;
+              }
+            }
+          }
+        }
         const formula = /^=/.test(text) ? text.slice(1) : undefined;
         if (formula === undefined) range.setValue(text);
         else range.setValue({ f: `=${formula}` });
-        if (modelRef.current?.sheets.some((entry) => (entry.charts?.length ?? 0) > 0) === true) {
+        if (
+          modelRef.current?.sheets.some(
+            (entry) =>
+              (entry.charts?.length ?? 0) > 0 ||
+              (entry.conditionalFormats?.length ?? 0) > 0 ||
+              (entry.dataValidations?.length ?? 0) > 0,
+          ) === true
+        ) {
           syncModel();
           refreshCharts();
         }
@@ -351,6 +404,50 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
           worksheet.getRange(found.match.row, found.match.col).activate();
         }
         return found;
+      },
+      replaceMatch(match, query, replacement, options) {
+        const current = this.readWorkbook();
+        if (current === undefined) return false;
+        const next = cloneWorkbook(current);
+        const changed = replaceMatchInWorkbook(next, match, query, replacement, options ?? {});
+        if (!changed) return false;
+        mount(next, { dirty: true, publishSelection: true });
+        const workbook = apiRef.current?.getActiveWorkbook();
+        const worksheet = workbook?.getSheetBySheetId(match.sheetId);
+        if (workbook !== undefined && workbook !== null && worksheet !== undefined && worksheet !== null) {
+          workbook.setActiveSheet(worksheet);
+          worksheet.getRange(match.row, match.col).activate();
+        }
+        markDirty();
+        return true;
+      },
+      replaceAll(query, replacement, options) {
+        const current = this.readWorkbook();
+        if (current === undefined) return 0;
+        const next = cloneWorkbook(current);
+        const { count } = replaceAllInWorkbook(next, query, replacement, options ?? {});
+        if (count === 0) return 0;
+        mount(next, { dirty: true, publishSelection: true });
+        markDirty();
+        return count;
+      },
+      goToCell(sheetName, a1) {
+        const ref = parseCellKey(a1.replace(/\$/g, ''));
+        if (ref === undefined) return false;
+        const workbook = apiRef.current?.getActiveWorkbook();
+        if (workbook === undefined || workbook === null) return false;
+        let worksheet = workbook.getActiveSheet();
+        if (sheetName !== undefined && sheetName !== '') {
+          const target = modelRef.current?.sheets.find((s) => s.name.toLowerCase() === sheetName.toLowerCase());
+          const found = target === undefined ? undefined : workbook.getSheetBySheetId(target.id);
+          if (found !== undefined && found !== null) {
+            workbook.setActiveSheet(found);
+            worksheet = found;
+          }
+        }
+        if (worksheet === undefined || worksheet === null) return false;
+        worksheet.getRange(ref.row, ref.col).activate();
+        return true;
       },
       undo() {
         void apiRef.current?.undo();
@@ -605,21 +702,68 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
     <>
       <div className="cf-grid" ref={containerRef} />
       {workbook !== undefined && sheet !== undefined ? (
-        <ChartLayer
-          copy={copy}
-          workbook={workbook}
-          sheet={sheet}
-          onChange={(charts) => {
-            sheet.charts = charts.length === 0 ? undefined : charts;
-            markDirty();
-            refreshCharts();
-          }}
-          onEdit={(chart) => {
-            const latest = syncModel() ?? workbook;
-            const currentSheet = latest.sheets.find((entry) => entry.id === sheet.id) ?? sheet;
-            setDialog({ mode: 'edit', chart, range: chartDataRangeA1(latest, currentSheet, chart) });
-          }}
-        />
+        <>
+          <SheetRulesLayer
+            copy={copy}
+            workbook={workbook}
+            sheet={sheet}
+            {...(activeCellA1 === undefined ? {} : { activeCell: activeCellA1 })}
+            onCommitWorkbook={(next) => {
+              mount(next, { dirty: true, publishSelection: true });
+              markDirty();
+            }}
+            onSelectValidationValue={(_cellKey, value) => {
+              const worksheet = apiRef.current?.getActiveWorkbook()?.getActiveSheet();
+              const range = worksheet?.getActiveRange();
+              if (range === undefined || range === null) return;
+              range.setValue(value);
+              syncModel();
+              refreshCharts();
+              markDirty();
+            }}
+            onOpenHyperlink={(target) => {
+              if (target.startsWith('#')) {
+                const body = target.slice(1);
+                const bang = body.lastIndexOf('!');
+                const sheetName = bang >= 0 ? body.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'") : undefined;
+                const refText = (bang >= 0 ? body.slice(bang + 1) : body).split(':')[0] ?? 'A1';
+                const parsed = parseCellKey(refText.replace(/\$/g, ''));
+                const wb = apiRef.current?.getActiveWorkbook();
+                if (parsed !== undefined && wb !== undefined && wb !== null) {
+                  let ws = wb.getActiveSheet();
+                  if (sheetName !== undefined && sheetName !== '') {
+                    const matchSheet = modelRef.current?.sheets.find(
+                      (s) => s.name.toLowerCase() === sheetName.toLowerCase(),
+                    );
+                    const foundWs = matchSheet === undefined ? undefined : wb.getSheetBySheetId(matchSheet.id);
+                    if (foundWs !== undefined && foundWs !== null) {
+                      wb.setActiveSheet(foundWs);
+                      ws = foundWs;
+                    }
+                  }
+                  ws?.getRange(parsed.row, parsed.col).activate();
+                }
+                return;
+              }
+              propsRef.current.onOpenHyperlink?.(target);
+            }}
+          />
+          <ChartLayer
+            copy={copy}
+            workbook={workbook}
+            sheet={sheet}
+            onChange={(charts) => {
+              sheet.charts = charts.length === 0 ? undefined : charts;
+              markDirty();
+              refreshCharts();
+            }}
+            onEdit={(chart) => {
+              const latest = syncModel() ?? workbook;
+              const currentSheet = latest.sheets.find((entry) => entry.id === sheet.id) ?? sheet;
+              setDialog({ mode: 'edit', chart, range: chartDataRangeA1(latest, currentSheet, chart) });
+            }}
+          />
+        </>
       ) : null}
       {dialog === undefined ? null : (
         <ChartDialog

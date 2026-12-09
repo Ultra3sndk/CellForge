@@ -23,11 +23,16 @@ diffèrent que par leurs mots.
 | `Ctrl+P` | `Cmd+P` | Mise en page et export PDF (Fichier ▸ Mise en page et PDF…) |
 | `Ctrl+Z` | `Cmd+Z` | Annuler |
 | `Ctrl+Y` | `Cmd+Shift+Z` | Rétablir |
+| `Ctrl+Shift+V` | `Cmd+Shift+V` | Collage spécial (Édition ▸ Collage spécial…) |
 | `Ctrl+F` | `Cmd+F` | Ouvrir le champ de recherche |
+| `Ctrl+H` | `Cmd+H` | Rechercher et remplacer (Édition ▸ Rechercher et remplacer…) |
 | `Ctrl+Shift+G` | `Cmd+Shift+G` | Insérer un graphique (Insertion ▸ Graphique…) |
 | `Ctrl+T` | `Cmd+T` | Tableaux structurés (Insertion ▸ Tableau structuré…) |
 | `Ctrl+Shift+D` | `Cmd+Shift+D` | Tableau croisé dynamique (Insertion ▸ Tableau croisé dynamique…) |
 | `Ctrl+Shift+M` | `Cmd+Shift+M` | Note de cellule (Insertion ▸ Note de cellule…) |
+| `Ctrl+K` | `Cmd+K` | Lien hypertexte (Insertion ▸ Lien hypertexte…) |
+| `Ctrl+Shift+F` | `Cmd+Shift+F` | Trier et filtrer (Données ▸ Trier et filtrer…) |
+| `Ctrl+F3` | `Cmd+F3` | Gestionnaire de noms (Données ▸ Gestionnaire de noms…) |
 | `Ctrl+Shift+K` | `Cmd+Shift+K` | Valeur cible (Outils ▸ Valeur cible…) |
 | `Ctrl+Shift+L` | `Cmd+Shift+L` | Solveur d'optimisation (Outils ▸ Solveur…) |
 | `Ctrl+Shift+P` | `Cmd+Shift+P` | Palette de commandes (Affichage ▸ Palette de commandes…) |
@@ -42,8 +47,10 @@ diffèrent que par leurs mots.
 L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
 (Fichier ▸ Importer un CSV… / Exporter en CSV…), également accessibles depuis la
 palette de commandes (`Ctrl+Shift+P` / `Cmd+Shift+P`). Il en va de même pour
-`Insertion ▸ Forme ou image…` et le menu `Données` (`Requêtes d’import…`,
-`Liaisons externes…`).
+`Insertion ▸ Forme ou image…`, les commandes sans raccourci du menu `Données`
+(`Mise en forme conditionnelle…`, `Validation des données…`,
+`Supprimer les doublons…`, `Convertir (texte en colonnes)…`,
+`Requêtes d’import…`, `Liaisons externes…`) et les actions `Affichage ▸ Figer / Libérer les volets`.
 
 ## Recherche
 

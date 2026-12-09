@@ -27,6 +27,8 @@ export interface FindOptions {
   matchCase?: boolean;
   /** Whether the cell has to equal the query rather than contain it. */
   entireCell?: boolean;
+  /** Search inside formula text (`=SUM(...)`) in addition to displayed text. */
+  searchInFormulas?: boolean;
 }
 
 /** The cell a search starts after. */
@@ -136,7 +138,7 @@ export function findAll(model: WorkbookModel, query: string, options: FindOption
   for (const sheet of model.sheets) {
     if (sheet.visibility !== 'visible') continue;
     for (const { ref, cell } of orderedCells(sheet)) {
-      const text = displayTextOf(cell);
+      const text = searchableTextOf(cell, options);
       if (!holds(text, query, options)) continue;
       matches.push({
         sheetId: sheet.id,
@@ -149,6 +151,122 @@ export function findAll(model: WorkbookModel, query: string, options: FindOption
     }
   }
   return matches;
+}
+
+function searchableTextOf(cell: CellModel, options: FindOptions): string {
+  if (options.searchInFormulas === true && cell.f !== undefined && cell.f !== '') {
+    return `=${cell.f}`;
+  }
+  return displayTextOf(cell);
+}
+
+function replaceText(
+  source: string,
+  query: string,
+  replacement: string,
+  options: FindOptions,
+): string | undefined {
+  if (query === '') return undefined;
+  if (options.entireCell === true) {
+    return holds(source, query, options) ? replacement : undefined;
+  }
+  if (options.matchCase === true) {
+    if (!source.includes(query)) return undefined;
+    return source.split(query).join(replacement);
+  }
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(escaped, 'gi');
+  if (!pattern.test(source)) return undefined;
+  pattern.lastIndex = 0;
+  return source.replace(pattern, () => replacement);
+}
+
+function applyReplacedString(cell: CellModel, nextText: string, wasFormula: boolean): CellModel {
+  const next: CellModel = { ...cell };
+  delete next.w;
+  if (wasFormula || nextText.startsWith('=')) {
+    const raw = nextText.startsWith('=') ? nextText.slice(1) : nextText;
+    if (raw === '') {
+      delete next.f;
+      delete next.v;
+      next.t = 'z';
+    } else {
+      next.f = raw;
+      delete next.v;
+      next.t = 'z';
+    }
+    return next;
+  }
+  delete next.f;
+  delete next.F;
+  delete next.D;
+  if (nextText === '') {
+    delete next.v;
+    next.t = 'z';
+    return next;
+  }
+  const trimmed = nextText.trim();
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (Number.isFinite(num)) {
+      next.t = 'n';
+      next.v = num;
+      return next;
+    }
+  }
+  if (trimmed.toUpperCase() === 'TRUE' || trimmed.toUpperCase() === 'FALSE') {
+    next.t = 'b';
+    next.v = trimmed.toUpperCase() === 'TRUE';
+    return next;
+  }
+  next.t = 's';
+  next.v = nextText;
+  return next;
+}
+
+/**
+ * Replaces the matching text in a single located cell, mutating the model in place.
+ *
+ * @returns `true` if the cell was modified.
+ */
+export function replaceMatchInWorkbook(
+  model: WorkbookModel,
+  match: FindMatch,
+  query: string,
+  replacement: string,
+  options: FindOptions = {},
+): boolean {
+  const sheet = model.sheets.find((entry) => entry.id === match.sheetId);
+  if (sheet === undefined) return false;
+  const cell = sheet.cells.get(match.a1);
+  if (cell === undefined) return false;
+  const inFormula = options.searchInFormulas === true && cell.f !== undefined && cell.f !== '';
+  const source = inFormula ? `=${cell.f}` : displayTextOf(cell);
+  const replaced = replaceText(source, query, replacement, options);
+  if (replaced === undefined || replaced === source) return false;
+  sheet.cells.set(match.a1, applyReplacedString(cell, replaced, inFormula));
+  return true;
+}
+
+/**
+ * Replaces every matching visible cell in the workbook, mutating the model in place.
+ *
+ * @returns Count of replaced cells and their locations.
+ */
+export function replaceAllInWorkbook(
+  model: WorkbookModel,
+  query: string,
+  replacement: string,
+  options: FindOptions = {},
+): { count: number; replaced: FindMatch[] } {
+  const matches = findAll(model, query, options);
+  const replaced: FindMatch[] = [];
+  for (const match of matches) {
+    if (replaceMatchInWorkbook(model, match, query, replacement, options)) {
+      replaced.push(match);
+    }
+  }
+  return { count: replaced.length, replaced };
 }
 
 /**

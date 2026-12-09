@@ -10,24 +10,36 @@ import {
   addSheet,
   cloneWorkbook,
   createEmptyWorkbook,
+  freezeFirstColumn,
+  freezePanesAt,
+  freezeTopRow,
   internStyle,
+  isAllowedHyperlinkTarget,
   parseRange,
   setCellValue,
   setFormula,
   setPageSetup,
+  unfreezePanes,
   type PageSetupModel,
   type WorkbookModel,
 } from '@cellforge/model';
 import {
   AppShell,
   CommentDialog,
+  ConditionalFormatDialog,
+  DataToolsDialog,
+  DataValidationDialog,
   DrawingDialog,
   ExternalLinksDialog,
   GoalSeekDialog,
+  HyperlinkDialog,
+  NameManagerDialog,
   PageSetupPdfDialog,
+  PasteSpecialDialog,
   PivotDialog,
   QueriesDialog,
   SolverDialog,
+  SortFilterDialog,
   TableDialog,
   copyFor,
   differences,
@@ -198,6 +210,13 @@ export function App(): ReactElement {
     | { kind: 'pivot'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
     | { kind: 'queries'; workbook: WorkbookModel }
     | { kind: 'external-links'; workbook: WorkbookModel }
+    | { kind: 'sort-filter'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'conditional-format'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'data-validation'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'name-manager'; workbook: WorkbookModel; sheetIndex: number; initialRange: string }
+    | { kind: 'hyperlink'; workbook: WorkbookModel; sheetIndex: number; initialCell: string }
+    | { kind: 'paste-special'; workbook: WorkbookModel; sheetIndex: number; initialSource: string; initialTarget: string }
+    | { kind: 'data-tools'; workbook: WorkbookModel; sheetIndex: number; initialRange: string; tab: 'duplicates' | 'textToCols' }
     | undefined
   >(undefined);
 
@@ -216,6 +235,7 @@ export function App(): ReactElement {
   // Incremented by the menu's search, palette, and shortcuts commands; the shell
   // turns them into focused overlays, which is a matter of chrome rather than documents.
   const [findRequest, setFindRequest] = useState(0);
+  const [replaceRequest, setReplaceRequest] = useState(0);
   const [paletteRequest, setPaletteRequest] = useState(0);
   const [shortcutsRequest, setShortcutsRequest] = useState(0);
   const pathRef = useRef<string | undefined>(undefined);
@@ -761,7 +781,15 @@ export function App(): ReactElement {
         | 'drawing'
         | 'pivot'
         | 'queries'
-        | 'external-links',
+        | 'external-links'
+        | 'sort-filter'
+        | 'conditional-format'
+        | 'data-validation'
+        | 'name-manager'
+        | 'hyperlink'
+        | 'paste-special'
+        | 'remove-duplicates'
+        | 'text-to-columns',
     ) => {
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return;
@@ -778,11 +806,25 @@ export function App(): ReactElement {
           return;
         case 'table':
         case 'pivot':
+        case 'sort-filter':
+        case 'conditional-format':
+        case 'data-validation':
+        case 'name-manager':
           setActiveDialog({ kind, workbook: model, sheetIndex, initialRange: selection });
           return;
         case 'comment':
         case 'drawing':
+        case 'hyperlink':
           setActiveDialog({ kind, workbook: model, sheetIndex, initialCell: firstCell });
+          return;
+        case 'paste-special':
+          setActiveDialog({ kind, workbook: model, sheetIndex, initialSource: selection || 'A1', initialTarget: firstCell });
+          return;
+        case 'remove-duplicates':
+          setActiveDialog({ kind: 'data-tools', workbook: model, sheetIndex, initialRange: selection, tab: 'duplicates' });
+          return;
+        case 'text-to-columns':
+          setActiveDialog({ kind: 'data-tools', workbook: model, sheetIndex, initialRange: selection, tab: 'textToCols' });
           return;
         case 'queries':
         case 'external-links':
@@ -803,6 +845,39 @@ export function App(): ReactElement {
       return { ...current, workbook: nextModel };
     });
     if (nextNotice !== undefined) setNotice(nextNotice);
+  }, []);
+
+  const updateFreezePanes = useCallback(
+    (mode: 'active' | 'topRow' | 'firstCol' | 'unfreeze') => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const sheet = next.sheets[next.activeSheet] ?? next.sheets[0];
+      if (sheet === undefined) return;
+      if (mode === 'topRow') freezeTopRow(sheet);
+      else if (mode === 'firstCol') freezeFirstColumn(sheet);
+      else if (mode === 'unfreeze') unfreezePanes(sheet);
+      else {
+        const selection = handleRef.current?.getActiveSelectionA1() ?? 'A2';
+        const first = (selection.split(':')[0] ?? 'A2').replace(/\$/g, '').toUpperCase();
+        freezePanesAt(sheet, first || 'A2');
+      }
+      commitWorkbookMutation(next, appCopy.panesUpdatedNotice);
+    },
+    [appCopy.panesUpdatedNotice, commitWorkbookMutation],
+  );
+
+  const openHyperlinkTarget = useCallback((target: string) => {
+    if (!isAllowedHyperlinkTarget(target)) return;
+    if (target.startsWith('#')) {
+      const body = target.slice(1);
+      const bang = body.lastIndexOf('!');
+      const sheetName = bang >= 0 ? body.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'") : undefined;
+      const refText = (bang >= 0 ? body.slice(bang + 1) : body).split(':')[0] ?? 'A1';
+      handleRef.current?.goToCell(sheetName, refText);
+      return;
+    }
+    window.open(target, '_blank', 'noopener,noreferrer');
   }, []);
 
   const savePageSetup = useCallback(
@@ -1024,6 +1099,12 @@ export function App(): ReactElement {
         case 'find':
           setFindRequest((request) => request + 1);
           return;
+        case 'replace':
+          setReplaceRequest((request) => request + 1);
+          return;
+        case 'paste-special':
+          openDialog('paste-special');
+          return;
         case 'insert-chart':
           handleRef.current?.insertChart();
           return;
@@ -1039,6 +1120,27 @@ export function App(): ReactElement {
         case 'insert-drawing':
           openDialog('drawing');
           return;
+        case 'insert-hyperlink':
+          openDialog('hyperlink');
+          return;
+        case 'sort-filter':
+          openDialog('sort-filter');
+          return;
+        case 'conditional-format':
+          openDialog('conditional-format');
+          return;
+        case 'data-validation':
+          openDialog('data-validation');
+          return;
+        case 'name-manager':
+          openDialog('name-manager');
+          return;
+        case 'remove-duplicates':
+          openDialog('remove-duplicates');
+          return;
+        case 'text-to-columns':
+          openDialog('text-to-columns');
+          return;
         case 'manage-queries':
           openDialog('queries');
           return;
@@ -1050,6 +1152,18 @@ export function App(): ReactElement {
           return;
         case 'solver':
           openDialog('solver');
+          return;
+        case 'freeze-panes':
+          updateFreezePanes('active');
+          return;
+        case 'freeze-top-row':
+          updateFreezePanes('topRow');
+          return;
+        case 'freeze-first-col':
+          updateFreezePanes('firstCol');
+          return;
+        case 'unfreeze-panes':
+          updateFreezePanes('unfreeze');
           return;
         case 'command-palette':
           setPaletteRequest((request) => request + 1);
@@ -1075,6 +1189,7 @@ export function App(): ReactElement {
       openByPath,
       openDialog,
       save,
+      updateFreezePanes,
     ],
   );
 
@@ -1156,6 +1271,13 @@ export function App(): ReactElement {
     const shift = isMac ? '⇧' : 'Shift+';
     return [
       {
+        id: 'paste-special',
+        category: copy.categoryEdit,
+        label: copy.pasteSpecialTitle,
+        shortcut: `${mod}${shift}V`,
+        run: () => openDialog('paste-special'),
+      },
+      {
         id: 'insert-table',
         category: copy.categoryInsert,
         label: copy.tableDialogTitle,
@@ -1183,6 +1305,51 @@ export function App(): ReactElement {
         run: () => openDialog('drawing'),
       },
       {
+        id: 'insert-hyperlink',
+        category: copy.categoryInsert,
+        label: copy.hyperlinkTitle,
+        shortcut: `${mod}K`,
+        run: () => openDialog('hyperlink'),
+      },
+      {
+        id: 'sort-filter',
+        category: copy.categoryData,
+        label: copy.sortFilterTitle,
+        shortcut: `${mod}${shift}F`,
+        run: () => openDialog('sort-filter'),
+      },
+      {
+        id: 'conditional-format',
+        category: copy.categoryData,
+        label: copy.cfTitle,
+        run: () => openDialog('conditional-format'),
+      },
+      {
+        id: 'data-validation',
+        category: copy.categoryData,
+        label: copy.dvTitle,
+        run: () => openDialog('data-validation'),
+      },
+      {
+        id: 'remove-duplicates',
+        category: copy.categoryData,
+        label: copy.dataToolsTabDuplicates,
+        run: () => openDialog('remove-duplicates'),
+      },
+      {
+        id: 'text-to-columns',
+        category: copy.categoryData,
+        label: copy.dataToolsTabTextToCols,
+        run: () => openDialog('text-to-columns'),
+      },
+      {
+        id: 'name-manager',
+        category: copy.categoryData,
+        label: copy.nameManagerTitle,
+        shortcut: `${mod}F3`,
+        run: () => openDialog('name-manager'),
+      },
+      {
         id: 'manage-queries',
         category: copy.categoryData,
         label: copy.queriesDialogTitle,
@@ -1208,8 +1375,32 @@ export function App(): ReactElement {
         shortcut: `${mod}${shift}L`,
         run: () => openDialog('solver'),
       },
+      {
+        id: 'freeze-panes',
+        category: copy.categoryView,
+        label: copy.freezePanes,
+        run: () => updateFreezePanes('active'),
+      },
+      {
+        id: 'freeze-top-row',
+        category: copy.categoryView,
+        label: copy.freezeTopRow,
+        run: () => updateFreezePanes('topRow'),
+      },
+      {
+        id: 'freeze-first-col',
+        category: copy.categoryView,
+        label: copy.freezeFirstCol,
+        run: () => updateFreezePanes('firstCol'),
+      },
+      {
+        id: 'unfreeze-panes',
+        category: copy.categoryView,
+        label: copy.unfreezePanes,
+        run: () => updateFreezePanes('unfreeze'),
+      },
     ];
-  }, [copy, openDialog]);
+  }, [copy, openDialog, updateFreezePanes]);
 
   return (
     <>
@@ -1219,9 +1410,12 @@ export function App(): ReactElement {
         documentName={documentName}
         dirty={dirty}
         findRequest={findRequest}
+        replaceRequest={replaceRequest}
         paletteRequest={paletteRequest}
         shortcutsRequest={shortcutsRequest}
         extraCommands={paletteExtraCommands}
+        onOpenHyperlink={openHyperlinkTarget}
+        onValidationRejected={(reason) => setNotice(appCopy.validationRejectedNotice(reason))}
         {...(warning.length === 0 ? {} : { warning })}
         {...(notice === undefined ? {} : { notice })}
         onDismissNotice={() => setNotice(undefined)}
@@ -1322,6 +1516,87 @@ export function App(): ReactElement {
           onClose={() => setActiveDialog(undefined)}
           onRefreshLinkFromFile={refreshExternalLinkFromFile}
           onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'sort-filter' ? (
+        <SortFilterDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'conditional-format' ? (
+        <ConditionalFormatDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'data-validation' ? (
+        <DataValidationDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'name-manager' ? (
+        <NameManagerDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'hyperlink' ? (
+        <HyperlinkDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+          onOpenHyperlink={openHyperlinkTarget}
+        />
+      ) : null}
+      {activeDialog?.kind === 'paste-special' ? (
+        <PasteSpecialDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialSource={activeDialog.initialSource}
+          initialTarget={activeDialog.initialTarget}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'data-tools' ? (
+        <DataToolsDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialRange={activeDialog.initialRange}
+          initialTab={activeDialog.tab}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next, detail) => {
+            const msg =
+              detail?.removedDuplicates !== undefined
+                ? appCopy.duplicatesRemovedNotice(detail.removedDuplicates)
+                : detail?.splitRows !== undefined
+                  ? appCopy.textToColsNotice(detail.splitRows, detail.maxColumns ?? 0)
+                  : undefined;
+            commitWorkbookMutation(next, msg);
+          }}
         />
       ) : null}
     </>

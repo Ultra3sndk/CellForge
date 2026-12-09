@@ -27,6 +27,8 @@ import {
 } from '@univerjs/core';
 import {
   cloneChart,
+  cloneConditionalFormat,
+  cloneDataValidation,
   cloneDrawing,
   cloneExternalLink,
   clonePageSetup,
@@ -666,6 +668,13 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   // Pictures and shapes are floating objects the grid does not draw yet; the
   // picture bytes are shared, never copied (they are not edited in place).
   if (source.drawings !== undefined) target.drawings = source.drawings.map((drawing) => cloneDrawing(drawing));
+  // Conditional formatting and data validation rules are evaluated by the shell overlay.
+  if (source.conditionalFormats !== undefined) {
+    target.conditionalFormats = source.conditionalFormats.map((rule) => cloneConditionalFormat(rule));
+  }
+  if (source.dataValidations !== undefined) {
+    target.dataValidations = source.dataValidations.map((rule) => cloneDataValidation(rule));
+  }
 }
 
 /**

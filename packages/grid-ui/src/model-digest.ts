@@ -134,6 +134,8 @@ export function digestSheet(model: WorkbookModel, sheet: SheetModel): Digest {
     tables: { value: render(sheet.tables) },
     comments: { value: render(sheet.comments) },
     drawings: { value: render(sheet.drawings) },
+    conditionalFormats: { value: render(sheet.conditionalFormats) },
+    dataValidations: { value: render(sheet.dataValidations) },
     viewAttributes: { value: render(sheet.preservedViewAttributes) },
     selections: { value: render(sheet.selections) },
     view: {
