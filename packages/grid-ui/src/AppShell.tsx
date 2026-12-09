@@ -1,16 +1,61 @@
 /**
- * Application shell: the chrome around the grid.
+ * Application shell: the Forge Suite chrome around the grid.
  *
- * Owns the header, the formula bar, and the status bar. It receives the grid
- * handle from {@link CellForgeGrid} and drives it through that handle only, so
- * the chrome has no knowledge of Univer either.
+ * Owns the header, search strip, formula bar, command palette, keyboard
+ * shortcuts modal, and status bar. It receives the grid handle from
+ * {@link CellForgeGrid} and drives it through that handle only, so the chrome
+ * stays decoupled from Univer.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { CellForgeGrid, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
+import {
+  CommandPalette,
+  ShortcutsDialog,
+  type PaletteCommand,
+  type ShortcutGroup,
+} from './CommandPalette.js';
 import { copyFor, type GridLocale } from './i18n.js';
+import {
+  IconChart,
+  IconClose,
+  IconCommand,
+  IconContrast,
+  IconDownload,
+  IconFilePlus,
+  IconFolderOpen,
+  IconKeyboard,
+  IconMoon,
+  IconPdf,
+  IconSave,
+  IconSaveAs,
+  IconSearch,
+  IconSun,
+  IconUpload,
+} from './icons.js';
 import type { FindPosition } from './search.js';
+
+/** Theme preference shared across the Forge Suite (PageForge & CellForge). */
+export type ForgeThemeMode = 'system' | 'light' | 'dark';
+
+const THEME_STORAGE_KEY = 'forge-theme';
+
+function readStoredTheme(): ForgeThemeMode {
+  if (typeof window === 'undefined') return 'system';
+  try {
+    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+  } catch {
+    return 'system';
+  }
+  return 'system';
+}
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /mac/i.test(navigator.platform || navigator.userAgent);
+}
 
 /** Props of {@link AppShell}. */
 export interface AppShellProps {
@@ -55,6 +100,12 @@ export interface AppShellProps {
    * shortcut again — brings the field back to the front instead of doing nothing.
    */
   findRequest?: number;
+  /** Counter incremented by menu command to open the command palette. */
+  paletteRequest?: number;
+  /** Counter incremented by menu command to open the shortcuts guide. */
+  shortcutsRequest?: number;
+  /** Additional host commands surfaced in the command palette (tables, pivot, solver, etc.). */
+  extraCommands?: readonly PaletteCommand[];
 }
 
 /**
@@ -74,6 +125,9 @@ export function AppShell(props: AppShellProps): ReactElement {
   const [findMatchCase, setFindMatchCase] = useState(false);
   const [findEntireCell, setFindEntireCell] = useState(false);
   const [findMessage, setFindMessage] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [themeMode, setThemeMode] = useState<ForgeThemeMode>(() => readStoredTheme());
   // Bumped on every request, and used as the field's key: remounting is what
   // puts the cursor back in a field that is already on screen.
   const [findEpoch, setFindEpoch] = useState(0);
@@ -81,13 +135,76 @@ export function AppShell(props: AppShellProps): ReactElement {
   // landing twice on the same cell.
   const findAnchorRef = useRef<FindPosition | undefined>(undefined);
   const lastFindRequest = useRef(props.findRequest);
+  const lastPaletteRequest = useRef(props.paletteRequest);
+  const lastShortcutsRequest = useRef(props.shortcutsRequest);
+
+  const isMac = useMemo(() => isMacPlatform(), []);
+  const mod = isMac ? '⌘' : 'Ctrl+';
+  const shiftKey = isMac ? '⇧' : 'Shift+';
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (themeMode === 'system') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', themeMode);
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // Storage may be unavailable in sandboxed environments.
+    }
+  }, [themeMode]);
+
+  const cycleTheme = useCallback(() => {
+    setThemeMode((prev) => (prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system'));
+  }, []);
+
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    setFindEpoch((epoch) => epoch + 1);
+  }, []);
 
   useEffect(() => {
     if (props.findRequest === undefined || props.findRequest === lastFindRequest.current) return;
     lastFindRequest.current = props.findRequest;
-    setFindOpen(true);
-    setFindEpoch((epoch) => epoch + 1);
-  }, [props.findRequest]);
+    openFind();
+  }, [openFind, props.findRequest]);
+
+  useEffect(() => {
+    if (props.paletteRequest === undefined || props.paletteRequest === lastPaletteRequest.current) return;
+    lastPaletteRequest.current = props.paletteRequest;
+    setShortcutsOpen(false);
+    setPaletteOpen(true);
+  }, [props.paletteRequest]);
+
+  useEffect(() => {
+    if (props.shortcutsRequest === undefined || props.shortcutsRequest === lastShortcutsRequest.current) return;
+    lastShortcutsRequest.current = props.shortcutsRequest;
+    setPaletteOpen(false);
+    setShortcutsOpen(true);
+  }, [props.shortcutsRequest]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === 'p') {
+        event.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (!event.shiftKey && !event.altKey && (key === '/' || event.code === 'Slash')) {
+        event.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, []);
 
   // Switching documents invalidates any previous search anchor and result label.
   useEffect(() => {
@@ -142,60 +259,261 @@ export function AppShell(props: AppShellProps): ReactElement {
     handle.setActiveCellValue(formulaText);
   }, [formulaText]);
 
+  const paletteCommands = useMemo<readonly PaletteCommand[]>(() => {
+    const base: PaletteCommand[] = [
+      { id: 'new', category: copy.categoryFile, label: copy.newWorkbook, shortcut: `${mod}N`, run: props.onNew },
+      { id: 'open', category: copy.categoryFile, label: copy.open, shortcut: `${mod}O`, run: props.onOpen },
+      { id: 'save', category: copy.categoryFile, label: copy.save, shortcut: `${mod}S`, run: props.onSave },
+      {
+        id: 'save-as',
+        category: copy.categoryFile,
+        label: copy.saveAs,
+        shortcut: `${mod}${shiftKey}S`,
+        run: props.onSaveAs,
+      },
+      { id: 'import-csv', category: copy.categoryFile, label: copy.importCsv, run: props.onImportCsv },
+      { id: 'export-csv', category: copy.categoryFile, label: copy.exportCsv, run: props.onExportCsv },
+    ];
+    if (props.onPageSetupPdf !== undefined) {
+      base.push({
+        id: 'pdf',
+        category: copy.categoryFile,
+        label: copy.pageSetupTitle,
+        shortcut: `${mod}P`,
+        run: props.onPageSetupPdf,
+      });
+    }
+    base.push(
+      {
+        id: 'undo',
+        category: copy.categoryEdit,
+        label: copy.actionUndo,
+        shortcut: `${mod}Z`,
+        run: () => handleRef.current?.undo(),
+      },
+      {
+        id: 'redo',
+        category: copy.categoryEdit,
+        label: copy.actionRedo,
+        shortcut: isMac ? `${mod}${shiftKey}Z` : 'Ctrl+Y',
+        run: () => handleRef.current?.redo(),
+      },
+      { id: 'find', category: copy.categoryEdit, label: copy.search, shortcut: `${mod}F`, run: openFind },
+      {
+        id: 'insert-chart',
+        category: copy.categoryInsert,
+        label: copy.chartInsert,
+        shortcut: `${mod}${shiftKey}G`,
+        run: () => handleRef.current?.insertChart(),
+      },
+    );
+    if (props.extraCommands !== undefined) {
+      base.push(...props.extraCommands);
+    }
+    base.push(
+      {
+        id: 'theme',
+        category: copy.categoryView,
+        label: copy.themeSwitchAction,
+        keywords: 'dark light theme clair sombre',
+        run: cycleTheme,
+      },
+      {
+        id: 'shortcuts',
+        category: copy.categoryView,
+        label: copy.shortcutsTitle,
+        shortcut: `${mod}/`,
+        run: () => setShortcutsOpen(true),
+      },
+    );
+    return base;
+  }, [
+    copy,
+    cycleTheme,
+    isMac,
+    mod,
+    openFind,
+    props.extraCommands,
+    props.onExportCsv,
+    props.onImportCsv,
+    props.onNew,
+    props.onOpen,
+    props.onPageSetupPdf,
+    props.onSave,
+    props.onSaveAs,
+    shiftKey,
+  ]);
+
+  const shortcutGroups = useMemo<readonly ShortcutGroup[]>(
+    () => [
+      {
+        title: copy.categoryFile,
+        items: [
+          { label: copy.newWorkbook, keys: `${mod}N` },
+          { label: copy.open, keys: `${mod}O` },
+          { label: copy.save, keys: `${mod}S` },
+          { label: copy.saveAs, keys: `${mod}${shiftKey}S` },
+          { label: copy.pageSetupTitle, keys: `${mod}P` },
+        ],
+      },
+      {
+        title: copy.categoryEdit,
+        items: [
+          { label: copy.actionUndo, keys: `${mod}Z` },
+          { label: copy.actionRedo, keys: isMac ? `${mod}${shiftKey}Z` : 'Ctrl+Y' },
+          { label: copy.search, keys: `${mod}F` },
+          { label: copy.shortcutClipboard, keys: `${mod}X / C / V` },
+          { label: copy.shortcutSelectAll, keys: `${mod}A` },
+        ],
+      },
+      {
+        title: copy.categoryInsert,
+        items: [
+          { label: copy.chartInsert, keys: `${mod}${shiftKey}G` },
+          { label: copy.tableDialogTitle, keys: `${mod}T` },
+          { label: copy.pivotDialogTitle, keys: `${mod}${shiftKey}D` },
+          { label: copy.commentDialogTitle, keys: `${mod}${shiftKey}M` },
+        ],
+      },
+      {
+        title: `${copy.categoryAnalysis} & ${copy.categoryView}`,
+        items: [
+          { label: copy.goalSeekTitle, keys: `${mod}${shiftKey}K` },
+          { label: copy.solverTitle, keys: `${mod}${shiftKey}L` },
+          { label: copy.paletteTitle, keys: `${mod}${shiftKey}P` },
+          { label: copy.shortcutsButton, keys: `${mod}/` },
+          { label: copy.shortcutZoom, keys: `${mod}+ / - / 0` },
+        ],
+      },
+    ],
+    [copy, isMac, mod, shiftKey],
+  );
+
+  const themeLabel =
+    themeMode === 'dark' ? copy.themeDark : themeMode === 'light' ? copy.themeLight : copy.themeSystem;
+
   return (
-    <div className="cf-shell">
+    <div className="cf-shell" data-theme={themeMode === 'system' ? undefined : themeMode}>
       <header className="cf-header">
         <div className="cf-identity">
           <span className="cf-logo" aria-hidden="true">
             CF
           </span>
           <span className="cf-document">
-            {props.documentName}
+            <span className="cf-document-name">{props.documentName}</span>
             {props.dirty ? <span className="cf-dirty" title={copy.unsavedChanges} /> : null}
           </span>
         </div>
         <nav className="cf-actions">
-          <button type="button" className="cf-button" onClick={props.onNew}>
-            {copy.newWorkbook}
-          </button>
-          <button type="button" className="cf-button" onClick={props.onOpen}>
-            {copy.open}
-          </button>
-          <button type="button" className="cf-button cf-button-primary" onClick={props.onSave}>
-            {copy.save}
-          </button>
-          <button type="button" className="cf-button" onClick={props.onSaveAs}>
-            {copy.saveAs}
-          </button>
-          <button type="button" className="cf-button" onClick={props.onImportCsv} title={copy.csvImportTitle}>
-            {copy.importCsv}
-          </button>
-          <button type="button" className="cf-button" onClick={props.onExportCsv} title={copy.csvExportTitle}>
-            {copy.exportCsv}
-          </button>
-          {props.onPageSetupPdf === undefined ? null : (
+          <div className="cf-action-group">
+            <button type="button" className="cf-button" onClick={props.onNew} title={`${copy.newWorkbook} (${mod}N)`}>
+              <IconFilePlus />
+              <span>{copy.newWorkbook}</span>
+            </button>
+            <button type="button" className="cf-button" onClick={props.onOpen} title={`${copy.open} (${mod}O)`}>
+              <IconFolderOpen />
+              <span>{copy.open}</span>
+            </button>
+            <button
+              type="button"
+              className="cf-button cf-button-primary"
+              onClick={props.onSave}
+              title={`${copy.save} (${mod}S)`}
+            >
+              <IconSave />
+              <span>{copy.save}</span>
+            </button>
             <button
               type="button"
               className="cf-button"
-              onClick={props.onPageSetupPdf}
-              title={copy.pageSetupTitle}
+              onClick={props.onSaveAs}
+              title={`${copy.saveAs} (${mod}${shiftKey}S)`}
             >
-              {copy.pageSetupPdfButton}
+              <IconSaveAs />
+              <span>{copy.saveAs}</span>
             </button>
-          )}
-          <button
-            type="button"
-            className="cf-button"
-            onClick={() => handleRef.current?.insertChart()}
-            title={copy.chartInsert}
-          >
-            {copy.chartInsert}
-          </button>
+          </div>
+          <div className="cf-action-group">
+            <button type="button" className="cf-button" onClick={props.onImportCsv} title={copy.csvImportTitle}>
+              <IconUpload />
+              <span>{copy.importCsv}</span>
+            </button>
+            <button type="button" className="cf-button" onClick={props.onExportCsv} title={copy.csvExportTitle}>
+              <IconDownload />
+              <span>{copy.exportCsv}</span>
+            </button>
+            {props.onPageSetupPdf === undefined ? null : (
+              <button
+                type="button"
+                className="cf-button"
+                onClick={props.onPageSetupPdf}
+                title={`${copy.pageSetupTitle} (${mod}P)`}
+              >
+                <IconPdf />
+                <span>{copy.pageSetupPdfButton}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="cf-button"
+              onClick={() => handleRef.current?.insertChart()}
+              title={`${copy.chartInsert} (${mod}${shiftKey}G)`}
+            >
+              <IconChart />
+              <span>{copy.chartInsert}</span>
+            </button>
+          </div>
+          <div className="cf-action-group">
+            <button
+              type="button"
+              className={`cf-button cf-icon-only${findOpen ? ' cf-button-active' : ''}`}
+              onClick={() => (findOpen ? setFindOpen(false) : openFind())}
+              aria-label={copy.search}
+              title={`${copy.search} (${mod}F)`}
+            >
+              <IconSearch />
+            </button>
+            <button
+              type="button"
+              className="cf-palette-trigger"
+              onClick={() => setPaletteOpen(true)}
+              title={`${copy.paletteTitle} (${mod}${shiftKey}P)`}
+            >
+              <IconCommand size={13} />
+              <span>{copy.paletteButton}</span>
+              <kbd className="cf-kbd">{`${mod}${shiftKey}P`}</kbd>
+            </button>
+            <button
+              type="button"
+              className="cf-button cf-icon-only"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label={copy.shortcutsButton}
+              title={`${copy.shortcutsTitle} (${mod}/)`}
+            >
+              <IconKeyboard />
+            </button>
+            <button
+              type="button"
+              className="cf-button cf-icon-only"
+              onClick={cycleTheme}
+              aria-label={themeLabel}
+              title={themeLabel}
+            >
+              {themeMode === 'dark' ? (
+                <IconMoon />
+              ) : themeMode === 'light' ? (
+                <IconSun />
+              ) : (
+                <IconContrast />
+              )}
+            </button>
+          </div>
         </nav>
       </header>
 
       {findOpen ? (
         <div className="cf-search" role="search" key={findEpoch}>
+          <IconSearch size={14} />
           <input
             className="cf-search-input"
             type="search"
@@ -257,7 +575,7 @@ export function AppShell(props: AppShellProps): ReactElement {
             onClick={() => setFindOpen(false)}
             aria-label={copy.searchClose}
           >
-            ×
+            <IconClose size={14} />
           </button>
         </div>
       ) : null}
@@ -324,27 +642,51 @@ export function AppShell(props: AppShellProps): ReactElement {
       </main>
 
       <footer className="cf-status">
-        <span className="cf-status-message">{copy.statusEmpty}</span>
+        <span className="cf-status-left">
+          <span className="cf-status-pill">{copy.statusEmpty}</span>
+        </span>
         <span className="cf-status-metrics">
           {summary === undefined || summary.count === 0 ? null : (
             <>
-              <span>
+              <span className="cf-metric-chip">
                 {copy.statusCount} : <strong>{summary.count}</strong>
               </span>
               {summary.numericCount > 0 ? (
                 <>
-                  <span>
+                  <span className="cf-metric-chip">
                     {copy.statusSum} : <strong>{formatNumber(summary.sum, props.locale)}</strong>
                   </span>
-                  <span>
+                  <span className="cf-metric-chip">
                     {copy.statusAverage} : <strong>{formatNumber(summary.average, props.locale)}</strong>
                   </span>
                 </>
               ) : null}
             </>
           )}
+          <button
+            type="button"
+            className="cf-status-shortcut-btn"
+            onClick={() => setShortcutsOpen(true)}
+            title={copy.shortcutsTitle}
+          >
+            <span>{copy.shortcutsButton}</span>
+            <kbd className="cf-kbd">{`${mod}/`}</kbd>
+          </button>
         </span>
       </footer>
+
+      <CommandPalette
+        open={paletteOpen}
+        copy={copy}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+      />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        copy={copy}
+        groups={shortcutGroups}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </div>
   );
 }

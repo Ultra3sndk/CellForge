@@ -5,7 +5,15 @@
  * to know that the grid is currently rendered by Univer.
  */
 
-export { AppShell, type AppShellProps } from './AppShell.js';
+export { AppShell, type AppShellProps, type ForgeThemeMode } from './AppShell.js';
+export {
+  CommandPalette,
+  ShortcutsDialog,
+  type CommandPaletteProps,
+  type PaletteCommand,
+  type ShortcutGroup,
+  type ShortcutsDialogProps,
+} from './CommandPalette.js';
 export {
   GoalSeekDialog,
   SolverDialog,

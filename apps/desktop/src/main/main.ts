@@ -111,7 +111,7 @@ const smokeCheck: CommandMessage | undefined = (() => {
 })();
 
 /** Window background, painted before the first frame so no white flash appears. */
-const WINDOW_BACKGROUND = '#f6f7f9';
+const WINDOW_BACKGROUND = '#f5f1ea';
 
 /** How long the window must stay still before its geometry is written down. */
 const BOUNDS_SAVE_DELAY_MS = 500;

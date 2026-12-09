@@ -92,6 +92,12 @@ describe('the shortcuts the documentation lists', () => {
       ['find', 'find', 'CmdOrCtrl+F'],
       ['insertChart', 'insert-chart', 'CmdOrCtrl+Shift+G'],
       ['insertTable', 'insert-table', 'CmdOrCtrl+T'],
+      ['insertPivot', 'insert-pivot', 'CmdOrCtrl+Shift+D'],
+      ['insertComment', 'insert-comment', 'CmdOrCtrl+Shift+M'],
+      ['goalSeek', 'goal-seek', 'CmdOrCtrl+Shift+K'],
+      ['solver', 'solver', 'CmdOrCtrl+Shift+L'],
+      ['commandPalette', 'command-palette', 'CmdOrCtrl+Shift+P'],
+      ['shortcuts', 'shortcuts', 'CmdOrCtrl+/'],
     ];
 
     for (const locale of LOCALES) {
@@ -182,6 +188,7 @@ describe('the commands the menu sends', () => {
 
       expect([...commands].sort(), locale).toEqual(
         [
+          'command-palette',
           'export-csv',
           'find',
           'goal-seek',
@@ -199,6 +206,7 @@ describe('the commands the menu sends', () => {
           'redo',
           'save',
           'save-as',
+          'shortcuts',
           'solver',
           'undo',
         ].sort(),

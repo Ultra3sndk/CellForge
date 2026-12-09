@@ -212,4 +212,43 @@ describe('AppShell DOM behavior', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('search')).toBeNull();
   });
+
+  it('opens the command palette and shortcuts modal via buttons and keyboard shortcuts', () => {
+    const onRunSolver = vi.fn();
+    render(
+      <AppShell
+        locale="fr"
+        appVersion="0.1.0"
+        documentName="Analyse.xlsx"
+        dirty={false}
+        extraCommands={[
+          { id: 'solver', category: 'Analyse', label: 'Solveur d’optimisation', shortcut: '⌘⇧L', run: onRunSolver },
+        ]}
+        onGridReady={vi.fn()}
+        onOpen={vi.fn()}
+        onSave={vi.fn()}
+        onSaveAs={vi.fn()}
+        onNew={vi.fn()}
+        onImportCsv={vi.fn()}
+        onExportCsv={vi.fn()}
+        onDirtyChange={vi.fn()}
+      />,
+    );
+
+    // Open Command Palette via Cmd+Shift+P, filter, and run with Enter.
+    fireEvent.keyDown(window, { key: 'p', metaKey: true, shiftKey: true });
+    const paletteDialog = screen.getByRole('dialog', { name: 'Palette de commandes' });
+    expect(paletteDialog).toBeTruthy();
+    const filterInput = screen.getByRole('textbox', { name: 'Palette de commandes' });
+    fireEvent.change(filterInput, { target: { value: 'solveur' } });
+    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    expect(onRunSolver).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Palette de commandes' })).toBeNull();
+
+    // Open Shortcuts guide via Cmd+/, verify content, and close with Escape.
+    fireEvent.keyDown(window, { key: '/', metaKey: true });
+    expect(screen.getByRole('dialog', { name: 'Raccourcis clavier — CellForge' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Raccourcis clavier — CellForge' })).toBeNull();
+  });
 });

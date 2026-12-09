@@ -36,6 +36,7 @@ import {
   type FindPosition,
   type GoalSeekDialogDraft,
   type GridHandle,
+  type PaletteCommand,
   type SolverDialogDraft,
 } from '@cellforge/grid-ui';
 
@@ -212,9 +213,11 @@ export function App(): ReactElement {
   const recoveryRanRef = useRef(false);
   // Only the smoke check changes this; a person gets the twenty seconds below.
   const [autosaveIntervalMs, setAutosaveIntervalMs] = useState(AUTOSAVE_INTERVAL_MS);
-  // Incremented by the menu's search command; the shell turns it into an open
-  // search field, which is a matter of chrome rather than of documents.
+  // Incremented by the menu's search, palette, and shortcuts commands; the shell
+  // turns them into focused overlays, which is a matter of chrome rather than documents.
   const [findRequest, setFindRequest] = useState(0);
+  const [paletteRequest, setPaletteRequest] = useState(0);
+  const [shortcutsRequest, setShortcutsRequest] = useState(0);
   const pathRef = useRef<string | undefined>(undefined);
 
   const documentName = documentPath === undefined ? copy.untitled : baseName(documentPath);
@@ -1048,6 +1051,12 @@ export function App(): ReactElement {
         case 'solver':
           openDialog('solver');
           return;
+        case 'command-palette':
+          setPaletteRequest((request) => request + 1);
+          return;
+        case 'shortcuts':
+          setShortcutsRequest((request) => request + 1);
+          return;
         default:
           return;
       }
@@ -1141,6 +1150,67 @@ export function App(): ReactElement {
     })();
   }, [bridge, copy.openFailed, copy.recoveryRestored, showLosses]);
 
+  const paletteExtraCommands = useMemo<readonly PaletteCommand[]>(() => {
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+    const mod = isMac ? '⌘' : 'Ctrl+';
+    const shift = isMac ? '⇧' : 'Shift+';
+    return [
+      {
+        id: 'insert-table',
+        category: copy.categoryInsert,
+        label: copy.tableDialogTitle,
+        shortcut: `${mod}T`,
+        run: () => openDialog('table'),
+      },
+      {
+        id: 'insert-pivot',
+        category: copy.categoryInsert,
+        label: copy.pivotDialogTitle,
+        shortcut: `${mod}${shift}D`,
+        run: () => openDialog('pivot'),
+      },
+      {
+        id: 'insert-comment',
+        category: copy.categoryInsert,
+        label: copy.commentDialogTitle,
+        shortcut: `${mod}${shift}M`,
+        run: () => openDialog('comment'),
+      },
+      {
+        id: 'insert-drawing',
+        category: copy.categoryInsert,
+        label: copy.drawingDialogTitle,
+        run: () => openDialog('drawing'),
+      },
+      {
+        id: 'manage-queries',
+        category: copy.categoryData,
+        label: copy.queriesDialogTitle,
+        run: () => openDialog('queries'),
+      },
+      {
+        id: 'manage-external-links',
+        category: copy.categoryData,
+        label: copy.externalLinksTitle,
+        run: () => openDialog('external-links'),
+      },
+      {
+        id: 'goal-seek',
+        category: copy.categoryAnalysis,
+        label: copy.goalSeekTitle,
+        shortcut: `${mod}${shift}K`,
+        run: () => openDialog('goal-seek'),
+      },
+      {
+        id: 'solver',
+        category: copy.categoryAnalysis,
+        label: copy.solverTitle,
+        shortcut: `${mod}${shift}L`,
+        run: () => openDialog('solver'),
+      },
+    ];
+  }, [copy, openDialog]);
+
   return (
     <>
       <AppShell
@@ -1149,6 +1219,9 @@ export function App(): ReactElement {
         documentName={documentName}
         dirty={dirty}
         findRequest={findRequest}
+        paletteRequest={paletteRequest}
+        shortcutsRequest={shortcutsRequest}
+        extraCommands={paletteExtraCommands}
         {...(warning.length === 0 ? {} : { warning })}
         {...(notice === undefined ? {} : { notice })}
         onDismissNotice={() => setNotice(undefined)}

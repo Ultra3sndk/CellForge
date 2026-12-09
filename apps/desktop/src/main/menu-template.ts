@@ -56,6 +56,8 @@ export interface MenuCopy {
   goalSeek: string;
   solver: string;
   view: string;
+  commandPalette: string;
+  shortcuts: string;
   reload: string;
   developerTools: string;
   actualSize: string;
@@ -102,6 +104,8 @@ const FRENCH: MenuCopy = {
   goalSeek: 'Valeur cible…',
   solver: 'Solveur…',
   view: 'Affichage',
+  commandPalette: 'Palette de commandes…',
+  shortcuts: 'Raccourcis clavier…',
   reload: 'Recharger',
   developerTools: 'Outils de développement',
   actualSize: 'Taille réelle',
@@ -148,6 +152,8 @@ const ENGLISH: MenuCopy = {
   goalSeek: 'Goal Seek…',
   solver: 'Solver…',
   view: 'View',
+  commandPalette: 'Command palette…',
+  shortcuts: 'Keyboard shortcuts…',
   reload: 'Reload',
   developerTools: 'Developer tools',
   actualSize: 'Actual size',
@@ -273,9 +279,9 @@ export function applicationMenu(
       submenu: [
         { label: copy.insertChart, accelerator: 'CmdOrCtrl+Shift+G', click: () => send({ command: 'insert-chart' }) },
         { label: copy.insertTable, accelerator: 'CmdOrCtrl+T', click: () => send({ command: 'insert-table' }) },
-        { label: copy.insertPivot, click: () => send({ command: 'insert-pivot' }) },
+        { label: copy.insertPivot, accelerator: 'CmdOrCtrl+Shift+D', click: () => send({ command: 'insert-pivot' }) },
         { type: 'separator' },
-        { label: copy.insertComment, click: () => send({ command: 'insert-comment' }) },
+        { label: copy.insertComment, accelerator: 'CmdOrCtrl+Shift+M', click: () => send({ command: 'insert-comment' }) },
         { label: copy.insertDrawing, click: () => send({ command: 'insert-drawing' }) },
       ],
     },
@@ -289,13 +295,24 @@ export function applicationMenu(
     {
       label: copy.tools,
       submenu: [
-        { label: copy.goalSeek, click: () => send({ command: 'goal-seek' }) },
-        { label: copy.solver, click: () => send({ command: 'solver' }) },
+        { label: copy.goalSeek, accelerator: 'CmdOrCtrl+Shift+K', click: () => send({ command: 'goal-seek' }) },
+        { label: copy.solver, accelerator: 'CmdOrCtrl+Shift+L', click: () => send({ command: 'solver' }) },
       ],
     },
     {
       label: copy.view,
       submenu: [
+        {
+          label: copy.commandPalette,
+          accelerator: 'CmdOrCtrl+Shift+P',
+          click: () => send({ command: 'command-palette' }),
+        },
+        {
+          label: copy.shortcuts,
+          accelerator: 'CmdOrCtrl+/',
+          click: () => send({ command: 'shortcuts' }),
+        },
+        { type: 'separator' },
         { role: 'reload', label: copy.reload },
         { role: 'toggleDevTools', label: copy.developerTools },
         { type: 'separator' },

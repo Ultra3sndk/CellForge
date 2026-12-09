@@ -129,6 +129,8 @@ export type MenuCommand =
   | 'manage-external-links'
   | 'goal-seek'
   | 'solver'
+  | 'command-palette'
+  | 'shortcuts'
   | 'close-requested'
   /**
    * Exercises the whole file path — build a document, save it, read it back —

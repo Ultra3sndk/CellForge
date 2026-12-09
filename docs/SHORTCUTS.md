@@ -26,6 +26,12 @@ diffèrent que par leurs mots.
 | `Ctrl+F` | `Cmd+F` | Ouvrir le champ de recherche |
 | `Ctrl+Shift+G` | `Cmd+Shift+G` | Insérer un graphique (Insertion ▸ Graphique…) |
 | `Ctrl+T` | `Cmd+T` | Tableaux structurés (Insertion ▸ Tableau structuré…) |
+| `Ctrl+Shift+D` | `Cmd+Shift+D` | Tableau croisé dynamique (Insertion ▸ Tableau croisé dynamique…) |
+| `Ctrl+Shift+M` | `Cmd+Shift+M` | Note de cellule (Insertion ▸ Note de cellule…) |
+| `Ctrl+Shift+K` | `Cmd+Shift+K` | Valeur cible (Outils ▸ Valeur cible…) |
+| `Ctrl+Shift+L` | `Cmd+Shift+L` | Solveur d'optimisation (Outils ▸ Solveur…) |
+| `Ctrl+Shift+P` | `Cmd+Shift+P` | Palette de commandes (Affichage ▸ Palette de commandes…) |
+| `Ctrl+/` | `Cmd+/` | Guide des raccourcis clavier (Affichage ▸ Raccourcis clavier…) |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | `Cmd+X` / `Cmd+C` / `Cmd+V` | Couper, copier, coller |
 | `Ctrl+A` | `Cmd+A` | Tout sélectionner |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Cmd+=` / `Cmd+-` / `Cmd+0` | Agrandir, réduire, taille réelle |
@@ -34,11 +40,10 @@ diffèrent que par leurs mots.
 | `Ctrl+Q` | `Cmd+Q` | Quitter — sur macOS, « Fermer la fenêtre » est dans le menu Fichier |
 
 L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
-(Fichier ▸ Importer un CSV… / Exporter en CSV…). Il en va de même pour les
-commandes d'objets et d'analyse accessibles dans les menus `Insertion`
-(`Tableau croisé dynamique…`, `Note de cellule…`, `Forme ou image…`), `Données`
-(`Requêtes d’import…`, `Liaisons externes…`) et `Outils` (`Valeur cible…`,
-`Solveur…`).
+(Fichier ▸ Importer un CSV… / Exporter en CSV…), également accessibles depuis la
+palette de commandes (`Ctrl+Shift+P` / `Cmd+Shift+P`). Il en va de même pour
+`Insertion ▸ Forme ou image…` et le menu `Données` (`Requêtes d’import…`,
+`Liaisons externes…`).
 
 ## Recherche
 

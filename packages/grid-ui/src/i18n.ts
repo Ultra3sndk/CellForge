@@ -210,6 +210,29 @@ export interface GridCopy {
   externalLinkTarget: string;
   externalLinkCached: string;
   externalLinkPickSource: string;
+  /** Command palette, shortcuts, and theme chrome. */
+  paletteButton: string;
+  paletteTitle: string;
+  palettePlaceholder: string;
+  paletteEmpty: string;
+  shortcutsButton: string;
+  shortcutsTitle: string;
+  themeSystem: string;
+  themeLight: string;
+  themeDark: string;
+  themeSwitchAction: string;
+  keyEsc: string;
+  categoryFile: string;
+  categoryEdit: string;
+  categoryInsert: string;
+  categoryData: string;
+  categoryAnalysis: string;
+  categoryView: string;
+  actionUndo: string;
+  actionRedo: string;
+  shortcutClipboard: string;
+  shortcutSelectAll: string;
+  shortcutZoom: string;
 }
 
 const FRENCH: GridCopy = {
@@ -399,6 +422,28 @@ const FRENCH: GridCopy = {
   externalLinkTarget: 'Classeur lié',
   externalLinkCached: 'Cellules en cache',
   externalLinkPickSource: 'Actualiser depuis un fichier…',
+  paletteButton: 'Commandes',
+  paletteTitle: 'Palette de commandes',
+  palettePlaceholder: 'Rechercher une commande (ex. PDF, graphique, solveur, thème…)',
+  paletteEmpty: 'Aucune commande correspondante.',
+  shortcutsButton: 'Raccourcis',
+  shortcutsTitle: 'Raccourcis clavier — CellForge',
+  themeSystem: 'Thème : Système',
+  themeLight: 'Thème : Clair',
+  themeDark: 'Thème : Sombre',
+  themeSwitchAction: 'Changer de thème (Système / Clair / Sombre)',
+  keyEsc: 'Échap',
+  categoryFile: 'Fichier',
+  categoryEdit: 'Édition',
+  categoryInsert: 'Insertion',
+  categoryData: 'Données',
+  categoryAnalysis: 'Analyse',
+  categoryView: 'Affichage',
+  actionUndo: 'Annuler',
+  actionRedo: 'Rétablir',
+  shortcutClipboard: 'Couper / Copier / Coller',
+  shortcutSelectAll: 'Tout sélectionner',
+  shortcutZoom: 'Zoom avant / arrière / 100 %',
 };
 
 const ENGLISH: GridCopy = {
@@ -587,6 +632,28 @@ const ENGLISH: GridCopy = {
   externalLinkTarget: 'Linked workbook',
   externalLinkCached: 'Cached cells',
   externalLinkPickSource: 'Refresh from file…',
+  paletteButton: 'Commands',
+  paletteTitle: 'Command palette',
+  palettePlaceholder: 'Search a command (e.g. PDF, chart, solver, theme…)',
+  paletteEmpty: 'No matching command.',
+  shortcutsButton: 'Shortcuts',
+  shortcutsTitle: 'Keyboard shortcuts — CellForge',
+  themeSystem: 'Theme: System',
+  themeLight: 'Theme: Light',
+  themeDark: 'Theme: Dark',
+  themeSwitchAction: 'Cycle theme (System / Light / Dark)',
+  keyEsc: 'Esc',
+  categoryFile: 'File',
+  categoryEdit: 'Edit',
+  categoryInsert: 'Insert',
+  categoryData: 'Data',
+  categoryAnalysis: 'Analysis',
+  categoryView: 'View',
+  actionUndo: 'Undo',
+  actionRedo: 'Redo',
+  shortcutClipboard: 'Cut / Copy / Paste',
+  shortcutSelectAll: 'Select all',
+  shortcutZoom: 'Zoom in / out / 100%',
 };
 
 const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };
