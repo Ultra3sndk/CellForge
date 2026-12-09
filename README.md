@@ -1,22 +1,26 @@
 # CellForge
 
-> Version `0.1.0` — mis à jour le 03/12/2026.
+> Version `0.1.0` — mis à jour le 09/12/2026.
 
 Tableur desktop pour **Windows 11, macOS et Linux**, avec import/export `.xlsx`
 fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est perdu.
 
-> État : **phases 2 et 4 livrées, phase 3 par lots** — parité Excel/LibreOffice
-> hors macros VBA. L'application démarre, ouvre, édite et réenregistre des
-> `.xlsx` avec sa barre d'outils de mise en forme, sa poignée de recopie, sa
-> recherche multi-onglets, sa reprise après arrêt brutal et son presse-papiers
-> compatible Excel ; elle importe et exporte aussi des CSV.
-> La couche OOXML maison préserve et réécrit les styles étendus, graphiques
-> 2D/3D, tableaux croisés dynamiques, tableaux structurés, tableaux dynamiques
+> État : **phases 2 à 5 et Paliers 1, 2 et 3 de parité Excel livrés** (hors
+> macros VBA et collaboration temps réel). L'application démarre, ouvre, édite et
+> réenregistre des `.xlsx` avec la grille Univer `1.6.2` OSS, son interface
+> harmonisée Forge Suite (thème clair/sombre, palette de commandes `Cmd/Ctrl+Shift+P`,
+> guide des raccourcis `Cmd/Ctrl+/`, 24 raccourcis natifs), sa recherche et
+> remplacement, sa reprise après arrêt brutal et son presse-papiers compatible
+> Excel ; elle importe et exporte aussi CSV et PDF vectoriel.
+> La couche OOXML maison préserve et réécrit styles étendus, texte riche
+> multi-segments, mise en forme conditionnelle, validation des données,
+> sparklines `x14`, graphiques 2D/3D et combinés, tableaux croisés dynamiques
+> (avec volet latéral interactif), tableaux structurés, tableaux dynamiques
 > (`_xlfn.` / débordement), notes, images/formes simples, liaisons externes,
-> requêtes d'import et mise en page, tout en recopiant à l'octet près les objets
-> d'un autre outil qu'elle ne remodèle pas. L'édition collaborative temps réel
-> est **hors périmètre** et les macros VBA restent exclues. Voir
-> [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> requêtes d'import (CSV/JSON/HTML + transformations avancées), modèles Solveur
+> (`solver_*`), scripts d'automatisation isolés (`customXml`) et mise en page,
+> tout en recopiant à l'octet près les objets d'un autre outil qu'elle ne
+> remodèle pas. Voir [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Pourquoi ce projet n'est pas « Excel à 100 % »
 
@@ -74,19 +78,19 @@ utiliser le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 
 ### Interface desktop (`@cellforge/desktop` + `@cellforge/grid-ui`)
 
-- **Édition tableur complète** : grille canvas Univer 1.6.2 OSS, barre de formule (`fx`), poignée de recopie, onglets de feuilles, barre d'état (`Nombre`, `Somme`, `Moyenne`), thème clair/sombre adapté au système, i18n `fr` / `en`.
+- **Édition tableur complète et confort Forge Suite** : grille canvas Univer `1.6.2` OSS, barre de formule (`fx`), poignée de recopie, onglets de feuilles, barre d'état (`Nombre`, `Somme`, `Moyenne`), thème Système/Clair/Sombre, palette de commandes (`Cmd/Ctrl+Shift+P`), guide des raccourcis (`Cmd/Ctrl+/`), i18n `fr` / `en`.
 - **Ouverture et enregistrement sécurisés hors thread UI** : sérialisation `.xlsx`/CSV/PDF et calcul solveur déportés dans un Web Worker (`io-worker.ts`), écriture atomique (`writeFileAtomic`), liste blanche de chemins IPC (`workbook`/`csv`/`pdf`), liste des 10 fichiers récents, copie de secours automatique toutes les 20 s dans `<userData>/recovery/`, protection contre l'écrasement des classeurs à macros (`.xlsm`, `.xlsb`, `.xltm`, `.xlam`).
-- **Graphiques interactifs** : insertion et édition (`Cmd+Shift+G` / `Ctrl+Shift+G`) des 10 types DrawingML (histogramme/colonnes, barres, lignes, secteurs, anneau, aires, nuage de points, radar simple ou rempli, bulles, surface), empilement (`clustered`/`stacked`/`percentStacked`), étiquettes de données, courbe de tendance linéaire OLS et 6 variantes 3D ; déplacement, redimensionnement et conservation à l'octet près des graphiques non supportés (combinés, boursiers).
-- **Dialogues Phase 5 intégrés** : mise en page et export PDF vectoriel (`Cmd/Ctrl+P`, avec bordures, remplissages et graphiques), tableaux structurés (`Cmd/Ctrl+T`), tableaux croisés dynamiques, notes de cellule, formes vectorielles et images locales, requêtes d'import CSV/JSON/Web (protégées contre le SSRF par `safe-fetch.ts`), liaisons externes, valeur cible et solveur (`Outils`).
-- **Recherche et presse-papiers** : recherche multi-onglets insensible à la casse sur les valeurs affichées (`Cmd+F` / `Ctrl+F`) ; copier/couper/coller compatible Excel en double représentation `text/html` (`x:num`, `x:fmla`) + `text/plain` (TSV).
-- **CSV** : import avec détection de dialecte (`,`, `;`, `\t`, `|`, directive `sep=`, décodage UTF-8 / repli Windows-1252) et export UTF-8 avec BOM de la feuille active.
+- **Productivité Excel quotidienne (Palier 1)** : tri multicolonne et filtre automatique interactif en en-tête (`Cmd/Ctrl+Shift+F`), mise en forme conditionnelle (12 types dont barres de données et nuances de couleurs), validation des données avec listes déroulantes en cellule, rechercher et remplacer (`Cmd/Ctrl+H`), collage spécial (`Cmd/Ctrl+Shift+V`, 9 modes), liens hypertexte (`Cmd/Ctrl+K`), gestionnaire de noms (`Cmd/Ctrl+F3`), suppression de doublons, texte en colonnes et volets figés.
+- **Objets visuels, TCD et reporting Pro (Palier 2)** : sparklines en cellule (`line`, `column`, `winLoss`), graphiques 2D/3D et **combinés** (colonnes + ligne à axe secondaire, titres/bornes/échelle log des axes), calques interactifs d'images/formes et de notes de cellule, **volet latéral TCD** (filtres de valeurs et regroupements numériques ou année/mois), **aperçu visuel paginé**, impression directe et export **PDF 1.4 vectoriel** (bordures, MFC, sparklines, formes, images JPEG `/DCTDecode` et graphiques).
+- **Analytique, texte riche et automatisation (Palier 3)** : **audit de formules** avec flèches SVG antécédents/dépendants et évaluation pas à pas (`Cmd/Ctrl+Shift+A`), bascule « Afficher les formules » (`` Cmd/Ctrl+` ``), **texte riche multi-segments** en cellule, **remplissage instantané Flash Fill** (`Cmd/Ctrl+E`), requêtes d'import CSV/JSON/**tables HTML** (colonnes calculées, groupements, fusion/ajout, aperçu), persistance du Solveur (`solver_*`) avec **rapport de réponse et sensibilité**, et **scripts d'automatisation JavaScript** isolés (`customXml`).
+- **Presse-papiers & CSV** : copier/couper/coller compatible Excel en double représentation `text/html` (`x:num`, `x:fmla`) + `text/plain` (TSV) ; import CSV avec détection de dialecte (`,`, `;`, `\t`, `|`, `sep=`, UTF-8 / Windows-1252) et export UTF-8 avec BOM.
 - **Rapport de compatibilité** : bandeau d'avertissement traduit (`fr`/`en`) listant toute dégradation ou perte avant enregistrement.
 
 ### Couche OOXML, modèle et moteur (`@cellforge/model`, `@cellforge/xlsx-io`, `@cellforge/engine`)
 
-- **Styles étendus et structure** : italique, soulignements (simple, double, comptable), barré, exposant/indice, couleurs de thème + teintes, remplissages à motif et dégradés, toutes bordures dont diagonales, alignements exotiques, rotation/retrait, protection de cellule (`locked`/`hidden`), formats par défaut de lignes/colonnes (`rowStyles`/`colStyles`), regroupements de lignes/colonnes, couleur d'onglet, filtre automatique, réglages de vue, sélections, volets figés et fractionnés.
-- **Fidélité hybride modulaire (`ooxml-{shared,props,styles,structure,preserved}.ts`)** : recopie à l'octet près des parties tierces (MFC, validation, protection, `<dxfs>`, dessins/formes/images d'autres outils, commentaires tiers, TCD importés non remodelables, tableaux tiers, `DataMashup`).
-- **Moteur headless et calcul incrémental** : évaluation dans la grille et dans `FormulaEngine` (`FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `XLOOKUP`, `LET`, `LAMBDA`, `SUBTOTAL`, noms définis, références structurées de tableaux), graphe de dépendances statique AST (`IncrementalWorkbookCalculator`), valeur cible (`goalSeekWorkbook`), solveur Simplexe / entier / non linéaire (`solveWorkbook`) et export PDF 1.4 vectoriel (`workbookToPdf`).
+- **Styles étendus, texte riche et structure** : italique, soulignements (simple, double, comptable), barré, exposant/indice, texte riche multi-segments (`<si><r>`), couleurs de thème + teintes, remplissages à motif et dégradés, toutes bordures dont diagonales, alignements exotiques, rotation/retrait, protection de cellule (`locked`/`hidden`), formats par défaut de lignes/colonnes (`rowStyles`/`colStyles`), regroupements, couleur d'onglet, filtre automatique, réglages de vue, sélections, volets figés et fractionnés.
+- **Fidélité hybride modulaire (`ooxml-{shared,props,styles,structure,preserved}.ts`, `rules.ts`, `sparklines.ts`, `rich-text.ts`, `scripts.ts`)** : estampillage sélectif (`urn:cellforge:stamp:1`) pour MFC, validation, sparklines `x14`, tableaux, commentaires, dessins, et recopie à l'octet près de toute partie étrangère (`DataMashup`, commentaires tiers, TCD importés non remodelables, protection, etc.).
+- **Moteur headless étendu (115+ fonctions) et calcul incrémental** : `FormulaEngine` (tableaux dynamiques + 65+ fonctions Palier 3 : `IFS`, `SWITCH`, `CHOOSE`, `*IF`/`*IFS`, stats, `VLOOKUP`/`HLOOKUP`/`MATCH`, `TAKE`/`DROP`/`TOCOL`/`TOROW`/`CHOOSECOLS`/`CHOOSEROWS`/`EXPAND`/`WRAPROWS`/`WRAPCOLS`, texte, dates sérielles, finance), graphe de dépendances AST (`IncrementalWorkbookCalculator`), audit de formules (`auditCellFormula`), valeur cible, solveur Simplexe / entier / non linéaire avec persistance `solver_*` et rapport, exécuteur isolé de scripts (`runWorkbookScript`), et export PDF 1.4 vectoriel (`workbookToPdf`).
 
 ## Aperçu
 
@@ -101,12 +105,12 @@ utiliser le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 | Document | Contenu |
 | --- | --- |
 | [`README.md`](README.md) | Objet, démarrage rapide, fonctionnalités, index documentaire, structure et validation (ce fichier). |
-| [`AGENTS.md`](AGENTS.md) | Guide pour agents IA : stack, commandes, structure, conventions, pièges/invariants, points d'extension et état au 01/12/2026. |
+| [`AGENTS.md`](AGENTS.md) | Guide pour agents IA : stack, commandes, structure, conventions, pièges/invariants, points d'extension et état au 09/12/2026. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Couches, flux principal, schéma Mermaid, modèle de données, couche OOXML hybride, processus Electron, décisions et limites. |
 | [`docs/EXPLOITATION.md`](docs/EXPLOITATION.md) | Prérequis, ports (`PORTS.md`), démarrage/arrêt, vérification, données `<userData>`, dépannage, sécurité et mises à jour. |
 | [`docs/UTILISATION.md`](docs/UTILISATION.md) | Guide utilisateur pas à pas : interface, édition, graphiques, CSV, compatibilité, reprise après crash, erreurs fréquentes et FAQ. |
 | [`docs/FORMAT-DONNEES.md`](docs/FORMAT-DONNEES.md) | Contrat réel `.xlsx`/OOXML, estampille CellForge, `WorkbookModel`, `CompatibilityReport`, CSV, presse-papiers, `preferences.json`, `recovery.json`, IPC et plafonds. |
-| [`docs/TESTS.md`](docs/TESTS.md) | Stratégie de test, environnement du 01/12/2026, commandes, couverture mesurée, limites, recette manuelle et checklist. |
+| [`docs/TESTS.md`](docs/TESTS.md) | Stratégie de test, environnement du 09/12/2026, commandes, couverture mesurée, limites, recette manuelle et checklist. |
 
 ### Documentation complémentaire
 
@@ -140,8 +144,8 @@ cellforge/
 ├── packages/
 │   ├── model/             # Modèle pur WorkbookModel sans dépendance
 │   ├── xlsx-io/           # Couche OOXML hybride, CSV, PDF, compatibilité
-│   ├── grid-ui/           # Intégration Univer 1.0 OSS, AppShell, ChartLayer
-│   └── engine/            # IEnginePort, FormulaEngine, valeur cible, solveur
+│   ├── grid-ui/           # Intégration Univer 1.6.2 OSS, AppShell, calques et dialogues Paliers 1-3
+│   └── engine/            # IEnginePort, FormulaEngine (115+ fonctions), audit, solveur, scripts isolés
 ├── tools/
 │   ├── corpus/            # Matrice N1, fuzzing, échelle, corpus privé
 │   ├── xlsx-verify/       # Vérificateurs Python (openpyxl, zipfile, ElementTree, Pillow)

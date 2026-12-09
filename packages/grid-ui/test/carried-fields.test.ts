@@ -448,4 +448,18 @@ describe('every field through the grid', () => {
   it('keeps the sheets in order', () => {
     expect(back.sheets.map((sheet) => sheet.name)).toEqual(['Une', 'Deux']);
   });
+
+  it('preserves zero defaultRowHeight and defaultColWidth when Univer substitutes its built-in fallback', () => {
+    const wb = createEmptyWorkbook({ firstSheetName: 'Zero' });
+    wb.sheets[0]!.defaultRowHeight = 0;
+    wb.sheets[0]!.defaultColWidth = 0;
+    const snapshot = toUniverWorkbook(wb, { locale: LocaleType.FR_FR, appVersion: '0' }) as IWorkbookData;
+    const sheetId = Object.keys(snapshot.sheets)[0]!;
+    // Simulate Univer 1.6.2 clamping falsy 0 to 24px (18pt) / 88px.
+    snapshot.sheets[sheetId]!.defaultRowHeight = 24;
+    snapshot.sheets[sheetId]!.defaultColumnWidth = 88;
+    const restored = fromUniverWorkbook(snapshot, { previous: wb });
+    expect(restored.sheets[0]!.defaultRowHeight).toBe(0);
+    expect(restored.sheets[0]!.defaultColWidth).toBe(0);
+  });
 });

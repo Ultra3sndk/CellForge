@@ -1,6 +1,6 @@
 # Tests — CellForge
 
-> Mis à jour le 03/12/2026. Voir [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md),
+> Mis à jour le 09/12/2026. Voir [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md),
 > [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md),
 > [FORMAT-DONNEES](FORMAT-DONNEES.md) et [DISTRIBUTION](DISTRIBUTION.md).
 
@@ -19,16 +19,16 @@ La stratégie de test de CellForge repose sur une pyramide à cinq niveaux et su
 
 ## Environnement de recette
 
-| Élément | Valeur vérifiée le 03/12/2026 |
+| Élément | Valeur vérifiée le 09/12/2026 |
 | --- | --- |
-| Date | `03/12/2026` |
+| Date | `09/12/2026` |
 | Système | macOS `27.2.1` (build `26B131`), architecture `arm64` |
 | Version du projet | `cellforge` `0.1.0` (branche `master`, remote `/Volumes/X/repos/cellforge.git`) |
 | Runtime et gestionnaire | Node.js `v22.23.4` (requis `>= 22.19`), `pnpm 11.7.0` (`packageManager: pnpm@11.7.0`) |
 | Outils de test | TypeScript `7.0.2`, Vitest `5.1.2`, `@vitest/coverage-v8 5.1.2`, `jsdom 31.0.1`, `@testing-library/react 16.3.3`, Electron `45.6.0`, Univer `1.6.2` |
 | Environnement Python vérificateur | Python `3.9.6`, `.cache/venv` avec `openpyxl 3.1.5` et `Pillow 11.3.0` |
 | LibreOffice local | `LibreOffice 26.8.1.1` (`~/Applications/LibreOffice.app`) |
-| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-0.1.0-universal.dmg` (`214 Mo`, `app.asar` `8,6 Mo`) |
+| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-0.1.0-universal.dmg` (`215 Mo`, non signé) |
 
 ## Commandes
 
@@ -71,21 +71,21 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 
 ## Couverture et résultats mesurés
 
-### Suites automatisées (inventaire réel : 113 fichiers `*.test.{ts,tsx}`)
+### Suites automatisées (inventaire réel : 127 fichiers `*.test.{ts,tsx}`)
 
-| # | Groupe | Fichiers | Contrôles clés | Résultat vérifié le 03/12/2026 |
+| # | Groupe | Fichiers | Contrôles clés | Résultat vérifié le 09/12/2026 |
 | --- | --- | --- | --- | --- |
 | 1 | Sécurité, lint & typage | `pnpm audit`, `scripts/lint.mjs`, 6 `tsconfig` | 0 CVE (`pnpm audit`), CSP stricte sans `localhost` (`worker-src 'self' blob:`), cibles non signées, TypeScript `7.0.2` strict + `noUnusedLocals`/`noUnusedParameters` | **Passé** (`0 vulnérabilité`, `cellforge lint ok`, 0 erreur `tsc`) |
-| 2 | `@cellforge/model` | 15 | Adresses A1, dates 1900/1904 (`serial 60`), valeurs, styles + protection, thèmes, graphiques (`grouping`/`showDataLabels`/`trendline`), TCD, tableaux, notes, dessins, liens externes, requêtes, impression, portabilité sans DOM/Node | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 3 | `@cellforge/xlsx-io` | 33 | Aller-retour, styles étendus + `colStyles`/`rowStyles` + protection, thèmes/dégradés, regroupements, parties conservées, plafonds `safeUnzip`/`xml-text`, non-régressions d'audit, isomorphisme (`portability`), CSV, PDF vectoriel (bordures, graphiques, Unicode), tableaux dynamiques, graphiques, TCD ECMA-376, tableaux, notes, dessins, liens, requêtes (SSRF), mise en page | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 4 | `@cellforge/engine` | 8 | `NullEngine`, `CachedEngine`, parseur de formules, fonctions (`SUBTOTAL`, tableaux dynamiques, noms définis, références structurées) et débordement (`FormulaEngine`), graphe de dépendances AST incrémental (`IncrementalWorkbookCalculator`), valeur cible (`goalSeek`), solveur linéaire/entier/non linéaire | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 5 | `@cellforge/grid-ui` | 15 | Adaptateur Univer `1.6.2`, `carried-fields` (tous champs du modèle vérifiés à la compilation), `model-digest`, recherche, presse-papiers, commandes, vues, spill, géométrie/SVG graphiques + **3 suites DOM React `jsdom`** (`AppShell`, `ChartDialog`/`ChartLayer`, les 8 dialogues Phase 5) | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 6 | `@cellforge/desktop` | 15 | Écriture atomique, encodage CSV, récupération, préférences JSON, `allowed-paths` (`workbook`/`csv`/`pdf`), `ipc-limits`, `external-url`, `safe-fetch` SSRF IP/DNS, CSP, menus et raccourcis (`SHORTCUTS.md`), dictionnaires `fr`/`en`, `save-path`, audit `package` + **suite DOM React `App.dom.test.tsx`** | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 7 | `tools/corpus` | 6 | Comparateur (mutations + empreinte FNV-1a), couverture exhaustive des champs, matrice N1 (8 classeurs), fuzzing Phase 5 (80 graines), échelle (160 000 cellules), 21 classeurs `fixtures/private/` (3 tours) | **Passé** (inclus dans les 113 fichiers / 1 355 tests) |
-| 8 | `tools/xlsx-verify` | 13 | Relecture `openpyxl` (classeur, matrice 184 attentes, graphiques, TCD ECMA-376, tableaux, notes, dessins, liens, requêtes, impression/PDF, styles, tableaux dynamiques), écrivain étranger, audit paquet des 21 fichiers réels | **Passé** (9 tests de repli « openpyxl absent » ignorés car `.cache/venv` est actif) |
+| 2 | `@cellforge/model` | 18 | Adresses A1, dates 1900/1904 (`serial 60`), valeurs, styles + protection, thèmes, MFC/validation (`rules`), tri/filtre/doublons/collage spécial (`data-ops`), sparklines, graphiques combinés/axes, TCD (filtres & groupements), tableaux, notes, dessins, liens externes, requêtes avancées (`addColumn`/`groupBy`/`mergeQuery`/`appendQuery`), texte riche, Flash Fill, scripts, impression, portabilité sans DOM/Node | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 3 | `@cellforge/xlsx-io` | 36 | Aller-retour, styles étendus + `colStyles`/`rowStyles` + protection, thèmes/dégradés, regroupements, parties conservées, plafonds `safeUnzip`/`xml-text`, non-régressions d'audit, isomorphisme (`portability`), CSV, PDF vectoriel enrichi (MFC, sparklines, formes, JPEG `/DCTDecode`, graphiques, Unicode), tableaux dynamiques, graphiques combinés, TCD ECMA-376, tableaux, notes, dessins, liens, requêtes (SSRF + tables HTML + fusion), règles MFC/validation, sparklines `x14`, texte riche `<si><r>`, scripts `customXml`, mise en page | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 4 | `@cellforge/engine` | 9 | `NullEngine`, `CachedEngine`, parseur de formules, `FormulaEngine` (115+ fonctions dont `IFS`/`SWITCH`/`CHOOSE`, `*IF`/`*IFS`, stats, `VLOOKUP`/`HLOOKUP`/`MATCH`, remodelage, texte, dates sérielles, finance, tableaux dynamiques), graphe AST incrémental, audit de formules (`audit.ts`), valeur cible, solveur + persistance `solver_*` + feuille de rapport, runner de scripts isolé (`scripts/runner.ts`) | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 5 | `@cellforge/grid-ui` | 18 | Adaptateur Univer `1.6.2`, `carried-fields` (tous champs vérifiés à la compilation), `model-digest`, recherche/remplacer, presse-papiers, commandes, vues, spill, géométrie/SVG graphiques + **6 suites DOM React `jsdom`** (`AppShell`, `ChartDialog`/`ChartLayer`, dialogues Phase 5, Paliers 1, 2 et 3) | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 6 | `@cellforge/desktop` | 15 | Écriture atomique, encodage CSV, récupération, préférences JSON, `allowed-paths` (`workbook`/`csv`/`pdf`), `ipc-limits`, `external-url`, `safe-fetch` SSRF IP/DNS, CSP, menus et 24 raccourcis (`SHORTCUTS.md`), dictionnaires `fr`/`en`, `save-path`, audit `package` + **suite DOM React `App.dom.test.tsx`** | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 7 | `tools/corpus` | 6 | Comparateur (mutations + empreinte FNV-1a), couverture exhaustive des champs, matrice N1 (8 classeurs), fuzzing (80 graines), échelle (160 000 cellules), 21 classeurs `fixtures/private/` (3 tours) | **Passé** (inclus dans les 127 fichiers / 1 416 tests) |
+| 8 | `tools/xlsx-verify` | 16 | Relecture `openpyxl` (classeur, matrice 184 attentes, graphiques, TCD ECMA-376, tableaux, notes, dessins, liens, requêtes, impression/PDF, styles, tableaux dynamiques, MFC/validation `verify_rules.py`, sparklines/combinés `verify_sparklines.py`, texte riche/scripts/`solver_*` `verify_palier3.py`), écrivain étranger, audit paquet des 21 fichiers réels (tous avec cas négatifs obligatoires) | **Passé** (12 tests de repli « openpyxl absent » ignorés car `.cache/venv` est actif) |
 | 9 | `tools/excel` | 1 | Lecture, modification et réécriture de `.cache/e2e/source.xlsx` (4 tests) | **Passé** (4/4 tests réussis sur la fixture Excel macOS) |
 | 10 | `tools/libreoffice` | 7 | Comparaison différentielle headless (`charts`, `comments`, `corpus`, `drawings`, `harness`, `pivots`, `tables`) | **Passé** avec `LibreOffice 26.8.1.1` (7 tests de repli « soffice absent » ignorés) |
-| 11 | Smokes Electron (`apps/desktop/scripts`) | 7 scripts | `smoke`, `smoke:recovery`, `smoke:roundtrip`, `smoke:find`, `smoke:model`, `smoke:corpus`, `smoke:packaged` | **5/5 smokes sources ET 5/5 `smoke:packaged` passés** sur Electron `45.6.0` + Univer `1.6.2` (`CellForge.app` universel + `SHA256SUMS.txt`) |
+| 11 | Smokes Electron (`apps/desktop/scripts`) | 7 scripts | `smoke`, `smoke:recovery`, `smoke:roundtrip`, `smoke:find`, `smoke:model` (79 champs), `smoke:corpus` (21 classeurs réels), `smoke:packaged` | **6/6 smokes sources ET 5/5 `smoke:packaged` passés** sur Electron `45.6.0` + Univer `1.6.2` (`CellForge.app` universel + `SHA256SUMS.txt`) |
 
 ### Couverture de code V8 (`vitest.config.ts` et `coverage/lcov-report/`)
 
@@ -95,19 +95,20 @@ Seuils bloquants configurés dans `vitest.config.ts` :
 - `packages/xlsx-io/src/**/*.ts` : **75 %** (lignes, fonctions, instructions)
 - `packages/engine/src/**/*.ts` : **80 %** (lignes, fonctions, instructions)
 
-Mesure issue de `pnpm test:coverage` exécuté le `03/12/2026` sur l'ensemble des 5 paquets (incluant `grid-ui` et `apps/desktop`) :
+Mesure issue de `pnpm test:coverage` exécuté le `09/12/2026` sur l'ensemble des 5 paquets (tous les seuils bloquants passés) :
 
 | Périmètre | Instructions | Branches | Fonctions | Lignes |
 | --- | --- | --- | --- | --- |
 | `packages/engine/src` | 91,85 % | 74,71 % | 93,75 % | 96,58 % |
-| `packages/engine/src/formula` | 86,25 % | 75,90 % | 95,28 % | 92,61 % |
-| `packages/engine/src/solver` | 85,93 % | 79,92 % | 95,72 % | 88,38 % |
-| `packages/model/src` | 89,97 % | 84,31 % | 94,71 % | 93,59 % |
-| `packages/xlsx-io/src` | 85,58 % | 77,21 % | 94,27 % | 89,88 % |
-| `packages/grid-ui/src` | 70,11 % | 61,85 % | 66,47 % | 72,36 % |
-| `apps/desktop/src/main` | 51,86 % | 52,64 % | 58,42 % | 54,44 % |
-| `apps/desktop/src/renderer` | 33,60 % | 29,46 % | 42,85 % | 35,58 % |
-| **Total (5 paquets)** | **79,91 %** | **73,69 %** | **82,60 %** | **83,50 %** |
+| `packages/engine/src/formula` | 82,53 % | 70,81 % | 93,87 % | 93,66 % |
+| `packages/engine/src/scripts` | 92,03 % | 77,41 % | 100,00 % | 100,00 % |
+| `packages/engine/src/solver` | 86,42 % | 75,59 % | 95,38 % | 89,25 % |
+| `packages/model/src` | 86,14 % | 76,95 % | 93,55 % | 90,76 % |
+| `packages/xlsx-io/src` | 84,78 % | 75,52 % | 93,80 % | 89,07 % |
+| `packages/grid-ui/src` | 63,96 % | 54,08 % | 58,54 % | 66,59 % |
+| `apps/desktop/src/main` | 52,51 % | 52,52 % | 61,86 % | 55,27 % |
+| `apps/desktop/src/renderer` | 27,49 % | 23,63 % | 27,95 % | 29,05 % |
+| **Total (5 paquets)** | **77,23 %** | **68,89 %** | **77,47 %** | **81,74 %** |
 
 ## Ce qui n'est pas couvert
 

@@ -258,5 +258,125 @@ describe('Palier 3 — Sandboxed JavaScript automation script runner', () => {
     );
     expect(limitRes.ok).toBe(false);
     expect(limitRes.error).toContain('maximum operation limit');
+
+    expect(runWorkbookScript(wb, '   ').ok).toBe(false);
+    expect(runWorkbookScript(wb, 'eval("1+1")').ok).toBe(false);
+  });
+
+  it('exercises the full cf API (sheets, addSheet, getRange, clearRange, sortRange, flashFill)', () => {
+    const wb = createEmptyWorkbook({ firstSheetName: 'Main' });
+    const sheet = wb.sheets[0]!;
+    setCellValue(sheet, 'A1', 'Name');
+    setCellValue(sheet, 'B1', 'Score');
+    setCellValue(sheet, 'A2', 'bob');
+    setCellValue(sheet, 'B2', 10);
+    setCellValue(sheet, 'A3', 'alice');
+    setCellValue(sheet, 'B3', 30);
+    setCellValue(sheet, 'C2', 'BOB');
+
+    const res = runWorkbookScript(
+      wb,
+      `
+      const names = cf.sheets();
+      const active = cf.activeSheet();
+      cf.log('active:', active, 'count:', names.length);
+      const added = cf.addSheet('Scratch');
+      cf.setValue('A1', 'temp', added);
+      cf.setValue('A2', null, added);
+      const grid = cf.getRange('A1:B3');
+      cf.log('rows:', grid.length);
+      cf.sortRange('A1:B3', [{ column: 1, order: 'desc' }], true);
+      cf.setValue('C2', 'ALICE');
+      const filled = cf.flashFill(2, 1, 2);
+      cf.log('filled:', filled);
+      cf.clearRange('A1:A1', added);
+      `,
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.workbook.sheets).toHaveLength(2);
+    expect(res.workbook.sheets[0]!.cells.get('A2')?.v).toBe('alice');
+    expect(res.workbook.sheets[0]!.cells.get('C3')?.v).toBe('BOB');
+    expect(res.workbook.sheets[1]!.cells.get('A1')).toBeUndefined();
+
+    // Error branches: unknown sheet & invalid cell ref
+    expect(runWorkbookScript(wb, 'cf.getValue("A1", "Missing")').ok).toBe(false);
+    expect(runWorkbookScript(wb, 'cf.setValue("!!!", 1)').ok).toBe(false);
+  });
+});
+
+describe('Palier 3 — Extra edge-case coverage for functions-extra and audit', () => {
+  it('covers wildcards, negative reshaper indices, trig/date/finance edge cases, and error paths', () => {
+    const setup = (sheet: ReturnType<typeof createEmptyWorkbook>['sheets'][0]) => {
+      setCellValue(sheet, 'A1', 'Apple');
+      setCellValue(sheet, 'A2', 'Apricot');
+      setCellValue(sheet, 'A3', 'Banana');
+      setCellValue(sheet, 'B1', 10);
+      setCellValue(sheet, 'B2', 20);
+      setCellValue(sheet, 'B3', 30);
+      setCellValue(sheet, 'C1', 100);
+      setCellValue(sheet, 'C2', 200);
+      setCellValue(sheet, 'C3', 300);
+    };
+
+    expect(evalFormula('COUNTIF(A1:A3, "Ap*")', setup)).toBe(2);
+    expect(evalFormula('COUNTIF(A1:A3, "<>Banana")', setup)).toBe(2);
+    expect(evalFormula('COUNTIF(B1:B3, "<25")', setup)).toBe(2);
+    expect(evalFormula('COUNTIF(B1:B3, ">15")', setup)).toBe(2);
+    expect(evalFormula('COUNTIF(B1:B3, "<=20")', setup)).toBe(2);
+    expect(evalFormula('COUNTIF(B1:B3, "=20")', setup)).toBe(1);
+    expect(evalFormula('LOOKUP(25, B1:B3, A1:A3)', setup)).toBe('Apricot');
+    expect(evalFormula('VLOOKUP(25, B1:C3, 2, TRUE)', setup)).toBe(200);
+    expect(evalFormula('HLOOKUP(25, {10,20,30;1,2,3}, 2, TRUE)')).toBe(2);
+    expect(evalFormula('MATCH("Ap*", A1:A3, 0)', setup)).toBe(1);
+    expect(evalFormula('MATCH(25, B1:B3, 1)', setup)).toBe(2);
+    expect(evalFormula('MATCH(20, {30,20,10}, -1)')).toBe(2);
+
+    // Negative TAKE/DROP/CHOOSECOLS/CHOOSEROWS, TOCOL/TOROW options
+    expect(evalFormula('SUM(TAKE(B1:B3, -2))', setup)).toBe(50);
+    expect(evalFormula('SUM(DROP(B1:B3, -1))', setup)).toBe(30);
+    expect(evalFormula('INDEX(CHOOSECOLS(A1:C3, -1), 1, 1)', setup)).toBe(100);
+    expect(evalFormula('INDEX(CHOOSEROWS(A1:C3, -1), 1, 1)', setup)).toBe('Banana');
+    expect(evalFormula('COUNTA(TOCOL({1,2;3,4}, 1, TRUE))')).toBe(4);
+    expect(evalFormula('COLUMNS(TOROW({1,2;3,4}, 3, TRUE))')).toBe(4);
+    expect(evalFormula('INDEX(EXPAND({1}, 2, 2), 2, 2)')).toBe('#N/A');
+
+    // Math, trig, text, dates, finance edge cases
+    expect(evalFormula('TRUNC(3.987, 1)')).toBe(3.9);
+    expect(evalFormula('SIGN(-5)')).toBe(-1);
+    expect(Number(evalFormula('PI()'))).toBeCloseTo(Math.PI, 6);
+    expect(Number(evalFormula('SIN(0) + COS(0) + TAN(0)'))).toBeCloseTo(1, 6);
+    expect(evalFormula('SEARCH("a*e", "Apple")')).toBe(1);
+    expect(evalFormula('SUBSTITUTE("a-b-a-b", "a", "X", 2)')).toBe('a-b-X-b');
+    expect(evalFormula('TEXTBEFORE("a/b/c", "/", -1)')).toBe('a/b');
+    expect(evalFormula('TEXTAFTER("a/b/c", "/", -1)')).toBe('c');
+    expect(evalFormula('TEXT(12345.6, "#,##0.00")')).toBe('12,345.60');
+    expect(evalFormula('TEXT(DATE(2026, 5, 9), "yyyy-mm-dd")')).toBe('2026-05-09');
+    expect(evalFormula('VALUE("50%")')).toBe(0.5);
+    expect(evalFormula('WEEKDAY(DATE(2026, 1, 5), 1)')).toBe(2);
+    expect(evalFormula('WEEKDAY(DATE(2026, 1, 5), 3)')).toBe(0);
+    expect(evalFormula('DATEDIF(DATE(2026, 1, 1), DATE(2026, 1, 11), "D")')).toBe(10);
+    expect(evalFormula('DATEDIF(DATE(2025, 1, 15), DATE(2026, 4, 20), "M")')).toBe(15);
+    expect(evalFormula('DATEDIF(DATE(2025, 1, 15), DATE(2026, 4, 20), "YM")')).toBe(3);
+    expect(evalFormula('NETWORKDAYS(DATE(2026, 1, 5), DATE(2026, 1, 9), DATE(2026, 1, 7))')).toBe(4);
+    expect(evalFormula('NETWORKDAYS(DATE(2026, 1, 9), DATE(2026, 1, 5))')).toBe(-5);
+    expect(evalFormula('PMT(0, 10, 1000)')).toBe(-100);
+    expect(evalFormula('FV(0, 10, -100, -500)')).toBe(1500);
+    expect(evalFormula('PV(0, 10, -100, -500)')).toBe(1500);
+    expect(Number(evalFormula('NPER(0.05, -100, 772.1735)'))).toBeCloseTo(10, 2);
+    expect(evalFormula('NPER(0, -100, 1000)')).toBe(10);
+
+    // Audit edge cases (cross-sheet, unary/percent/array/bool/str, invalid formula, non-formula cell)
+    const wb = createEmptyWorkbook({ firstSheetName: 'S1' });
+    const s1 = wb.sheets[0]!;
+    setCellValue(s1, 'A1', 50);
+    setFormula(s1, 'B1', '-A1% + SUM({1,2;3,4})');
+    setFormula(s1, 'C1', 'IF(TRUE, "ok", #N/A)');
+    setFormula(s1, 'D1', '((broken');
+    const b1Audit = auditCellFormula(wb, 'S1', 'B1');
+    expect(b1Audit.finalResult).toBe('9.5');
+    expect(auditCellFormula(wb, 'S1', 'C1').finalResult).toBe('"ok"');
+    expect(auditCellFormula(wb, 'S1', 'D1').error).toBeDefined();
+    expect(auditCellFormula(wb, 'S1', 'A1').steps).toEqual([]);
   });
 });

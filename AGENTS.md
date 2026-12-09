@@ -116,9 +116,10 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 
 - **Version** : `0.1.0` (branche `master`, phases 2 à 5 + Paliers 1, 2 et 3 de parité Excel livrés).
 - **Vérifications exécutées le 09/12/2026** :
+  - `pnpm audit` : **0 vulnérabilité** (override transitif `glob@<=14.0.5` dans `pnpm-workspace.yaml`) ;
   - `pnpm lint` : OK (`cellforge lint ok`) ;
   - `pnpm typecheck` : OK (5 paquets + `tools/`, TypeScript `7.0.2` avec `noUnusedLocals` & `noUnusedParameters`) ;
-  - `pnpm test` : **127 fichiers / 1 413 tests réussis** (19 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; 21/21 classeurs privés passés ; 80/80 graines de fuzzing ; 16 suites `openpyxl` avec cas négatifs obligatoires dont `verify_rules.py`, `verify_sparklines.py`, `verify_palier3.py` ; 7 suites LibreOffice ; 7 suites DOM React `jsdom`) ;
-  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : `smoke`, `smoke:find`, `smoke:roundtrip`, `smoke:model` (**79 champs**), `smoke:recovery` (**5/5 réussis sur sources et 5/5 sur `smoke:packaged`**).
+  - `pnpm test:coverage` : **127 fichiers / 1 416 tests réussis**, tous les seuils bloquants V8 passés (`@cellforge/model` 90,76 % lignes, `@cellforge/xlsx-io` 89,07 % lignes, `@cellforge/engine` 96,58 % / 93,66 % / 100 % / 89,25 % lignes, global **81,74 % lignes**) ; 21/21 classeurs privés, 80/80 graines de fuzzing, 16 suites `openpyxl` avec cas négatifs obligatoires, 7 suites LibreOffice, 7 suites DOM `jsdom` ;
+  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : `smoke`, `smoke:find`, `smoke:roundtrip`, `smoke:model` (**79 champs**), `smoke:recovery`, `smoke:corpus` (**21/21 classeurs réels**), et `smoke:packaged` (**5/5 réussis**).
 - **Packaging local** : `apps/desktop/release/CellForge-0.1.0-universal.dmg` (**215 Mo**, non signé, `SHA256SUMS.txt` à jour, `mac.mergeASARs: false`, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
-- **Documentation** : `docs/apercu.png` en place et `check_docs.py --strict` renvoie `[OK]` (0 erreur).
+- **Documentation** : `README.md`, `docs/*`, `docs/CAPACITES.html` + `docs/CellForge-capacites.pdf` à jour, `docs/apercu.png` en place, et `check_docs.py --strict` renvoie `[OK]` (0 erreur).

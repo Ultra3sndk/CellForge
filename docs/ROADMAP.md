@@ -5,6 +5,12 @@ trois OS, plus la parité Excel/LibreOffice hors macros VBA (lots ci-dessous).
 L'**édition collaborative en temps réel** est hors périmètre (documentée seulement).
 Les macros VBA restent exclues par décision.
 
+## Paliers de parité Excel livrés (09/12/2026)
+
+- [x] **Palier 1 — Excel du quotidien (`c131e18`)** : tri multicolonne et filtre automatique interactif (`Cmd/Ctrl+Shift+F`), mise en forme conditionnelle (12 types dont barres de données et nuances de couleurs) + validation des données (listes déroulantes en cellule, contrôles de saisie) avec aller-retour OOXML estampillé (`verify_rules.py`), rechercher et remplacer (`Cmd/Ctrl+H`), collage spécial (`Cmd/Ctrl+Shift+V`, 9 modes), liens hypertexte (`Cmd/Ctrl+K`), gestionnaire de noms (`Cmd/Ctrl+F3`), suppression de doublons, texte en colonnes et volets figés.
+- [x] **Palier 2 — Objets visuels, TCD & Reporting Pro (`e0ae2c1`)** : sparklines en cellule (`x14:sparklineGroups`, `verify_sparklines.py`), graphiques combinés (colonnes + ligne à axe secondaire) et personnalisation des axes (titres, bornes, échelle log), calques interactifs de formes/images et notes de cellule, volet latéral TCD avec filtres par valeurs et regroupements numériques / année-mois, aperçu avant impression paginé, impression système directe et export PDF vectoriel enrichi (MFC, sparklines, formes, images JPEG `/DCTDecode`).
+- [x] **Palier 3 — Puissance analytique, texte riche & automatisation (`b876fc3`)** : +65 fonctions Excel natives dans `@cellforge/engine` (115+ au total), audit de formules (flèches SVG antécédents/dépendants + évaluation pas à pas, `Cmd/Ctrl+Shift+A`) et affichage des formules (`` Cmd/Ctrl+` ``), texte riche multi-segments `<si><r>` sans dégradation pour les segments standards (`verify_palier3.py`), remplissage instantané Flash Fill (`Cmd/Ctrl+E`), requêtes HTML + colonnes calculées/groupements/fusion/ajout + aperçu, persistance du Solveur (`solver_*`) et feuille de rapport de réponse/sensibilité, scripts d'automatisation JavaScript isolés (`customXml`).
+
 ## Parité Excel / LibreOffice (hors VBA)
 
 - [x] **Lot 1 — Tableaux croisés dynamiques** : création depuis une plage, champs

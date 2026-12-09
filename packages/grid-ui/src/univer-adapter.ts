@@ -1174,8 +1174,25 @@ function sheetFromUniver(
     // The grid has no filter to show either: it is kept rather than rebuilt from
     // a snapshot that never mentions it.
     ...(previousSheet?.autoFilter === undefined ? {} : { autoFilter: normalizeRange(previousSheet.autoFilter) }),
-    defaultColWidth: pixelsToCharacters(source.defaultColumnWidth ?? charactersToPixels(8.43)),
-    defaultRowHeight: pixelsToPoints(source.defaultRowHeight ?? pointsToPixels(15)),
+    // Univer treats `0` as falsy and replaces it with its built-in fallback
+    // (24px = 18pt for row height, 88px/73px for column width), which would
+    // silently clobber Excel sheets carrying `<sheetFormatPr defaultRowHeight="0"/>`.
+    defaultColWidth:
+      previousSheet?.defaultColWidth === 0 &&
+      (source.defaultColumnWidth === undefined ||
+        source.defaultColumnWidth === 0 ||
+        source.defaultColumnWidth === 88 ||
+        source.defaultColumnWidth === 73)
+        ? 0
+        : pixelsToCharacters(source.defaultColumnWidth ?? charactersToPixels(8.43)),
+    defaultRowHeight:
+      previousSheet?.defaultRowHeight === 0 &&
+      (source.defaultRowHeight === undefined ||
+        source.defaultRowHeight === 0 ||
+        source.defaultRowHeight === 24 ||
+        source.defaultRowHeight === 19)
+        ? 0
+        : pixelsToPoints(source.defaultRowHeight ?? pointsToPixels(15)),
   };
   if (source.tabColor !== undefined && source.tabColor !== '') {
     const previousTabColor = previousSheet?.tabColor;
