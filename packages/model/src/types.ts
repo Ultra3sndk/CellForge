@@ -461,6 +461,34 @@ export interface SheetModel {
    * Foreign rules from Excel stay byte-for-byte in {@link SheetModel.preservedElements}.
    */
   dataValidations?: DataValidationModel[];
+  /**
+   * In-cell sparklines (`x14:sparklineGroups`) authored in CellForge.
+   * Foreign Excel sparklines stay byte-for-byte in {@link SheetModel.preservedElements}.
+   */
+  sparklines?: SparklineModel[];
+}
+
+/** Visual kind of an in-cell sparkline. */
+export type SparklineType = 'line' | 'column' | 'winLoss';
+
+/** One in-cell sparkline pointing at a numeric series range. */
+export interface SparklineModel {
+  id: string;
+  /** Single A1 destination cell (e.g. `E2`). */
+  cell: CellKey;
+  /** Source numeric data range (e.g. `A2:D2` or `'Feuille1'!A2:D2`). */
+  dataRange: string;
+  type: SparklineType;
+  /** Main series RGB hex (6 digits, e.g. `0B6E4F`). */
+  color?: string;
+  /** Negative bar/marker RGB hex (e.g. `D14343`). */
+  negativeColor?: string;
+  /** Highest value highlight RGB hex. */
+  highPointColor?: string;
+  /** Lowest value highlight RGB hex. */
+  lowPointColor?: string;
+  /** Display markers on line sparklines. */
+  showMarkers?: boolean;
 }
 
 /** Rule kinds supported by CellForge conditional formatting. */
@@ -817,6 +845,8 @@ export interface ChartSeriesModel {
   xValues?: string;
   /** Bubble sizes as an A1 formula; ignored for other chart kinds. */
   sizes?: string;
+  /** Plot this series against the secondary value axis in a combo chart. */
+  secondaryAxis?: boolean;
 }
 
 /** Cell anchor offset, in English Metric Units (EMU). */
@@ -867,6 +897,15 @@ export interface PivotDataFieldModel {
   caption?: string;
 }
 
+/** Grouping rule applied to a pivot row field (numeric buckets or date year/month). */
+export interface PivotRowGroupingModel {
+  /** Row field name to group. */
+  field: string;
+  kind: 'numberStep' | 'year' | 'month';
+  /** Bucket width for `numberStep` (default `10`). */
+  step?: number;
+}
+
 /** One pivot table on a worksheet. */
 export interface PivotTableModel {
   /** Stable identity inside the open document. */
@@ -887,6 +926,10 @@ export interface PivotTableModel {
   colFields: string[];
   pageFields: string[];
   dataFields: PivotDataFieldModel[];
+  /** Optional allowed display values per page/filter field (absent = all values). */
+  pageFilterValues?: Record<string, string[]>;
+  /** Optional grouping on a row field (numeric bucket or serial date year/month). */
+  rowGrouping?: PivotRowGroupingModel;
   /**
    * Whether the layout is one this application edits.
    *
@@ -917,6 +960,18 @@ export interface ChartModel {
   showDataLabels?: boolean;
   /** Whether a linear trendline (`<c:trendline><c:trendlineType val="linear"/></c:trendline>`) is drawn on each series. */
   trendline?: boolean;
+  /** Optional secondary plot type for combo charts (e.g. `col` + `line` with secondary Y axis). */
+  comboSecondaryType?: 'line' | 'col';
+  /** Optional horizontal (category/X) axis title. */
+  xAxisTitle?: string;
+  /** Optional vertical (value/Y) axis title. */
+  yAxisTitle?: string;
+  /** Optional minimum bound for the primary value axis. */
+  yAxisMin?: number;
+  /** Optional maximum bound for the primary value axis. */
+  yAxisMax?: number;
+  /** Logarithmic (base 10) scale on the primary value axis. */
+  yAxisLog?: boolean;
   title?: string;
   showLegend: boolean;
   legendPosition?: ChartLegendPosition;

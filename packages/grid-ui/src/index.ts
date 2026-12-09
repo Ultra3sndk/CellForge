@@ -27,6 +27,10 @@ export {
 } from './AnalysisDialogs.js';
 export { ChartDialog, type ChartDialogDraft, type ChartDialogProps } from './ChartDialog.js';
 export { ChartLayer, type ChartLayerProps } from './ChartLayer.js';
+export { DrawingLayer, type DrawingLayerProps } from './DrawingLayer.js';
+export { CommentsSparklinesLayer, type CommentsSparklinesLayerProps } from './CommentsSparklinesLayer.js';
+export { PivotSidePanel, type PivotSidePanelProps } from './PivotSidePanel.js';
+export { SparklineDialog, type SparklineDialogProps } from './SparklineDialog.js';
 export { SheetRulesLayer, type SheetRulesLayerProps } from './SheetRulesLayer.js';
 export {
   ConditionalFormatDialog,

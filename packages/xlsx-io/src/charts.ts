@@ -40,8 +40,10 @@ import {
   escapeBody,
   escapeRegExp,
   freeRelationshipId,
+  hasStamp,
   insertWorksheetChild,
   isTargeted,
+  mainStamp,
   readRelationships,
   relationshipsPartOf,
   removeWorksheetChildren,
@@ -565,12 +567,47 @@ function hasUnmodeledChartFeatures(
   return false;
 }
 
+function readAxisTitle(axisXml: string | undefined): string | undefined {
+  if (axisXml === undefined) return undefined;
+  const titleEl = findElement(axisXml, 'title');
+  if (titleEl === undefined) return undefined;
+  const runs = childElements(titleEl.body, 't').map((entry) => {
+    const el = findElement(entry, 't');
+    return el === undefined ? '' : decodeText(el.body);
+  });
+  const text = runs.join('');
+  return text === '' ? undefined : text;
+}
+
+function readValueAxisScale(axisXml: string | undefined): { min?: number; max?: number; log?: boolean } {
+  if (axisXml === undefined) return {};
+  const scaling = findElement(axisXml, 'scaling');
+  if (scaling === undefined) return {};
+  const minRaw = valOf(scaling.body, 'min');
+  const maxRaw = valOf(scaling.body, 'max');
+  const logRaw = valOf(scaling.body, 'logBase');
+  const min = minRaw === undefined ? undefined : Number(minRaw);
+  const max = maxRaw === undefined ? undefined : Number(maxRaw);
+  const log = logRaw !== undefined && Number(logRaw) >= 2;
+  return {
+    ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
+    ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
+    ...(log ? { log: true } : {}),
+  };
+}
+
+function axisTitleXml(title: string | undefined): string {
+  if (title === undefined || title === '') return '';
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:t>${escapeBody(title)}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+}
+
 function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
   const plot = findElement(xml, 'plotArea');
   const body = plot?.body ?? '';
   let type: ChartType | undefined;
   let plotTag: string | undefined;
   let is3D = false;
+  let comboSecondaryType: 'line' | 'col' | undefined;
   const plotCount = [...Object.keys(PLOT_TO_TYPE), ...UNSUPPORTED_PLOTS].reduce(
     (sum, tag) => sum + countElements(body, tag),
     0,
@@ -587,6 +624,23 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
         break;
       }
     }
+  } else if (plotCount === 2 && hasStamp(xml)) {
+    // CellForge-authored combo chart (primary col + secondary line, or primary line + secondary col).
+    const barEl = childElement(body, 'barChart');
+    const lineEl = childElement(body, 'lineChart');
+    if (barEl !== undefined && lineEl !== undefined) {
+      const barPos = body.indexOf(barEl);
+      const linePos = body.indexOf(lineEl);
+      if (barPos <= linePos) {
+        plotTag = 'barChart';
+        type = valOf(barEl, 'barDir') === 'bar' ? 'bar' : 'col';
+        comboSecondaryType = 'line';
+      } else {
+        plotTag = 'lineChart';
+        type = 'line';
+        comboSecondaryType = 'col';
+      }
+    }
   }
 
   const title = readTitle(xml);
@@ -596,15 +650,20 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
     rawLegendPos !== undefined && VALID_LEGEND_POSITIONS.has(rawLegendPos as ChartLegendPosition)
       ? (rawLegendPos as ChartLegendPosition)
       : undefined;
-  const series =
+  let series =
     plotTag === undefined ? [] : readSeries(body, plotTag, type === 'scatter' || type === 'bubble');
+  if (comboSecondaryType !== undefined) {
+    const secTag = comboSecondaryType === 'line' ? 'lineChart' : 'barChart';
+    const secSeries = readSeries(body, secTag, false).map((s) => ({ ...s, secondaryAxis: true }));
+    series = [...series, ...secSeries];
+  }
 
   const plotElement = plotTag === undefined ? undefined : childElement(body, plotTag);
 
   if (
     type === undefined ||
     plotElement === undefined ||
-    hasUnmodeledChartFeatures(plotElement, body, type, series)
+    (comboSecondaryType === undefined && hasUnmodeledChartFeatures(plotElement, body, type, series))
   ) {
     return {
       id: nextChartId(),
@@ -625,6 +684,12 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
   const grouping = parseChartGrouping(plotElement, type).value;
   const showDataLabels = inspectDataLabels(plotElement) === 'showVal';
   const trendline = inspectTrendlines(plotElement) === 'linear';
+  const catAx = childElement(body, 'catAx');
+  const valAxes = childElements(body, 'valAx');
+  const primaryValAx = type === 'scatter' || type === 'bubble' ? valAxes[1] : valAxes[0];
+  const xAxisTitle = readAxisTitle(type === 'scatter' || type === 'bubble' ? valAxes[0] : catAx);
+  const yAxisTitle = readAxisTitle(primaryValAx);
+  const scale = readValueAxisScale(primaryValAx);
 
   return {
     id: nextChartId(),
@@ -632,6 +697,12 @@ function parseChartPart(xml: string, anchor: ChartAnchorModel): ChartModel {
     ...(grouping === undefined ? {} : { grouping }),
     ...(showDataLabels ? { showDataLabels: true } : {}),
     ...(trendline ? { trendline: true } : {}),
+    ...(comboSecondaryType === undefined ? {} : { comboSecondaryType }),
+    ...(xAxisTitle === undefined ? {} : { xAxisTitle }),
+    ...(yAxisTitle === undefined ? {} : { yAxisTitle }),
+    ...(scale.min === undefined ? {} : { yAxisMin: scale.min }),
+    ...(scale.max === undefined ? {} : { yAxisMax: scale.max }),
+    ...(scale.log === true ? { yAxisLog: true } : {}),
     showLegend: legend !== undefined,
     ...(legendPos === undefined ? {} : { legendPosition: legendPos }),
     ...(title === undefined ? {} : { title }),
@@ -784,10 +855,35 @@ function serializeChartPart(chart: ChartModel): string {
     : '';
   const supportsTrendline =
     type === 'col' || type === 'bar' || type === 'line' || type === 'area' || type === 'scatter';
-  const series = chart.series
+  const isCombo =
+    chart.comboSecondaryType !== undefined &&
+    (type === 'col' || type === 'line') &&
+    chart.series.length >= 2;
+  const primarySeriesList = isCombo
+    ? chart.series.filter((entry, idx) =>
+        chart.series.some((s) => s.secondaryAxis === true)
+          ? entry.secondaryAxis !== true
+          : idx < chart.series.length - 1,
+      )
+    : chart.series;
+  const secondarySeriesList = isCombo
+    ? chart.series.filter((entry) => !primarySeriesList.includes(entry))
+    : [];
+
+  const series = primarySeriesList
     .map((entry, index) => serializeSeries(entry, index, type, chart.trendline === true && supportsTrendline))
     .join('');
-  const view3D = chart.view3D !== undefined && supportsView3D(type) ? chart.view3D : undefined;
+  const secondarySeries = secondarySeriesList
+    .map((entry, idx) =>
+      serializeSeries(
+        entry,
+        primarySeriesList.length + idx,
+        chart.comboSecondaryType === 'line' ? 'line' : 'col',
+        false,
+      ),
+    )
+    .join('');
+  const view3D = !isCombo && chart.view3D !== undefined && supportsView3D(type) ? chart.view3D : undefined;
   const plot = plotAreaXml(
     type,
     series,
@@ -795,12 +891,23 @@ function serializeChartPart(chart: ChartModel): string {
     chart.radarFilled === true,
     chart.grouping,
     chart.showDataLabels === true,
+    {
+      ...(chart.xAxisTitle === undefined ? {} : { xAxisTitle: chart.xAxisTitle }),
+      ...(chart.yAxisTitle === undefined ? {} : { yAxisTitle: chart.yAxisTitle }),
+      ...(chart.yAxisMin === undefined ? {} : { yAxisMin: chart.yAxisMin }),
+      ...(chart.yAxisMax === undefined ? {} : { yAxisMax: chart.yAxisMax }),
+      ...(chart.yAxisLog === true ? { yAxisLog: true } : {}),
+      ...(isCombo && chart.comboSecondaryType !== undefined
+        ? { comboSecondaryType: chart.comboSecondaryType, secondarySeries }
+        : {}),
+    },
   );
   const camera = view3D === undefined ? '' : view3DXml(view3D);
+  const stamp = isCombo ? mainStamp() : '';
   return (
     `<c:chartSpace xmlns:c="${NS_CHART}" xmlns:a="${NS_A}" xmlns:r="${NS_R}">` +
     `<c:chart>${title}${camera}<c:plotArea>${plot}</c:plotArea>${legend}` +
-    `<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`
+    `<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>${stamp}</c:chartSpace>`
   );
 }
 
@@ -862,25 +969,58 @@ function plotAreaXml(
   radarFilled: boolean,
   grouping?: ChartGrouping,
   showDataLabels = false,
+  extras: {
+    xAxisTitle?: string;
+    yAxisTitle?: string;
+    yAxisMin?: number;
+    yAxisMax?: number;
+    yAxisLog?: boolean;
+    comboSecondaryType?: 'line' | 'col';
+    secondarySeries?: string;
+  } = {},
 ): string {
   const catPos = type === 'bar' ? 'l' : 'b';
   const valPos = type === 'bar' ? 'b' : 'l';
   const dLbls = showDataLabels ? '<c:dLbls><c:showVal val="1"/></c:dLbls>' : '';
   const barGrouping = grouping === 'stacked' || grouping === 'percentStacked' ? grouping : 'clustered';
   const lineGrouping = grouping === 'stacked' || grouping === 'percentStacked' ? grouping : 'standard';
+  const valScaling =
+    `<c:scaling>` +
+    `${extras.yAxisLog === true ? '<c:logBase val="10"/>' : ''}` +
+    `<c:orientation val="minMax"/>` +
+    `${extras.yAxisMax !== undefined && Number.isFinite(extras.yAxisMax) ? `<c:max val="${extras.yAxisMax}"/>` : ''}` +
+    `${extras.yAxisMin !== undefined && Number.isFinite(extras.yAxisMin) ? `<c:min val="${extras.yAxisMin}"/>` : ''}` +
+    `</c:scaling>`;
+  const xTitle = axisTitleXml(extras.xAxisTitle);
+  const yTitle = axisTitleXml(extras.yAxisTitle);
   const axes =
     `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-    `<c:axPos val="${catPos}"/><c:crossAx val="100"/></c:catAx>` +
-    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-    `<c:axPos val="${valPos}"/><c:majorGridlines/><c:crossAx val="10"/></c:valAx>`;
+    `<c:axPos val="${catPos}"/>${xTitle}<c:crossAx val="100"/></c:catAx>` +
+    `<c:valAx><c:axId val="100"/>${valScaling}` +
+    `<c:axPos val="${valPos}"/><c:majorGridlines/>${yTitle}<c:crossAx val="10"/></c:valAx>`;
+  const secondaryValAxis =
+    `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+    `<c:axPos val="r"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>`;
   const seriesAxis =
     `<c:serAx><c:axId val="1000"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
     `<c:axPos val="b"/><c:crossAx val="100"/></c:serAx>`;
   const scatterAxes =
     `<c:valAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-    `<c:axPos val="b"/><c:crossAx val="20"/></c:valAx>` +
-    `<c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-    `<c:axPos val="l"/><c:majorGridlines/><c:crossAx val="10"/></c:valAx>`;
+    `<c:axPos val="b"/>${xTitle}<c:crossAx val="20"/></c:valAx>` +
+    `<c:valAx><c:axId val="20"/>${valScaling}` +
+    `<c:axPos val="l"/><c:majorGridlines/>${yTitle}<c:crossAx val="10"/></c:valAx>`;
+
+  if (extras.comboSecondaryType !== undefined && extras.secondarySeries !== undefined && extras.secondarySeries !== '') {
+    const primaryPlot =
+      type === 'line'
+        ? `<c:lineChart><c:grouping val="${lineGrouping}"/>${series}${dLbls}<c:axId val="10"/><c:axId val="100"/></c:lineChart>`
+        : `<c:barChart><c:barDir val="col"/><c:grouping val="${barGrouping}"/>${series}${dLbls}<c:axId val="10"/><c:axId val="100"/></c:barChart>`;
+    const secondaryPlot =
+      extras.comboSecondaryType === 'line'
+        ? `<c:lineChart><c:grouping val="standard"/>${extras.secondarySeries}<c:axId val="10"/><c:axId val="200"/></c:lineChart>`
+        : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${extras.secondarySeries}<c:axId val="10"/><c:axId val="200"/></c:barChart>`;
+    return `${primaryPlot}${secondaryPlot}${axes}${secondaryValAxis}`;
+  }
 
   switch (type) {
     case 'col':

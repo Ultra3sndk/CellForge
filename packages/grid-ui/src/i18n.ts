@@ -182,6 +182,49 @@ export interface GridCopy {
   freezeTopRow: string;
   freezeFirstCol: string;
   unfreezePanes: string;
+  /** Palier 2: Sparklines, Combo/Axis charts, Drawings overlay, Pivot side panel, Print preview. */
+  sparklineDialogTitle: string;
+  sparklineCell: string;
+  sparklineDataRange: string;
+  sparklineType: string;
+  sparklineTypeLine: string;
+  sparklineTypeColumn: string;
+  sparklineTypeWinLoss: string;
+  sparklineColor: string;
+  sparklineNegColor: string;
+  sparklineMarkers: string;
+  sparklineAdd: string;
+  sparklineExisting: string;
+  chartComboLine: string;
+  chartXAxisTitle: string;
+  chartYAxisTitle: string;
+  chartYAxisMin: string;
+  chartYAxisMax: string;
+  chartYAxisLog: string;
+  drawingResize: string;
+  drawingEditHint: string;
+  commentEditHint: string;
+  pivotPanelTitle: string;
+  pivotPanelToggle: string;
+  pivotPanelSelect: string;
+  pivotPanelFields: string;
+  pivotPanelRows: string;
+  pivotPanelCols: string;
+  pivotPanelValues: string;
+  pivotPanelFilters: string;
+  pivotPanelFilterValues: string;
+  pivotPanelGrouping: string;
+  pivotPanelGroupNone: string;
+  pivotPanelGroupStep: string;
+  pivotPanelGroupYear: string;
+  pivotPanelGroupMonth: string;
+  pivotPanelStepSize: string;
+  pivotPanelApplyRefresh: string;
+  pivotPanelEmpty: string;
+  pagePreviewTitle: string;
+  pagePreviewPrev: string;
+  pagePreviewNext: string;
+  pagePrintNow: string;
   /** Charts. */
   chartInsert: string;
   chartEdit: string;
@@ -534,6 +577,48 @@ const FRENCH: GridCopy = {
   freezeTopRow: 'Figer la ligne supérieure',
   freezeFirstCol: 'Figer la première colonne',
   unfreezePanes: 'Libérer les volets',
+  sparklineDialogTitle: 'Graphiques sparkline (mini-courbes)',
+  sparklineCell: 'Cellule de destination',
+  sparklineDataRange: 'Plage de données (ex. A2:D2)',
+  sparklineType: 'Type de sparkline',
+  sparklineTypeLine: 'Courbe',
+  sparklineTypeColumn: 'Histogramme',
+  sparklineTypeWinLoss: 'Positif / Négatif',
+  sparklineColor: 'Couleur principale',
+  sparklineNegColor: 'Couleur négative',
+  sparklineMarkers: 'Afficher les marqueurs',
+  sparklineAdd: 'Insérer le sparkline',
+  sparklineExisting: 'Sparklines sur cette feuille',
+  chartComboLine: 'Combiné : dernière série en ligne (axe secondaire)',
+  chartXAxisTitle: 'Titre de l’axe horizontal (X)',
+  chartYAxisTitle: 'Titre de l’axe vertical (Y)',
+  chartYAxisMin: 'Borne min Y (auto si vide)',
+  chartYAxisMax: 'Borne max Y (auto si vide)',
+  chartYAxisLog: 'Échelle logarithmique (base 10)',
+  drawingResize: 'Redimensionner l’objet',
+  drawingEditHint: 'Double-cliquer pour gérer les formes et images',
+  commentEditHint: 'Cliquer pour modifier la note',
+  pivotPanelTitle: 'Volet Tableau croisé dynamique',
+  pivotPanelToggle: 'Volet TCD',
+  pivotPanelSelect: 'Tableau croisé actif',
+  pivotPanelFields: 'Champs disponibles',
+  pivotPanelRows: 'Lignes',
+  pivotPanelCols: 'Colonnes',
+  pivotPanelValues: 'Valeurs',
+  pivotPanelFilters: 'Filtres de rapport',
+  pivotPanelFilterValues: 'Valeurs autorisées',
+  pivotPanelGrouping: 'Regroupement de la première ligne',
+  pivotPanelGroupNone: 'Aucun regroupement',
+  pivotPanelGroupStep: 'Tranches numériques',
+  pivotPanelGroupYear: 'Dates par année',
+  pivotPanelGroupMonth: 'Dates par mois',
+  pivotPanelStepSize: 'Pas de tranche',
+  pivotPanelApplyRefresh: 'Actualiser le TCD',
+  pivotPanelEmpty: 'Aucun tableau croisé éditable sur cette feuille.',
+  pagePreviewTitle: 'Aperçu avant impression',
+  pagePreviewPrev: 'Précédente',
+  pagePreviewNext: 'Suivante',
+  pagePrintNow: 'Imprimer…',
   chartInsert: 'Insérer un graphique',
   chartEdit: 'Modifier le graphique',
   chartDelete: 'Supprimer',
@@ -874,6 +959,48 @@ const ENGLISH: GridCopy = {
   freezeTopRow: 'Freeze top row',
   freezeFirstCol: 'Freeze first column',
   unfreezePanes: 'Unfreeze panes',
+  sparklineDialogTitle: 'Sparklines (in-cell mini charts)',
+  sparklineCell: 'Destination cell',
+  sparklineDataRange: 'Data range (e.g. A2:D2)',
+  sparklineType: 'Sparkline type',
+  sparklineTypeLine: 'Line',
+  sparklineTypeColumn: 'Column',
+  sparklineTypeWinLoss: 'Win / Loss',
+  sparklineColor: 'Primary color',
+  sparklineNegColor: 'Negative color',
+  sparklineMarkers: 'Show markers',
+  sparklineAdd: 'Insert sparkline',
+  sparklineExisting: 'Sparklines on this sheet',
+  chartComboLine: 'Combo: last series as line (secondary axis)',
+  chartXAxisTitle: 'Horizontal axis title (X)',
+  chartYAxisTitle: 'Vertical axis title (Y)',
+  chartYAxisMin: 'Y axis min (auto if blank)',
+  chartYAxisMax: 'Y axis max (auto if blank)',
+  chartYAxisLog: 'Logarithmic scale (base 10)',
+  drawingResize: 'Resize object',
+  drawingEditHint: 'Double-click to manage shapes and images',
+  commentEditHint: 'Click to edit note',
+  pivotPanelTitle: 'Pivot Table Side Panel',
+  pivotPanelToggle: 'Pivot Panel',
+  pivotPanelSelect: 'Active pivot table',
+  pivotPanelFields: 'Available fields',
+  pivotPanelRows: 'Rows',
+  pivotPanelCols: 'Columns',
+  pivotPanelValues: 'Values',
+  pivotPanelFilters: 'Report filters',
+  pivotPanelFilterValues: 'Allowed values',
+  pivotPanelGrouping: 'First row field grouping',
+  pivotPanelGroupNone: 'No grouping',
+  pivotPanelGroupStep: 'Numeric buckets',
+  pivotPanelGroupYear: 'Dates by year',
+  pivotPanelGroupMonth: 'Dates by month',
+  pivotPanelStepSize: 'Bucket step',
+  pivotPanelApplyRefresh: 'Refresh pivot',
+  pivotPanelEmpty: 'No editable pivot table on this sheet.',
+  pagePreviewTitle: 'Print preview',
+  pagePreviewPrev: 'Previous',
+  pagePreviewNext: 'Next',
+  pagePrintNow: 'Print…',
   chartInsert: 'Insert chart',
   chartEdit: 'Edit chart',
   chartDelete: 'Delete',

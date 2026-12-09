@@ -28,6 +28,7 @@ import { clonePageSetup, retargetPrintNames } from './print.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
 import { cloneConditionalFormat, cloneDataValidation } from './rules.js';
+import { cloneSparkline } from './sparklines.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -798,6 +799,9 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     }
     if (sheet.dataValidations !== undefined) {
       copy.dataValidations = sheet.dataValidations.map((rule) => cloneDataValidation(rule));
+    }
+    if (sheet.sparklines !== undefined) {
+      copy.sparklines = sheet.sparklines.map((sparkline) => cloneSparkline(sparkline));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };

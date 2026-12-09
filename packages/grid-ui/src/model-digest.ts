@@ -136,6 +136,7 @@ export function digestSheet(model: WorkbookModel, sheet: SheetModel): Digest {
     drawings: { value: render(sheet.drawings) },
     conditionalFormats: { value: render(sheet.conditionalFormats) },
     dataValidations: { value: render(sheet.dataValidations) },
+    sparklines: { value: render(sheet.sparklines) },
     viewAttributes: { value: render(sheet.preservedViewAttributes) },
     selections: { value: render(sheet.selections) },
     view: {

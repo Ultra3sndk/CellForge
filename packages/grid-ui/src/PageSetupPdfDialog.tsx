@@ -7,10 +7,12 @@ import {
   MARGIN_PRESETS,
   NORMAL_MARGINS,
   PAPER_SIZES,
+  cellDisplayText,
   cloneWorkbook,
   computePrintLayout,
   getPageSetup,
   setPageSetup,
+  toCellKey,
   type PageOrientation,
   type PageSetupModel,
   type WorkbookModel,
@@ -29,6 +31,7 @@ export interface PageSetupPdfDialogProps {
   onClose(): void;
   onSavePageSetup(setup: PageSetupModel): void;
   onExportPdf(setup: PageSetupModel): Promise<void>;
+  onPrint?(setup: PageSetupModel): Promise<void>;
 }
 
 function detectMarginPreset(setup: PageSetupModel): MarginPresetKey {
@@ -69,6 +72,7 @@ export function PageSetupPdfDialog(props: PageSetupPdfDialogProps): ReactElement
   const [printHeadings, setPrintHeadings] = useState<boolean>(initial.printHeadings === true);
   const [oddHeader, setOddHeader] = useState<string>(initial.headerFooter?.oddHeader ?? '');
   const [oddFooter, setOddFooter] = useState<string>(initial.headerFooter?.oddFooter ?? '');
+  const [previewPageIdx, setPreviewPageIdx] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -109,18 +113,18 @@ export function PageSetupPdfDialog(props: PageSetupPdfDialogProps): ReactElement
     };
   };
 
-  const previewPages = useMemo(() => {
-    if (sheet === undefined) return 0;
+  const previewLayout = useMemo(() => {
+    if (sheet === undefined) return undefined;
     try {
       const copy = cloneWorkbook(props.workbook);
       const target = copy.sheets[props.sheetIndex] ?? copy.sheets[0];
-      if (target === undefined) return 0;
+      if (target === undefined) return undefined;
       const draft = buildSetup();
       if (draft.headerFooter === undefined) delete draft.headerFooter;
       setPageSetup(target, draft);
-      return computePrintLayout(copy, target).pageCount;
+      return computePrintLayout(copy, target);
     } catch {
-      return 0;
+      return undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -138,6 +142,9 @@ export function PageSetupPdfDialog(props: PageSetupPdfDialogProps): ReactElement
     oddHeader,
     oddFooter,
   ]);
+  const previewPages = previewLayout?.pageCount ?? 0;
+  const clampedPageIdx = Math.min(previewPageIdx, Math.max(0, previewPages - 1));
+  const activePreviewPage = previewLayout?.pages[clampedPageIdx];
 
   const handleSave = (): void => {
     setError(undefined);
@@ -290,6 +297,88 @@ export function PageSetupPdfDialog(props: PageSetupPdfDialogProps): ReactElement
             </span>
           </div>
 
+          {previewLayout !== undefined && activePreviewPage !== undefined && sheet !== undefined ? (
+            <section className="cf-dialog-section">
+              <div className="cf-print-preview-bar">
+                <h3>{props.copy.pagePreviewTitle}</h3>
+                {previewPages > 1 ? (
+                  <div className="cf-dialog-item-actions">
+                    <button
+                      type="button"
+                      className="cf-button cf-button-sm"
+                      disabled={clampedPageIdx <= 0}
+                      onClick={() => setPreviewPageIdx((i) => Math.max(0, i - 1))}
+                    >
+                      {props.copy.pagePreviewPrev}
+                    </button>
+                    <span className="cf-dialog-item-meta">
+                      {clampedPageIdx + 1} / {previewPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="cf-button cf-button-sm"
+                      disabled={clampedPageIdx >= previewPages - 1}
+                      onClick={() => setPreviewPageIdx((i) => Math.min(previewPages - 1, i + 1))}
+                    >
+                      {props.copy.pagePreviewNext}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="cf-print-preview-stage">
+                <div
+                  className="cf-print-preview-paper"
+                  style={{
+                    aspectRatio: `${previewLayout.paper.widthPoints} / ${previewLayout.paper.heightPoints}`,
+                  }}
+                >
+                  <div className="cf-print-preview-hf">
+                    <span>{activePreviewPage.header.left}</span>
+                    <span>{activePreviewPage.header.center}</span>
+                    <span>{activePreviewPage.header.right}</span>
+                  </div>
+                  <table className={`cf-print-preview-grid${printGridlines ? ' cf-print-gridlines' : ''}`}>
+                    <tbody>
+                      {Array.from(
+                        {
+                          length: Math.min(
+                            14,
+                            activePreviewPage.range.end.row - activePreviewPage.range.start.row + 1,
+                          ),
+                        },
+                        (_, rOff) => {
+                          const rowIdx = activePreviewPage.range.start.row + rOff;
+                          return (
+                            <tr key={rowIdx}>
+                              {Array.from(
+                                {
+                                  length: Math.min(
+                                    8,
+                                    activePreviewPage.range.end.col - activePreviewPage.range.start.col + 1,
+                                  ),
+                                },
+                                (__, cOff) => {
+                                  const colIdx = activePreviewPage.range.start.col + cOff;
+                                  const cell = sheet.cells.get(toCellKey({ row: rowIdx, col: colIdx }));
+                                  return <td key={colIdx}>{cell === undefined ? '' : cellDisplayText(cell)}</td>;
+                                },
+                              )}
+                            </tr>
+                          );
+                        },
+                      )}
+                    </tbody>
+                  </table>
+                  <div className="cf-print-preview-hf">
+                    <span>{activePreviewPage.footer.left}</span>
+                    <span>{activePreviewPage.footer.center}</span>
+                    <span>{activePreviewPage.footer.right}</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
           {error === undefined ? null : (
             <p className="cf-dialog-error" role="alert">
               {error}
@@ -303,6 +392,19 @@ export function PageSetupPdfDialog(props: PageSetupPdfDialogProps): ReactElement
           <button type="button" className="cf-button" onClick={handleSave} disabled={busy}>
             {props.copy.pageSaveSetup}
           </button>
+          {props.onPrint === undefined ? null : (
+            <button
+              type="button"
+              className="cf-button"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void props.onPrint?.(buildSetup()).finally(() => setBusy(false));
+              }}
+            >
+              {props.copy.pagePrintNow}
+            </button>
+          )}
           <button
             type="button"
             className="cf-button cf-button-primary"

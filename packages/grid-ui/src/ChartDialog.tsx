@@ -44,6 +44,18 @@ export interface ChartDialogDraft {
   showDataLabels: boolean;
   /** Whether a linear OLS regression trendline is drawn on series. */
   trendline: boolean;
+  /** Combo secondary plot: render last series as a line on a secondary right Y axis. */
+  comboSecondaryLine?: boolean;
+  /** Optional X axis title. */
+  xAxisTitle?: string;
+  /** Optional Y axis title. */
+  yAxisTitle?: string;
+  /** Optional Y axis min bound. */
+  yAxisMin?: number;
+  /** Optional Y axis max bound. */
+  yAxisMax?: number;
+  /** Logarithmic scale on Y axis. */
+  yAxisLog?: boolean;
 }
 
 function supportsGrouping(type: ChartType): boolean {
@@ -74,6 +86,12 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
   const [grouping, setGrouping] = useState<ChartGrouping>(props.chart?.grouping ?? 'clustered');
   const [showDataLabels, setShowDataLabels] = useState(props.chart?.showDataLabels === true);
   const [trendline, setTrendline] = useState(props.chart?.trendline === true);
+  const [comboSecondaryLine, setComboSecondaryLine] = useState(props.chart?.comboSecondaryType === 'line');
+  const [xAxisTitle, setXAxisTitle] = useState(props.chart?.xAxisTitle ?? '');
+  const [yAxisTitle, setYAxisTitle] = useState(props.chart?.yAxisTitle ?? '');
+  const [yAxisMinText, setYAxisMinText] = useState(props.chart?.yAxisMin === undefined ? '' : String(props.chart.yAxisMin));
+  const [yAxisMaxText, setYAxisMaxText] = useState(props.chart?.yAxisMax === undefined ? '' : String(props.chart.yAxisMax));
+  const [yAxisLog, setYAxisLog] = useState(props.chart?.yAxisLog === true);
   const typeLabels = useMemo(() => typeLabelsFor(props.copy), [props.copy]);
   const onCancelRef = useRef(props.onCancel);
   onCancelRef.current = props.onCancel;
@@ -97,6 +115,12 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
+          const parsedMin = yAxisMinText.trim() === '' ? undefined : Number(yAxisMinText);
+          const parsedMax = yAxisMaxText.trim() === '' ? undefined : Number(yAxisMaxText);
+          const trimmedX = xAxisTitle.trim();
+          const trimmedY = yAxisTitle.trim();
+          const hasLog =
+            yAxisLog && (type === 'col' || type === 'bar' || type === 'line' || type === 'area' || type === 'scatter');
           props.onSubmit({
             type,
             title,
@@ -108,6 +132,12 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
             grouping: supportsGrouping(type) ? grouping : 'clustered',
             showDataLabels: showDataLabels && type !== 'surface',
             trendline: trendline && supportsTrendline(type),
+            ...(comboSecondaryLine && type === 'col' ? { comboSecondaryLine: true } : {}),
+            ...(trimmedX !== '' ? { xAxisTitle: trimmedX } : {}),
+            ...(trimmedY !== '' ? { yAxisTitle: trimmedY } : {}),
+            ...(parsedMin !== undefined && Number.isFinite(parsedMin) ? { yAxisMin: parsedMin } : {}),
+            ...(parsedMax !== undefined && Number.isFinite(parsedMax) ? { yAxisMax: parsedMax } : {}),
+            ...(hasLog ? { yAxisLog: true } : {}),
           });
         }}
       >
@@ -174,6 +204,42 @@ export function ChartDialog(props: ChartDialogProps): ReactElement {
               />
               <span>{props.copy.chartTrendline}</span>
             </label>
+          ) : null}
+          {type === 'col' ? (
+            <label className="cf-field cf-field-inline">
+              <input
+                type="checkbox"
+                checked={comboSecondaryLine}
+                onChange={(event) => setComboSecondaryLine(event.target.checked)}
+              />
+              <span>{props.copy.chartComboLine}</span>
+            </label>
+          ) : null}
+          {type === 'col' || type === 'bar' || type === 'line' || type === 'area' || type === 'scatter' ? (
+            <>
+              <div className="cf-dialog-grid">
+                <label className="cf-field">
+                  <span>{props.copy.chartXAxisTitle}</span>
+                  <input value={xAxisTitle} onChange={(e) => setXAxisTitle(e.target.value)} />
+                </label>
+                <label className="cf-field">
+                  <span>{props.copy.chartYAxisTitle}</span>
+                  <input value={yAxisTitle} onChange={(e) => setYAxisTitle(e.target.value)} />
+                </label>
+                <label className="cf-field">
+                  <span>{props.copy.chartYAxisMin}</span>
+                  <input type="number" step="any" value={yAxisMinText} onChange={(e) => setYAxisMinText(e.target.value)} />
+                </label>
+                <label className="cf-field">
+                  <span>{props.copy.chartYAxisMax}</span>
+                  <input type="number" step="any" value={yAxisMaxText} onChange={(e) => setYAxisMaxText(e.target.value)} />
+                </label>
+              </div>
+              <label className="cf-field cf-field-inline">
+                <input type="checkbox" checked={yAxisLog} onChange={(e) => setYAxisLog(e.target.checked)} />
+                <span>{props.copy.chartYAxisLog}</span>
+              </label>
+            </>
           ) : null}
           <label className="cf-field">
             <span>{props.copy.chartTitle}</span>

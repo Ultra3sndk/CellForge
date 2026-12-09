@@ -21,6 +21,7 @@ import {
   createConditionalFormatRule,
   createDataValidation,
   createEmptyWorkbook,
+  createSparkline,
   createComment,
   addExternalLink,
   addQuery,
@@ -98,6 +99,7 @@ const SHEET_FIELDS = [
   'drawings',
   'conditionalFormats',
   'dataValidations',
+  'sparklines',
 ] as const;
 
 /** Every field of a workbook. */
@@ -225,6 +227,14 @@ function completeWorkbook(): WorkbookModel {
       type: 'list',
       formula1: '"Oui,Non"',
       showDropDown: true,
+    }),
+  ];
+  first.sparklines = [
+    createSparkline({
+      cell: 'E2',
+      dataRange: 'B2:B3',
+      type: 'line',
+      color: '0B6E4F',
     }),
   ];
 

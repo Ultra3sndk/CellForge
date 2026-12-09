@@ -37,9 +37,11 @@ import {
   PageSetupPdfDialog,
   PasteSpecialDialog,
   PivotDialog,
+  PivotSidePanel,
   QueriesDialog,
   SolverDialog,
   SortFilterDialog,
+  SparklineDialog,
   TableDialog,
   copyFor,
   differences,
@@ -135,6 +137,7 @@ const DETACHED_BRIDGE: CellForgeBridge = {
   importCsv: async () => null,
   exportCsv: async () => ({ canceled: true }),
   exportPdf: async () => ({ canceled: true }),
+  printPage: async () => undefined,
   pickImage: async () => null,
   pickDataFile: async () => null,
   readDataFile: async (path) => {
@@ -217,8 +220,12 @@ export function App(): ReactElement {
     | { kind: 'hyperlink'; workbook: WorkbookModel; sheetIndex: number; initialCell: string }
     | { kind: 'paste-special'; workbook: WorkbookModel; sheetIndex: number; initialSource: string; initialTarget: string }
     | { kind: 'data-tools'; workbook: WorkbookModel; sheetIndex: number; initialRange: string; tab: 'duplicates' | 'textToCols' }
+    | { kind: 'sparkline'; workbook: WorkbookModel; sheetIndex: number; initialCell: string; initialRange: string }
     | undefined
   >(undefined);
+  const [pivotPanelWorkbook, setPivotPanelWorkbook] = useState<{ workbook: WorkbookModel; sheetIndex: number } | undefined>(
+    undefined,
+  );
 
   const handleRef = useRef<GridHandle | undefined>(undefined);
   const dirtyRef = useRef(false);
@@ -789,7 +796,8 @@ export function App(): ReactElement {
         | 'hyperlink'
         | 'paste-special'
         | 'remove-duplicates'
-        | 'text-to-columns',
+        | 'text-to-columns'
+        | 'sparkline',
     ) => {
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return;
@@ -826,6 +834,9 @@ export function App(): ReactElement {
         case 'text-to-columns':
           setActiveDialog({ kind: 'data-tools', workbook: model, sheetIndex, initialRange: selection, tab: 'textToCols' });
           return;
+        case 'sparkline':
+          setActiveDialog({ kind: 'sparkline', workbook: model, sheetIndex, initialCell: firstCell, initialRange: selection });
+          return;
         case 'queries':
         case 'external-links':
           setActiveDialog({ kind, workbook: model });
@@ -844,7 +855,19 @@ export function App(): ReactElement {
       if (current === undefined || !('workbook' in current)) return current;
       return { ...current, workbook: nextModel };
     });
+    setPivotPanelWorkbook((current) =>
+      current === undefined ? undefined : { workbook: nextModel, sheetIndex: nextModel.activeSheet },
+    );
     if (nextNotice !== undefined) setNotice(nextNotice);
+  }, []);
+
+  const togglePivotPanel = useCallback(() => {
+    setPivotPanelWorkbook((current) => {
+      if (current !== undefined) return undefined;
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return undefined;
+      return { workbook: model, sheetIndex: model.activeSheet };
+    });
   }, []);
 
   const updateFreezePanes = useCallback(
@@ -1108,11 +1131,17 @@ export function App(): ReactElement {
         case 'insert-chart':
           handleRef.current?.insertChart();
           return;
+        case 'insert-sparkline':
+          openDialog('sparkline');
+          return;
         case 'insert-table':
           openDialog('table');
           return;
         case 'insert-pivot':
           openDialog('pivot');
+          return;
+        case 'pivot-panel':
+          togglePivotPanel();
           return;
         case 'insert-comment':
           openDialog('comment');
@@ -1189,6 +1218,7 @@ export function App(): ReactElement {
       openByPath,
       openDialog,
       save,
+      togglePivotPanel,
       updateFreezePanes,
     ],
   );
@@ -1276,6 +1306,18 @@ export function App(): ReactElement {
         label: copy.pasteSpecialTitle,
         shortcut: `${mod}${shift}V`,
         run: () => openDialog('paste-special'),
+      },
+      {
+        id: 'insert-sparkline',
+        category: copy.categoryInsert,
+        label: copy.sparklineDialogTitle,
+        run: () => openDialog('sparkline'),
+      },
+      {
+        id: 'pivot-panel',
+        category: copy.categoryView,
+        label: copy.pivotPanelTitle,
+        run: togglePivotPanel,
       },
       {
         id: 'insert-table',
@@ -1400,7 +1442,7 @@ export function App(): ReactElement {
         run: () => updateFreezePanes('unfreeze'),
       },
     ];
-  }, [copy, openDialog, updateFreezePanes]);
+  }, [copy, openDialog, togglePivotPanel, updateFreezePanes]);
 
   return (
     <>
@@ -1416,6 +1458,25 @@ export function App(): ReactElement {
         extraCommands={paletteExtraCommands}
         onOpenHyperlink={openHyperlinkTarget}
         onValidationRejected={(reason) => setNotice(appCopy.validationRejectedNotice(reason))}
+        onEditComment={(cellRef) => {
+          const model = handleRef.current?.readWorkbook();
+          if (model === undefined) return;
+          setActiveDialog({ kind: 'comment', workbook: model, sheetIndex: model.activeSheet, initialCell: cellRef });
+        }}
+        onEditDrawing={() => openDialog('drawing')}
+        {...(pivotPanelWorkbook === undefined
+          ? {}
+          : {
+              sidePanel: (
+                <PivotSidePanel
+                  copy={copy}
+                  workbook={pivotPanelWorkbook.workbook}
+                  sheetIndex={pivotPanelWorkbook.sheetIndex}
+                  onClose={() => setPivotPanelWorkbook(undefined)}
+                  onCommit={(next) => commitWorkbookMutation(next)}
+                />
+              ),
+            })}
         {...(warning.length === 0 ? {} : { warning })}
         {...(notice === undefined ? {} : { notice })}
         onDismissNotice={() => setNotice(undefined)}
@@ -1438,6 +1499,10 @@ export function App(): ReactElement {
           onClose={() => setActiveDialog(undefined)}
           onSavePageSetup={(setup) => savePageSetup(activeDialog.sheetIndex, setup)}
           onExportPdf={(setup) => exportPdf(activeDialog.sheetIndex, setup)}
+          onPrint={async (setup) => {
+            savePageSetup(activeDialog.sheetIndex, setup);
+            await bridge.printPage();
+          }}
         />
       ) : null}
       {activeDialog?.kind === 'goal-seek' ? (
@@ -1597,6 +1662,17 @@ export function App(): ReactElement {
                   : undefined;
             commitWorkbookMutation(next, msg);
           }}
+        />
+      ) : null}
+      {activeDialog?.kind === 'sparkline' ? (
+        <SparklineDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialCell={activeDialog.initialCell}
+          initialRange={activeDialog.initialRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
         />
       ) : null}
     </>

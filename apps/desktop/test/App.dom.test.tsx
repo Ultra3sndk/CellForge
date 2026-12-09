@@ -86,6 +86,7 @@ function createMockBridge(overrides: Partial<CellForgeBridge> = {}): {
     importCsv: vi.fn(async () => null),
     exportCsv: vi.fn(async () => ({ canceled: true })),
     exportPdf: vi.fn(async () => ({ canceled: false, path: '/tmp/report.pdf' })),
+    printPage: vi.fn(async () => undefined),
     pickImage: vi.fn(async () => null),
     pickDataFile: vi.fn(async () => null),
     readDataFile: vi.fn(async () => ''),

@@ -117,6 +117,7 @@ export {
   nextPivotCacheId,
   nextPivotId,
   parsePivotSourceRange,
+  pivotDistinctFieldValues,
   pivotFieldNames,
   refreshPivot,
   removePivot,
@@ -271,6 +272,16 @@ export {
 } from './queries.js';
 
 export {
+  addSparkline,
+  cloneSparkline,
+  createSparkline,
+  nextSparklineId,
+  removeSparkline,
+  resolveSparklineValues,
+  type CreateSparklineInput,
+} from './sparklines.js';
+
+export {
   addConditionalFormat,
   addDataValidation,
   cloneConditionalFormat,
@@ -372,7 +383,10 @@ export {
   type ExternalSheetCacheModel,
   type PivotAggregation,
   type PivotDataFieldModel,
+  type PivotRowGroupingModel,
   type PivotTableModel,
+  type SparklineModel,
+  type SparklineType,
   type CommentModel,
   type DrawingImageFormat,
   type DrawingObjectModel,

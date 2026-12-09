@@ -31,6 +31,7 @@ import { extractQueries } from './queries.js';
 import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
 import { extractSheetRules } from './rules.js';
+import { extractSparklines } from './sparklines.js';
 import {
   inventoryArchive,
   inventoryWorkbook,
@@ -161,6 +162,7 @@ export async function readWorkbook(
   extractComments(model);
   extractDrawings(model);
   extractSheetRules(model);
+  extractSparklines(model);
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }

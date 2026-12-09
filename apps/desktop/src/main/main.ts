@@ -593,6 +593,13 @@ function registerIpc(): void {
     return safeFetchText(rawUrl);
   });
 
+  ipcMain.handle(IPC.printPage, async (): Promise<void> => {
+    if (mainWindow === undefined) return;
+    await new Promise<void>((resolve) => {
+      mainWindow!.webContents.print({ silent: false, printBackground: true }, () => resolve());
+    });
+  });
+
   ipcMain.handle(IPC.confirmDiscard, async (_event, rawName: unknown): Promise<DiscardChoice> => {
     if (mainWindow === undefined) return 'discard';
     const copy = dialogCopyFor(appLocale);

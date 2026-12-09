@@ -337,6 +337,12 @@ function compareStructure(
         grouping: chart.grouping,
         showDataLabels: chart.showDataLabels,
         trendline: chart.trendline,
+        comboSecondaryType: chart.comboSecondaryType,
+        xAxisTitle: chart.xAxisTitle,
+        yAxisTitle: chart.yAxisTitle,
+        yAxisMin: chart.yAxisMin,
+        yAxisMax: chart.yAxisMax,
+        yAxisLog: chart.yAxisLog,
         title: chart.title,
         showLegend: chart.showLegend,
         legendPosition: chart.legendPosition,
@@ -363,6 +369,8 @@ function compareStructure(
         colFields: pivot.colFields,
         pageFields: pivot.pageFields,
         dataFields: pivot.dataFields,
+        pageFilterValues: pivot.pageFilterValues,
+        rowGrouping: pivot.rowGrouping,
         editable: pivot.editable,
         rawXml: pivot.rawXml,
         rawCacheDefinitionXml: pivot.rawCacheDefinitionXml,
@@ -496,6 +504,26 @@ function compareStructure(
     into.push({
       where: where('dataValidations'),
       detail: `${dataValidationsOf(left)} became ${dataValidationsOf(right)}`,
+    });
+  }
+
+  const sparklinesOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      (sheet.sparklines ?? []).map((s) => ({
+        cell: s.cell,
+        dataRange: s.dataRange,
+        type: s.type,
+        color: s.color ?? null,
+        negativeColor: s.negativeColor ?? null,
+        highPointColor: s.highPointColor ?? null,
+        lowPointColor: s.lowPointColor ?? null,
+        showMarkers: s.showMarkers === true,
+      })),
+    );
+  if (sparklinesOf(left) !== sparklinesOf(right)) {
+    into.push({
+      where: where('sparklines'),
+      detail: `${sparklinesOf(left)} became ${sparklinesOf(right)}`,
     });
   }
 

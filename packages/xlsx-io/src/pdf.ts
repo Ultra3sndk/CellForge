@@ -21,11 +21,14 @@ import {
   columnIndexToName,
   columnWidthPoints,
   computePrintLayout,
+  evaluateConditionalFormats,
   forEachCellInRange,
   parseRange,
+  resolveSparklineValues,
   resolveStyle,
   rowHeightPoints,
   sheetByName,
+  sniffImage,
   toCellKey,
   type BorderEdgeModel,
   type CellModel,
@@ -425,6 +428,7 @@ function drawPage(
   layout: PrintLayout,
   page: PrintPage,
   mergeIndex: SheetMergeIndex,
+  imageNames: ReadonlyMap<string, string>,
 ): string {
   const out: string[] = [];
   const baseScale = Number.isFinite(layout.scale) && layout.scale > 0 ? layout.scale / 100 : 1;
@@ -538,12 +542,26 @@ function drawPage(
     }
   }
 
-  for (const { cell, column, row, width, height } of cells) {
+  const cfEffects =
+    sheet.conditionalFormats !== undefined && sheet.conditionalFormats.length > 0
+      ? evaluateConditionalFormats(sheet)
+      : undefined;
+
+  for (const { key, cell, column, row, width, height } of cells) {
     const styleIdx = cell.s ?? sheet.rowStyles?.get(row.index) ?? sheet.colStyles?.get(column.index);
     const fill = resolveStyle(workbook, styleIdx).fill;
-    const color = fill?.pattern === 'solid' && fill.gradient === undefined ? rgb(fill.fgColor ?? fill.bgColor) : undefined;
+    const cf = cfEffects?.get(key);
+    const color =
+      (cf?.fillColor !== undefined ? rgb(cf.fillColor) : undefined) ??
+      (fill?.pattern === 'solid' && fill.gradient === undefined ? rgb(fill.fgColor ?? fill.bgColor) : undefined);
     if (color !== undefined) {
       out.push(`${color} rg ${n(x(column))} ${n(y(row) - height)} ${n(width)} ${n(height)} re f`);
+    }
+    if (cf?.dataBarRatio !== undefined && cf.dataBarRatio > 0) {
+      const barRgb = rgb(cf.dataBarColor ?? '638EC6') ?? '0.388 0.557 0.776';
+      const barW = Math.max(1, width * cf.dataBarRatio);
+      const inset = Math.min(1.5 * scale, height * 0.15);
+      out.push(`${barRgb} rg ${n(x(column))} ${n(y(row) - height + inset)} ${n(barW)} ${n(Math.max(1, height - 2 * inset))} re f`);
     }
   }
 
@@ -673,6 +691,11 @@ function drawPage(
     out.push('Q');
   }
 
+  // In-cell vector sparklines.
+  if (sheet.sparklines !== undefined && sheet.sparklines.length > 0) {
+    drawPageSparklines(out, workbook, sheet, columns.tracks, rows.tracks, x, y, scale);
+  }
+
   // Vector charts anchored on this page.
   if (sheet.charts !== undefined && sheet.charts.length > 0) {
     drawPageCharts(
@@ -687,6 +710,23 @@ function drawPage(
       paperHeight - top,
       printableWidth,
       printableHeight,
+    );
+  }
+
+  // Shapes and bitmap images anchored on this page.
+  if (sheet.drawings !== undefined && sheet.drawings.length > 0) {
+    drawPageDrawings(
+      out,
+      sheet,
+      page,
+      originX + headingWidth,
+      originY - headingHeight,
+      scale,
+      left,
+      paperHeight - top,
+      printableWidth,
+      printableHeight,
+      imageNames,
     );
   }
 
@@ -1212,6 +1252,205 @@ function drawPageCharts(
   }
 }
 
+function drawPageSparklines(
+  out: string[],
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  colTracks: readonly Track[],
+  rowTracks: readonly Track[],
+  x: (track: Track) => number,
+  y: (track: Track) => number,
+  scale: number,
+): void {
+  const sparklines = sheet.sparklines ?? [];
+  if (sparklines.length === 0) return;
+  const colByIdx = new Map(colTracks.map((t) => [t.index, t]));
+  const rowByIdx = new Map(rowTracks.map((t) => [t.index, t]));
+  const byCell = new Map(sparklines.map((s) => [s.cell.toUpperCase(), s]));
+
+  for (const row of rowTracks) {
+    for (const col of colTracks) {
+      const key = toCellKey({ row: row.index, col: col.index });
+      const spk = byCell.get(key);
+      if (spk === undefined) continue;
+      const colTrack = colByIdx.get(col.index);
+      const rowTrack = rowByIdx.get(row.index);
+      if (colTrack === undefined || rowTrack === undefined) continue;
+      const values = resolveSparklineValues(workbook, sheet, spk);
+      const nums = values.filter((v): v is number => v !== null);
+      if (nums.length === 0) continue;
+
+      const padX = Math.min(2 * scale, colTrack.size * 0.12);
+      const padY = Math.min(2 * scale, rowTrack.size * 0.15);
+      const left = x(colTrack) + padX;
+      const bottom = y(rowTrack) - rowTrack.size + padY;
+      const w = Math.max(2, colTrack.size - 2 * padX);
+      const h = Math.max(2, rowTrack.size - 2 * padY);
+      const mainRgb = rgb(spk.color ?? '0B6E4F') ?? '0.043 0.431 0.310';
+      const negRgb = rgb(spk.negativeColor ?? 'D14343') ?? '0.820 0.263 0.263';
+      const min = Math.min(...nums);
+      const max = Math.max(...nums);
+      const span = max === min ? 1 : max - min;
+
+      out.push('q');
+      if (spk.type === 'line') {
+        out.push(`${mainRgb} RG ${n(0.9 * scale)} w [] 0 d`);
+        let started = false;
+        const stepX = values.length > 1 ? w / (values.length - 1) : 0;
+        values.forEach((val, idx) => {
+          if (val === null) {
+            started = false;
+            return;
+          }
+          const px = left + idx * stepX;
+          const py = bottom + ((val - min) / span) * h;
+          out.push(`${n(px)} ${n(py)} ${started ? 'l' : 'm'}`);
+          started = true;
+        });
+        out.push('S');
+      } else {
+        const slot = w / values.length;
+        const barW = Math.max(0.8, slot * 0.72);
+        const zeroFrac = spk.type === 'winLoss' ? 0.5 : min >= 0 ? 0 : max <= 0 ? 1 : -min / span;
+        const zeroY = bottom + zeroFrac * h;
+        values.forEach((val, idx) => {
+          if (val === null) return;
+          const bx = left + idx * slot + (slot - barW) / 2;
+          const color = val < 0 ? negRgb : mainRgb;
+          if (spk.type === 'winLoss') {
+            const bh = h * 0.44;
+            const by = val >= 0 ? zeroY : zeroY - bh;
+            out.push(`${color} rg ${n(bx)} ${n(by)} ${n(barW)} ${n(bh)} re f`);
+          } else {
+            const py = bottom + ((val - min) / span) * h;
+            const by = Math.min(zeroY, py);
+            const bh = Math.max(0.8, Math.abs(py - zeroY));
+            out.push(`${color} rg ${n(bx)} ${n(by)} ${n(barW)} ${n(bh)} re f`);
+          }
+        });
+      }
+      out.push('Q');
+    }
+  }
+}
+
+function drawPageDrawings(
+  out: string[],
+  sheet: SheetModel,
+  page: PrintPage,
+  gridOriginX: number,
+  gridOriginY: number,
+  scale: number,
+  clipLeft: number,
+  clipTop: number,
+  clipW: number,
+  clipH: number,
+  imageNames: ReadonlyMap<string, string>,
+): void {
+  for (const drawing of sheet.drawings ?? []) {
+    const rect = chartRectOnPage(
+      sheet,
+      page,
+      { id: drawing.id, showLegend: false, series: [], anchor: drawing.anchor, editable: false },
+      gridOriginX,
+      gridOriginY,
+      scale,
+    );
+    if (
+      rect.x + rect.w <= clipLeft ||
+      rect.x >= clipLeft + clipW ||
+      rect.y + rect.h <= clipTop - clipH ||
+      rect.y >= clipTop
+    ) {
+      continue;
+    }
+    out.push('q');
+    out.push(`${n(clipLeft)} ${n(clipTop - clipH)} ${n(clipW)} ${n(clipH)} re W n`);
+
+    if (drawing.kind === 'image') {
+      const imName = imageNames.get(drawing.id);
+      if (imName !== undefined) {
+        out.push(`q ${n(rect.w)} 0 0 ${n(rect.h)} ${n(rect.x)} ${n(rect.y)} cm /${imName} Do Q`);
+      } else {
+        out.push(`0.94 0.95 0.97 rg 0.72 0.75 0.80 RG 0.8 w ${n(rect.x)} ${n(rect.y)} ${n(rect.w)} ${n(rect.h)} re B`);
+        const label = toWinAnsi(drawing.description || drawing.name || 'Image');
+        const fs = Math.max(6, 9 * scale);
+        const lw = measure(label, fs, false);
+        out.push(`0.35 0.39 0.44 rg BT /F1 ${n(fs)} Tf ${n(rect.x + (rect.w - lw) / 2)} ${n(rect.y + (rect.h - fs) / 2)} Td ${literal(label)} Tj ET`);
+      }
+    } else if (drawing.shape !== undefined) {
+      const fillRgb = rgb(drawing.shape.fill ?? '4472C4') ?? '0.267 0.447 0.769';
+      const strokeRgb = rgb(drawing.shape.line ?? '2F5597') ?? '0.184 0.333 0.592';
+      const lw = Math.max(0.6, ((drawing.shape.lineWidth ?? 12_700) / 12_700) * scale);
+      out.push(`${fillRgb} rg ${strokeRgb} RG ${n(lw)} w`);
+      if (drawing.shape.preset === 'ellipse') {
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        const rx = rect.w / 2;
+        const ry = rect.h / 2;
+        const k = 0.55228475;
+        out.push(
+          `${n(cx + rx)} ${n(cy)} m ` +
+            `${n(cx + rx)} ${n(cy + ry * k)} ${n(cx + rx * k)} ${n(cy + ry)} ${n(cx)} ${n(cy + ry)} c ` +
+            `${n(cx - rx * k)} ${n(cy + ry)} ${n(cx - rx)} ${n(cy + ry * k)} ${n(cx - rx)} ${n(cy)} c ` +
+            `${n(cx - rx)} ${n(cy - ry * k)} ${n(cx - rx * k)} ${n(cy - ry)} ${n(cx)} ${n(cy - ry)} c ` +
+            `${n(cx + rx * k)} ${n(cy - ry)} ${n(cx + rx)} ${n(cy - ry * k)} ${n(cx + rx)} ${n(cy)} c B`,
+        );
+      } else if (drawing.shape.preset === 'triangle') {
+        out.push(`${n(rect.x + rect.w / 2)} ${n(rect.y + rect.h)} m ${n(rect.x)} ${n(rect.y)} l ${n(rect.x + rect.w)} ${n(rect.y)} l h B`);
+      } else if (drawing.shape.preset === 'diamond') {
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        out.push(`${n(cx)} ${n(rect.y + rect.h)} m ${n(rect.x + rect.w)} ${n(cy)} l ${n(cx)} ${n(rect.y)} l ${n(rect.x)} ${n(cy)} l h B`);
+      } else {
+        out.push(`${n(rect.x)} ${n(rect.y)} ${n(rect.w)} ${n(rect.h)} re B`);
+      }
+      if (drawing.shape.text !== undefined && drawing.shape.text !== '') {
+        const textBytes = toWinAnsi(drawing.shape.text);
+        const fs = Math.max(6, 10 * scale);
+        const tw = measure(textBytes, fs, true);
+        out.push(`1 1 1 rg BT /F2 ${n(fs)} Tf ${n(rect.x + (rect.w - tw) / 2)} ${n(rect.y + (rect.h - fs) / 2 + fs * 0.2)} Td ${literal(textBytes)} Tj ET`);
+      }
+    }
+    out.push('Q');
+  }
+}
+
+function registerJpegXObjects(
+  chosen: readonly SheetModel[],
+  add: (body: Uint8Array | string) => number,
+  encode: (text: string) => Uint8Array,
+): { imageNames: Map<string, string>; xObjectDict: string } {
+  const imageNames = new Map<string, string>();
+  const entries: string[] = [];
+  let count = 0;
+  for (const sheet of chosen) {
+    for (const drawing of sheet.drawings ?? []) {
+      if (drawing.kind !== 'image' || drawing.image === undefined || drawing.image.format !== 'jpeg') continue;
+      const info = sniffImage(drawing.image.data);
+      if (info === undefined || info.format !== 'jpeg' || info.width <= 0 || info.height <= 0) continue;
+      count += 1;
+      const name = `Im${count}`;
+      const data = drawing.image.data;
+      const header = encode(
+        `<< /Type /XObject /Subtype /Image /Width ${info.width} /Height ${info.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n`,
+      );
+      const footer = encode('\nendstream');
+      const stream = new Uint8Array(header.length + data.length + footer.length);
+      stream.set(header, 0);
+      stream.set(data, header.length);
+      stream.set(footer, header.length + data.length);
+      const id = add(stream);
+      imageNames.set(drawing.id, name);
+      entries.push(`/${name} ${id} 0 R`);
+    }
+  }
+  return {
+    imageNames,
+    xObjectDict: entries.length === 0 ? '' : ` /XObject << ${entries.join(' ')} >>`,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // The document
 // ---------------------------------------------------------------------------
@@ -1300,7 +1539,8 @@ export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = 
   const pagesRoot = add('');
   const info = add('');
   const fontIds = FONT_NAMES.map((name) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`));
-  const resources = add(`<< /Font << ${fontIds.map((id, index) => `/F${index + 1} ${id} 0 R`).join(' ')} >> >>`);
+  const { imageNames, xObjectDict } = registerJpegXObjects(chosen, add, (text) => encoder.encode(text));
+  const resources = add(`<< /Font << ${fontIds.map((id, index) => `/F${index + 1} ${id} 0 R`).join(' ')} >>${xObjectDict} >>`);
 
   const pageIds: number[] = [];
   const summary: PdfExport['sheets'] = [];
@@ -1311,7 +1551,7 @@ export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = 
     for (const warning of layout.warnings) warnings.push({ sheet: sheet.name, warning });
     summary.push({ name: sheet.name, pages: layout.pageCount, scale: layout.scale });
     for (const page of layout.pages) {
-      const content = zlibSync(strToU8(drawPage(model, sheet, layout, page, mergeIndex)));
+      const content = zlibSync(strToU8(drawPage(model, sheet, layout, page, mergeIndex, imageNames)));
       const header = encoder.encode(`<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`);
       const footer = encoder.encode('\nendstream');
       const stream = new Uint8Array(header.length + content.length + footer.length);

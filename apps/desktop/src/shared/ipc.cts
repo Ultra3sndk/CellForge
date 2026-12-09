@@ -19,6 +19,7 @@ export const IPC = {
   importCsv: 'cellforge:import-csv',
   exportCsv: 'cellforge:export-csv',
   exportPdf: 'cellforge:export-pdf',
+  printPage: 'cellforge:print-page',
   pickImage: 'cellforge:pick-image',
   pickDataFile: 'cellforge:pick-data-file',
   readDataFile: 'cellforge:read-data-file',
@@ -123,8 +124,10 @@ export type MenuCommand =
   | 'replace'
   | 'paste-special'
   | 'insert-chart'
+  | 'insert-sparkline'
   | 'insert-table'
   | 'insert-pivot'
+  | 'pivot-panel'
   | 'insert-comment'
   | 'insert-drawing'
   | 'insert-hyperlink'
@@ -206,6 +209,8 @@ export interface CellForgeBridge {
   exportCsv(request: SaveTextRequest): Promise<SaveFileResult>;
   /** Writes a PDF document, asking for a path when none is given. */
   exportPdf(request: SaveFileRequest): Promise<SaveFileResult>;
+  /** Opens the native OS print dialog for the current window. */
+  printPage(): Promise<void>;
   /** Opens the system open dialog and reads an image file (PNG, JPEG, GIF, BMP). */
   pickImage(): Promise<PickedImage | null>;
   /** Opens the system open dialog and reads a CSV or JSON data file. */

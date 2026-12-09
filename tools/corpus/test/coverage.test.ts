@@ -239,6 +239,16 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  sparklines: (sheet) => {
+    sheet.sparklines = [
+      {
+        id: 'spk-broken',
+        cell: 'E5',
+        dataRange: 'A1:D1',
+        type: 'column',
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -422,6 +432,15 @@ function completeWorkbook(): WorkbookModel {
       type: 'list',
       formula1: '"Oui,Non"',
       showDropDown: true,
+    },
+  ];
+  first.sparklines = [
+    {
+      id: 'spk-fixture',
+      cell: 'E2',
+      dataRange: 'B2:B3',
+      type: 'line',
+      color: '0B6E4F',
     },
   ];
 

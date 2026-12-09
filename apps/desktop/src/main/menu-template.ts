@@ -47,8 +47,10 @@ export interface MenuCopy {
   selectAll: string;
   insert: string;
   insertChart: string;
+  insertSparkline: string;
   insertTable: string;
   insertPivot: string;
+  pivotPanel: string;
   insertComment: string;
   insertDrawing: string;
   insertHyperlink: string;
@@ -108,8 +110,10 @@ const FRENCH: MenuCopy = {
   selectAll: 'Tout sélectionner',
   insert: 'Insertion',
   insertChart: 'Graphique…',
+  insertSparkline: 'Graphique sparkline…',
   insertTable: 'Tableau structuré…',
   insertPivot: 'Tableau croisé dynamique…',
+  pivotPanel: 'Volet Tableau croisé…',
   insertComment: 'Note de cellule…',
   insertDrawing: 'Forme ou image…',
   insertHyperlink: 'Lien hypertexte…',
@@ -169,8 +173,10 @@ const ENGLISH: MenuCopy = {
   selectAll: 'Select all',
   insert: 'Insert',
   insertChart: 'Chart…',
+  insertSparkline: 'Sparkline…',
   insertTable: 'Structured table…',
   insertPivot: 'Pivot table…',
+  pivotPanel: 'Pivot table panel',
   insertComment: 'Cell note…',
   insertDrawing: 'Shape or image…',
   insertHyperlink: 'Hyperlink…',
@@ -319,6 +325,7 @@ export function applicationMenu(
       label: copy.insert,
       submenu: [
         { label: copy.insertChart, accelerator: 'CmdOrCtrl+Shift+G', click: () => send({ command: 'insert-chart' }) },
+        { label: copy.insertSparkline, click: () => send({ command: 'insert-sparkline' }) },
         { label: copy.insertTable, accelerator: 'CmdOrCtrl+T', click: () => send({ command: 'insert-table' }) },
         { label: copy.insertPivot, accelerator: 'CmdOrCtrl+Shift+D', click: () => send({ command: 'insert-pivot' }) },
         { type: 'separator' },
@@ -367,6 +374,7 @@ export function applicationMenu(
         { label: copy.freezeTopRow, click: () => send({ command: 'freeze-top-row' }) },
         { label: copy.freezeFirstCol, click: () => send({ command: 'freeze-first-col' }) },
         { label: copy.unfreezePanes, click: () => send({ command: 'unfreeze-panes' }) },
+        { label: copy.pivotPanel, click: () => send({ command: 'pivot-panel' }) },
         { type: 'separator' },
         { role: 'reload', label: copy.reload },
         { role: 'toggleDevTools', label: copy.developerTools },

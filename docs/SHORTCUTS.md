@@ -47,10 +47,10 @@ diffèrent que par leurs mots.
 L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
 (Fichier ▸ Importer un CSV… / Exporter en CSV…), également accessibles depuis la
 palette de commandes (`Ctrl+Shift+P` / `Cmd+Shift+P`). Il en va de même pour
-`Insertion ▸ Forme ou image…`, les commandes sans raccourci du menu `Données`
+`Insertion ▸ Forme ou image…`, `Insertion ▸ Graphique sparkline…`, les commandes sans raccourci du menu `Données`
 (`Mise en forme conditionnelle…`, `Validation des données…`,
 `Supprimer les doublons…`, `Convertir (texte en colonnes)…`,
-`Requêtes d’import…`, `Liaisons externes…`) et les actions `Affichage ▸ Figer / Libérer les volets`.
+`Requêtes d’import…`, `Liaisons externes…`) et les actions `Affichage ▸ Figer / Libérer les volets` et `Affichage ▸ Volet Tableau croisé…`.
 
 ## Recherche
 

@@ -97,6 +97,11 @@ export {
   inspectForeignSheetRules,
   workbookHasSheetRules,
 } from './rules.js';
+export {
+  applySparklinesArchive,
+  extractSparklines,
+  workbookHasSparklines,
+} from './sparklines.js';
 
 export {
   decorationPlan,

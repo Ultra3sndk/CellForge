@@ -49,10 +49,18 @@ export function ChartSvg(props: ChartSvgProps): ReactElement {
     );
   }
   const legendPos = chart.legendPosition ?? 'r';
-  const pad = { t: chart.title ? 28 : 12, r: 12, b: 28, l: 36 };
+  const hasXTitle = chart.xAxisTitle !== undefined && chart.xAxisTitle !== '';
+  const hasYTitle = chart.yAxisTitle !== undefined && chart.yAxisTitle !== '';
+  const isCombo = chart.comboSecondaryType !== undefined && series.length >= 2;
+  const pad = {
+    t: chart.title ? 28 : 12,
+    r: isCombo ? 42 : 12,
+    b: hasXTitle ? 40 : 28,
+    l: hasYTitle ? 48 : 36,
+  };
   if (chart.showLegend) {
-    if (legendPos === 'r' || legendPos === 'tr') pad.r = 90;
-    else if (legendPos === 'l') pad.l = 96;
+    if (legendPos === 'r' || legendPos === 'tr') pad.r += 86;
+    else if (legendPos === 'l') pad.l += 86;
     else if (legendPos === 't') pad.t += 20;
     else if (legendPos === 'b') pad.b += 20;
   }
@@ -84,6 +92,29 @@ export function ChartSvg(props: ChartSvgProps): ReactElement {
         </text>
       ) : null}
       {paint(chart, chart.type, series, pad.l, pad.t, plotW, plotH)}
+      {hasXTitle ? (
+        <text
+          x={pad.l + plotW / 2}
+          y={pad.t + plotH + 28}
+          textAnchor="middle"
+          fontSize="10"
+          fill="#4a5568"
+        >
+          {chart.xAxisTitle}
+        </text>
+      ) : null}
+      {hasYTitle ? (
+        <text
+          x={14}
+          y={pad.t + plotH / 2}
+          textAnchor="middle"
+          fontSize="10"
+          fill="#4a5568"
+          transform={`rotate(-90 14 ${pad.t + plotH / 2})`}
+        >
+          {chart.yAxisTitle}
+        </text>
+      ) : null}
       {chart.showLegend
         ? legend(series, legendCoords.x, legendCoords.y, legendCoords.horizontal, plotW)
         : null}
@@ -104,6 +135,9 @@ function paint(
   const grouping = chart.grouping ?? 'clustered';
   const showDataLabels = chart.showDataLabels === true;
   const trendline = chart.trendline === true;
+  if (chart.comboSecondaryType !== undefined && series.length >= 2 && (type === 'col' || type === 'line')) {
+    return comboChart(chart, series, x, y, w, h, grouping, showDataLabels);
+  }
   switch (type) {
     case 'col':
       return view === undefined
@@ -157,6 +191,109 @@ function linearRegression(values: readonly number[]): { slope: number; intercept
 function formatLabel(value: number): string {
   if (!Number.isFinite(value)) return '';
   return Number.isInteger(value) ? String(value) : Number(value.toFixed(2)).toString();
+}
+
+function comboChart(
+  chart: ChartModel,
+  series: ResolvedSeries[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  grouping: 'clustered' | 'stacked' | 'percentStacked',
+  showDataLabels: boolean,
+): ReactElement {
+  const hasExplicitSec = chart.series.some((s) => s.secondaryAxis === true);
+  const primary: { entry: ResolvedSeries; colorIdx: number }[] = [];
+  const secondary: { entry: ResolvedSeries; colorIdx: number }[] = [];
+  series.forEach((entry, idx) => {
+    const isSec = hasExplicitSec ? chart.series[idx]?.secondaryAxis === true : idx === series.length - 1;
+    if (isSec) secondary.push({ entry, colorIdx: idx });
+    else primary.push({ entry, colorIdx: idx });
+  });
+  if (primary.length === 0 || secondary.length === 0) {
+    return columns(series, x, y, w, h, false, grouping, showDataLabels, false);
+  }
+  const cats = Math.max(1, ...series.map((s) => Math.max(s.categories.length, s.values.length)));
+  const pVals = primary.flatMap((p) => p.entry.values);
+  const pMin = chart.yAxisMin ?? Math.min(0, ...pVals);
+  const pMax = chart.yAxisMax ?? Math.max(1, ...pVals);
+  const pSpan = Math.max(1e-9, pMax - pMin);
+  const mapPrimaryY = (v: number): number => {
+    if (chart.yAxisLog === true && v > 0 && pMax > 0) {
+      const lo = Math.log10(Math.max(1e-3, pMin > 0 ? pMin : 1));
+      const hi = Math.log10(Math.max(10, pMax));
+      const frac = Math.max(0, Math.min(1, (Math.log10(v) - lo) / Math.max(1e-6, hi - lo)));
+      return y + h - frac * h;
+    }
+    return y + h - ((v - pMin) / pSpan) * h;
+  };
+  const sVals = secondary.flatMap((s) => s.entry.values);
+  const sMin = Math.min(0, ...sVals);
+  const sMax = Math.max(1, ...sVals);
+  const sSpan = Math.max(1e-9, sMax - sMin);
+  const mapSecY = (v: number): number => y + h - ((v - sMin) / sSpan) * h;
+  const slot = w / cats;
+  const barW = Math.max(4, slot / (primary.length + 1));
+  const baselineY = mapPrimaryY(Math.max(pMin, 0));
+
+  return (
+    <g>
+      <line x1={x} y1={y + h} x2={x + w} y2={y + h} stroke="#c5cad3" />
+      <line x1={x} y1={y} x2={x} y2={y + h} stroke="#c5cad3" />
+      <line x1={x + w} y1={y} x2={x + w} y2={y + h} stroke="#f58518" strokeDasharray="3 2" />
+      <text x={x - 4} y={y + 8} textAnchor="end" fontSize="9" fill="#5b6470">{formatLabel(pMax)}</text>
+      <text x={x - 4} y={y + h} textAnchor="end" fontSize="9" fill="#5b6470">{formatLabel(pMin)}</text>
+      <text x={x + w + 4} y={y + 8} textAnchor="start" fontSize="9" fill="#c25e00">{formatLabel(sMax)}</text>
+      <text x={x + w + 4} y={y + h} textAnchor="start" fontSize="9" fill="#c25e00">{formatLabel(sMin)}</text>
+      {Array.from({ length: cats }, (_, cat) =>
+        primary.map((p, idx) => {
+          const val = p.entry.values[cat] ?? 0;
+          const topY = mapPrimaryY(val);
+          const bx = x + cat * slot + idx * barW + barW * 0.5;
+          const bh = Math.max(1, Math.abs(baselineY - topY));
+          return (
+            <rect
+              key={`p-${p.colorIdx}-${cat}`}
+              x={bx}
+              y={Math.min(topY, baselineY)}
+              width={barW * 0.8}
+              height={bh}
+              fill={PALETTE[p.colorIdx % PALETTE.length]}
+            />
+          );
+        }),
+      )}
+      {secondary.map((s) => {
+        const pts = s.entry.values.map((v, cat) => ({
+          px: x + cat * slot + slot / 2,
+          py: mapSecY(v),
+          raw: v,
+        }));
+        const color = PALETTE[s.colorIdx % PALETTE.length]!;
+        return (
+          <g key={`sec-${s.colorIdx}`}>
+            <polyline
+              points={pts.map((pt) => `${pt.px.toFixed(1)},${pt.py.toFixed(1)}`).join(' ')}
+              fill="none"
+              stroke={color}
+              strokeWidth={2.2}
+            />
+            {pts.map((pt, idx) => (
+              <g key={idx}>
+                <circle cx={pt.px} cy={pt.py} r={3} fill={color} stroke="#ffffff" strokeWidth={1} />
+                {showDataLabels ? (
+                  <text x={pt.px} y={pt.py - 5} textAnchor="middle" fontSize="8.5" fill="#1c1f23">
+                    {formatLabel(pt.raw)}
+                  </text>
+                ) : null}
+              </g>
+            ))}
+          </g>
+        );
+      })}
+    </g>
+  );
 }
 
 function columns(

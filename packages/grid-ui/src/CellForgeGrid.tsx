@@ -32,6 +32,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { chartDataRangeA1, parseChartRange } from './chart-data.js';
 import { ChartDialog, type ChartDialogDraft } from './ChartDialog.js';
 import { ChartLayer } from './ChartLayer.js';
+import { CommentsSparklinesLayer } from './CommentsSparklinesLayer.js';
+import { DrawingLayer } from './DrawingLayer.js';
 import { editsDocument } from './commands.js';
 import { copyFor, type GridLocale } from './i18n.js';
 import {
@@ -122,6 +124,10 @@ export interface CellForgeGridProps {
   onOpenHyperlink?(target: string): void;
   /** Called when a data validation rule rejects an edit. */
   onValidationRejected?(message: string): void;
+  /** Called when the user clicks a comment indicator to edit it. */
+  onEditComment?(cellRef: string): void;
+  /** Called when the user double-clicks an image or shape on the grid. */
+  onEditDrawing?(): void;
 }
 
 /** Number of cells above which the status bar stops aggregating. */
@@ -290,6 +296,9 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
                   (entry.charts?.length ?? 0) > 0 ||
                   (entry.conditionalFormats?.length ?? 0) > 0 ||
                   (entry.dataValidations?.length ?? 0) > 0 ||
+                  (entry.sparklines?.length ?? 0) > 0 ||
+                  (entry.comments?.length ?? 0) > 0 ||
+                  (entry.drawings?.length ?? 0) > 0 ||
                   entry.autoFilter !== undefined,
               ) === true;
             const currentId = univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetId();
@@ -651,6 +660,12 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       delete next.grouping;
       delete next.showDataLabels;
       delete next.trendline;
+      delete next.comboSecondaryType;
+      delete next.xAxisTitle;
+      delete next.yAxisTitle;
+      delete next.yAxisMin;
+      delete next.yAxisMax;
+      delete next.yAxisLog;
       if (draft.view3D && supportsView3D(draft.type)) {
         next.view3D =
           dialog.chart.view3D !== undefined && dialog.chart.type === draft.type
@@ -661,6 +676,17 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
       if (draft.grouping !== 'clustered') next.grouping = draft.grouping;
       if (draft.showDataLabels) next.showDataLabels = true;
       if (draft.trendline) next.trendline = true;
+      if (draft.comboSecondaryLine === true && draft.type === 'col' && next.series.length >= 2) {
+        next.comboSecondaryType = 'line';
+        next.series = next.series.map((s, idx) =>
+          idx === next.series.length - 1 ? { ...s, secondaryAxis: true } : { ...s, secondaryAxis: false },
+        );
+      }
+      if (draft.xAxisTitle !== undefined && draft.xAxisTitle !== '') next.xAxisTitle = draft.xAxisTitle;
+      if (draft.yAxisTitle !== undefined && draft.yAxisTitle !== '') next.yAxisTitle = draft.yAxisTitle;
+      if (draft.yAxisMin !== undefined) next.yAxisMin = draft.yAxisMin;
+      if (draft.yAxisMax !== undefined) next.yAxisMax = draft.yAxisMax;
+      if (draft.yAxisLog === true) next.yAxisLog = true;
       if (draft.title === '') delete next.title;
       else next.title = draft.title;
       target.charts = (target.charts ?? []).map((chart) => (chart.id === next.id ? next : chart));
@@ -677,6 +703,17 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         ...(draft.showDataLabels ? { showDataLabels: true } : {}),
         ...(draft.trendline ? { trendline: true } : {}),
       });
+      if (draft.comboSecondaryLine === true && draft.type === 'col' && chart.series.length >= 2) {
+        chart.comboSecondaryType = 'line';
+        chart.series = chart.series.map((s, idx) =>
+          idx === chart.series.length - 1 ? { ...s, secondaryAxis: true } : s,
+        );
+      }
+      if (draft.xAxisTitle !== undefined && draft.xAxisTitle !== '') chart.xAxisTitle = draft.xAxisTitle;
+      if (draft.yAxisTitle !== undefined && draft.yAxisTitle !== '') chart.yAxisTitle = draft.yAxisTitle;
+      if (draft.yAxisMin !== undefined) chart.yAxisMin = draft.yAxisMin;
+      if (draft.yAxisMax !== undefined) chart.yAxisMax = draft.yAxisMax;
+      if (draft.yAxisLog === true) chart.yAxisLog = true;
       target.charts = [...(target.charts ?? []), chart];
     }
     markDirty();
@@ -746,6 +783,24 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
                 return;
               }
               propsRef.current.onOpenHyperlink?.(target);
+            }}
+          />
+          <CommentsSparklinesLayer
+            copy={copy}
+            workbook={workbook}
+            sheet={sheet}
+            {...(props.onEditComment === undefined ? {} : { onEditComment: props.onEditComment })}
+          />
+          <DrawingLayer
+            copy={copy}
+            sheet={sheet}
+            onChange={(drawings) => {
+              sheet.drawings = drawings.length === 0 ? undefined : drawings;
+              markDirty();
+              refreshCharts();
+            }}
+            onEdit={() => {
+              propsRef.current.onEditDrawing?.();
             }}
           />
           <ChartLayer

@@ -50,6 +50,7 @@ const bridge: CellForgeBridge = {
   importCsv: () => ipcRenderer.invoke(IPC.importCsv) as Promise<ImportedText | null>,
   exportCsv: (request: SaveTextRequest) => ipcRenderer.invoke(IPC.exportCsv, request) as Promise<SaveFileResult>,
   exportPdf: (request: SaveFileRequest) => ipcRenderer.invoke(IPC.exportPdf, request) as Promise<SaveFileResult>,
+  printPage: () => ipcRenderer.invoke(IPC.printPage) as Promise<void>,
   pickImage: () => ipcRenderer.invoke(IPC.pickImage) as Promise<PickedImage | null>,
   pickDataFile: () => ipcRenderer.invoke(IPC.pickDataFile) as Promise<ImportedText | null>,
   readDataFile: (filePath: string) => ipcRenderer.invoke(IPC.readDataFile, filePath) as Promise<string>,

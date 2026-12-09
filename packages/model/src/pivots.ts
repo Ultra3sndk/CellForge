@@ -17,9 +17,11 @@ import {
   type CellRange,
   type CellRef,
 } from './address.js';
+import { serialToParts } from './date.js';
 import type {
   PivotAggregation,
   PivotDataFieldModel,
+  PivotRowGroupingModel,
   PivotTableModel,
   SheetModel,
   WorkbookModel,
@@ -94,7 +96,73 @@ export function clonePivot(pivot: PivotTableModel): PivotTableModel {
     colFields: [...pivot.colFields],
     pageFields: [...pivot.pageFields],
     dataFields: pivot.dataFields.map((field) => ({ ...field })),
+    ...(pivot.pageFilterValues === undefined
+      ? {}
+      : {
+          pageFilterValues: Object.fromEntries(
+            Object.entries(pivot.pageFilterValues).map(([k, vals]) => [k, [...vals]]),
+          ),
+        }),
+    ...(pivot.rowGrouping === undefined ? {} : { rowGrouping: { ...pivot.rowGrouping } }),
   };
+}
+
+/** Lists distinct display values for a source field of a pivot table (for interactive page filters). */
+export function pivotDistinctFieldValues(
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  pivot: PivotTableModel,
+  fieldName: string,
+): string[] {
+  const sourceSheet = resolvePivotSourceSheet(workbook, pivot, sheet);
+  const sourceRange = parsePivotSourceRange(pivot.sourceRef);
+  if (sourceSheet === undefined || sourceRange === undefined) return [];
+  const normalized = normalizeRange(sourceRange);
+  const headers = pivotFieldNames(sourceSheet, normalized);
+  const colOffset = headers.indexOf(fieldName);
+  if (colOffset < 0) return [];
+  const col = normalized.start.col + colOffset;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let row = normalized.start.row + 1; row <= normalized.end.row; row += 1) {
+    const cell = sourceSheet.cells.get(toCellKey({ row, col }));
+    const raw =
+      cell === undefined || cell.v === undefined || cell.t === 'z'
+        ? null
+        : cell.t === 'n' || cell.t === 'd'
+          ? typeof cell.v === 'number'
+            ? cell.v
+            : Number(cell.v)
+          : cell.t === 'b'
+            ? Boolean(cell.v)
+            : String(cell.v);
+    const lbl = labelOf(raw);
+    if (!seen.has(lbl)) {
+      seen.add(lbl);
+      out.push(lbl);
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+function groupedLabelOf(
+  value: string | number | boolean | null | undefined,
+  fieldName: string,
+  grouping: PivotRowGroupingModel | undefined,
+  dateSystem: WorkbookModel['dateSystem'],
+): string {
+  if (grouping === undefined || grouping.field !== fieldName || typeof value !== 'number' || !Number.isFinite(value)) {
+    return labelOf(value);
+  }
+  if (grouping.kind === 'numberStep') {
+    const step = grouping.step !== undefined && grouping.step > 0 ? grouping.step : 10;
+    const low = Math.floor(value / step) * step;
+    const high = low + step;
+    return `${low}-${high}`;
+  }
+  const parts = serialToParts(value, dateSystem);
+  if (grouping.kind === 'year') return String(parts.year);
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}`;
 }
 
 /**
@@ -419,8 +487,18 @@ export function refreshPivot(
     rows.push(values);
   }
 
-  // Validate page fields exist in the source headers (filters keep all items until item selection is modelled).
-  for (const name of pivot.pageFields) indexOf(name);
+  // Validate page fields exist in the source headers and filter source rows by pageFilterValues.
+  const pageSpecs = pivot.pageFields.map((name) => ({
+    name,
+    index: indexOf(name),
+    allowed: pivot.pageFilterValues?.[name],
+  }));
+  const filteredRows = rows.filter((row) =>
+    pageSpecs.every((spec) => {
+      if (spec.allowed === undefined || spec.allowed.length === 0) return true;
+      return spec.allowed.includes(labelOf(row[spec.index]));
+    }),
+  );
 
   const rowIndexes = pivot.rowFields.map(indexOf);
   const colIndexes = pivot.colFields.map(indexOf);
@@ -434,8 +512,10 @@ export function refreshPivot(
   const colKeys = new Map<string, string[]>();
   const buckets = new Map<string, (number | string | boolean | null | undefined)[][]>();
 
-  for (const row of rows) {
-    const rowLabels = rowIndexes.map((index) => labelOf(row[index]));
+  for (const row of filteredRows) {
+    const rowLabels = rowIndexes.map((index, pos) =>
+      groupedLabelOf(row[index], pivot.rowFields[pos]!, pivot.rowGrouping, workbook.dateSystem),
+    );
     const colLabels = colIndexes.map((index) => labelOf(row[index]));
     const rowKey = rowLabels.join('\u0001');
     const colKey = colLabels.join('\u0001');

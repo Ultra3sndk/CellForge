@@ -32,7 +32,9 @@ import {
   cloneDrawing,
   cloneExternalLink,
   clonePageSetup,
+  clonePivot,
   cloneQuery,
+  cloneSparkline,
   cloneStyle,
   createStyleTable,
   forEachCellInRange,
@@ -646,13 +648,7 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   // Pivot tables are not drawn by Univer's snapshot; they must survive a grid
   // round trip the same way charts and preserved relationships do.
   if (source.pivots !== undefined) {
-    target.pivots = source.pivots.map((pivot) => ({
-      ...pivot,
-      rowFields: [...pivot.rowFields],
-      colFields: [...pivot.colFields],
-      pageFields: [...pivot.pageFields],
-      dataFields: pivot.dataFields.map((field) => ({ ...field })),
-    }));
+    target.pivots = source.pivots.map((pivot) => clonePivot(pivot));
   }
   // Structured tables are metadata over cells Univer already holds: the grid
   // does not know them, so the model's own copy has to come back.
@@ -674,6 +670,9 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   }
   if (source.dataValidations !== undefined) {
     target.dataValidations = source.dataValidations.map((rule) => cloneDataValidation(rule));
+  }
+  if (source.sparklines !== undefined) {
+    target.sparklines = source.sparklines.map((sparkline) => cloneSparkline(sparkline));
   }
 }
 

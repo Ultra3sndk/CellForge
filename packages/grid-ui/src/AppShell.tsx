@@ -7,7 +7,7 @@
  * stays decoupled from Univer.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { CellForgeGrid, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
 import {
@@ -112,6 +112,12 @@ export interface AppShellProps {
   onOpenHyperlink?(target: string): void;
   /** Called when data validation rejects a cell edit. */
   onValidationRejected?(message: string): void;
+  /** Called when the user clicks a comment indicator on the grid. */
+  onEditComment?(cellRef: string): void;
+  /** Called when the user double-clicks a drawing/image on the grid. */
+  onEditDrawing?(): void;
+  /** Optional docked right-hand side panel (e.g. Pivot Table Field List). */
+  sidePanel?: ReactNode;
 }
 
 /**
@@ -789,17 +795,22 @@ export function AppShell(props: AppShellProps): ReactElement {
         />
       </div>
 
-      <main className="cf-grid-host">
-        <CellForgeGrid
-          locale={props.locale}
-          appVersion={props.appVersion}
-          onReady={onReady}
-          onSelectionChange={onSelectionChange}
-          onDirtyChange={props.onDirtyChange}
-          {...(props.onDocumentEdit === undefined ? {} : { onDocumentEdit: props.onDocumentEdit })}
-          {...(props.onOpenHyperlink === undefined ? {} : { onOpenHyperlink: props.onOpenHyperlink })}
-          {...(props.onValidationRejected === undefined ? {} : { onValidationRejected: props.onValidationRejected })}
-        />
+      <main className="cf-workspace-main">
+        <div className="cf-grid-host">
+          <CellForgeGrid
+            locale={props.locale}
+            appVersion={props.appVersion}
+            onReady={onReady}
+            onSelectionChange={onSelectionChange}
+            onDirtyChange={props.onDirtyChange}
+            {...(props.onDocumentEdit === undefined ? {} : { onDocumentEdit: props.onDocumentEdit })}
+            {...(props.onOpenHyperlink === undefined ? {} : { onOpenHyperlink: props.onOpenHyperlink })}
+            {...(props.onValidationRejected === undefined ? {} : { onValidationRejected: props.onValidationRejected })}
+            {...(props.onEditComment === undefined ? {} : { onEditComment: props.onEditComment })}
+            {...(props.onEditDrawing === undefined ? {} : { onEditDrawing: props.onEditDrawing })}
+          />
+        </div>
+        {props.sidePanel ?? null}
       </main>
 
       <footer className="cf-status">
