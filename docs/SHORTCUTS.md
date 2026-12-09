@@ -21,6 +21,7 @@ diffèrent que par leurs mots.
 | `Ctrl+S` | `Cmd+S` | Enregistrer |
 | `Ctrl+Shift+S` | `Cmd+Shift+S` | Enregistrer sous |
 | `Ctrl+P` | `Cmd+P` | Mise en page et export PDF (Fichier ▸ Mise en page et PDF…) |
+| `Ctrl+U` | `Cmd+U` | Vérifier les mises à jour (Fichier ▸ Vérifier les mises à jour…) |
 | `Ctrl+Z` | `Cmd+Z` | Annuler |
 | `Ctrl+Y` | `Cmd+Shift+Z` | Rétablir |
 | `Ctrl+Shift+V` | `Cmd+Shift+V` | Collage spécial (Édition ▸ Collage spécial…) |

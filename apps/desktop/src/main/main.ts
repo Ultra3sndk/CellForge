@@ -31,6 +31,7 @@ import {
   type PickedImage,
   type RecoveredDocument,
   type SaveFileResult,
+  type UpdateStatus,
 } from '../shared/ipc.cjs';
 import {
   allowPath,
@@ -43,7 +44,13 @@ import {
   requireReadablePath,
   requireWritablePath,
 } from './allowed-paths.js';
-import { installAutoUpdate } from './auto-update.js';
+import {
+  CHECK_INTERVAL_MS,
+  checkForUpdates,
+  installMacDmgUpdate,
+  readInstalledBuildNumber,
+  resolveManifestUrl,
+} from './auto-update.js';
 import { DISCARD_CHOICES, dialogCopyFor, discardButtons, discardChoiceFrom } from './dialog-copy.js';
 import { allowedExternalUrl } from './external-url.js';
 import { readFileBytes, readTextFile, writeFileAtomic, writeTextFile } from './files.js';
@@ -654,6 +661,135 @@ function registerIpc(): void {
     if (shouldQuit) app.quit();
     else mainWindow.close();
   });
+
+  ipcMain.handle(IPC.getUpdateStatus, () => updateStatus);
+
+  ipcMain.handle(IPC.checkUpdates, async (_event, interactive?: unknown) =>
+    runUpdateCheck(interactive === true),
+  );
+
+  ipcMain.handle(IPC.installUpdate, async () => {
+    const win = mainWindow;
+    if (win === undefined || win.isDestroyed()) return { ok: false, message: 'No active window.' };
+    if (updateStatus.state !== 'available') {
+      const refreshed = await runUpdateCheck(false);
+      if (refreshed.state !== 'available') {
+        return { ok: false, message: 'No update available.' };
+      }
+      return promptAndInstallUpdate(win, refreshed);
+    }
+    return promptAndInstallUpdate(win, updateStatus);
+  });
+}
+
+let updateStatus: UpdateStatus = { state: 'idle', currentVersion: app.getVersion() };
+let updateCheckInFlight: Promise<UpdateStatus> | null = null;
+
+function broadcastUpdateStatus(next: UpdateStatus): void {
+  updateStatus = next;
+  if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.updateStatus, next);
+  }
+}
+
+async function promptAndInstallUpdate(
+  win: BrowserWindow,
+  available: Extract<UpdateStatus, { state: 'available' }>,
+): Promise<{ ok: boolean; message?: string }> {
+  const copy = dialogCopyFor(appLocale);
+  const buttons =
+    process.platform === 'darwin'
+      ? [copy.updateInstallAndRelaunch, copy.updateDownloadDmg, copy.updateLater]
+      : [copy.updateDownloadDmg, copy.updateLater];
+  const choice = await dialog.showMessageBox(win, {
+    type: 'info',
+    buttons,
+    defaultId: 0,
+    cancelId: buttons.length - 1,
+    message: copy.updateAvailableMessage(available.latestVersion),
+    detail: copy.updateAvailableDetail(available.currentVersion),
+  });
+
+  if (process.platform === 'darwin' && choice.response === 0) {
+    if (available.url === undefined) {
+      return { ok: false, message: 'Missing download URL in update manifest.' };
+    }
+    broadcastUpdateStatus({
+      state: 'installing',
+      currentVersion: available.currentVersion,
+      latestVersion: available.latestVersion,
+    });
+    try {
+      await installMacDmgUpdate({ url: available.url, sha256: available.sha256 });
+      allowClose = true;
+      app.quit();
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      broadcastUpdateStatus(available);
+      const fallback = await dialog.showMessageBox(win, {
+        type: 'error',
+        buttons: [copy.updateDownloadDmg, copy.close],
+        defaultId: 0,
+        cancelId: 1,
+        message: copy.updateInstallFailedMessage,
+        detail: message,
+      });
+      if (fallback.response === 0 && available.url !== undefined) {
+        const safeUrl = allowedExternalUrl(available.url);
+        if (safeUrl !== undefined) await shell.openExternal(safeUrl);
+      }
+      return { ok: false, message };
+    }
+  }
+
+  const downloadIdx = process.platform === 'darwin' ? 1 : 0;
+  if (choice.response === downloadIdx && available.url !== undefined) {
+    const safeUrl = allowedExternalUrl(available.url);
+    if (safeUrl !== undefined) await shell.openExternal(safeUrl);
+    return { ok: true };
+  }
+  return { ok: false };
+}
+
+async function runUpdateCheck(interactive = false): Promise<UpdateStatus> {
+  if (updateCheckInFlight !== null) return updateCheckInFlight;
+  const currentVersion = app.getVersion();
+  const currentBuild = readInstalledBuildNumber();
+  const manifestUrl = resolveManifestUrl(app.getPath('userData'));
+  broadcastUpdateStatus({ state: 'checking', currentVersion });
+
+  updateCheckInFlight = (async () => {
+    const result = await checkForUpdates({ currentVersion, currentBuild, manifestUrl });
+    broadcastUpdateStatus(result);
+    if (interactive && mainWindow !== undefined && !mainWindow.isDestroyed()) {
+      const copy = dialogCopyFor(appLocale);
+      if (result.state === 'available') {
+        await promptAndInstallUpdate(mainWindow, result);
+      } else if (result.state === 'up-to-date') {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          buttons: ['OK'],
+          message: copy.updateUpToDateMessage(currentVersion),
+          detail: copy.updateUpToDateDetail,
+        });
+      } else if (result.state === 'failed') {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          buttons: ['OK'],
+          message: copy.updateFailedMessage,
+          detail: result.message,
+        });
+      }
+    }
+    return result;
+  })();
+
+  try {
+    return await updateCheckInFlight;
+  } finally {
+    updateCheckInFlight = null;
+  }
 }
 
 /**
@@ -877,8 +1013,6 @@ async function start(): Promise<void> {
   await app.whenReady();
   appLocale = menuLocaleFromTag(app.getLocale());
   await refreshMenu();
-  // No-op unless CELLFORGE_AUTO_UPDATE=1; unsigned private builds have no feed.
-  installAutoUpdate();
 
   const requested = pathFromArguments(process.argv);
   if (requested !== undefined) {
@@ -890,4 +1024,21 @@ async function start(): Promise<void> {
   await ensureWindow();
   smokeLog('CELLFORGE_SMOKE_STAGE: window created');
   flushPendingOpen();
+
+  const updaterDisabled =
+    smokeTest ||
+    smokeCheck !== undefined ||
+    process.env.CELLFORGE_DISABLE_UPDATER === '1' ||
+    process.env.NODE_ENV === 'test' ||
+    process.argv.some((a) => a.startsWith('--remote-debugging-port'));
+  if (!updaterDisabled) {
+    const startupTimer = setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 2_500);
+    startupTimer.unref();
+    const interval = setInterval(() => {
+      void runUpdateCheck(false);
+    }, CHECK_INTERVAL_MS);
+    interval.unref();
+  }
 }

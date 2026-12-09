@@ -58,6 +58,14 @@ function isMacPlatform(): boolean {
   return /mac/i.test(navigator.platform || navigator.userAgent);
 }
 
+/** SwissNews-style colored update badge shown in the header bar. */
+export interface UpdateBadgeInfo {
+  label: string;
+  tone: 'neutral' | 'ok' | 'available' | 'busy';
+  title: string;
+  onClick(): void;
+}
+
 /** Props of {@link AppShell}. */
 export interface AppShellProps {
   /** Locale of every string the shell renders. */
@@ -121,6 +129,8 @@ export interface AppShellProps {
   sidePanel?: ReactNode;
   /** Optional formula audit arrows displayed over the active worksheet. */
   auditArrows?: readonly AuditArrow[];
+  /** Optional SwissNews-style colored update badge in the header bar. */
+  updateBadge?: UpdateBadgeInfo;
 }
 
 /**
@@ -572,6 +582,16 @@ export function AppShell(props: AppShellProps): ReactElement {
             </button>
           </div>
           <div className="cf-action-group">
+            {props.updateBadge !== undefined ? (
+              <button
+                type="button"
+                className={`cf-update-pill cf-update-${props.updateBadge.tone}`}
+                onClick={props.updateBadge.onClick}
+                title={props.updateBadge.title}
+              >
+                {props.updateBadge.label}
+              </button>
+            ) : null}
             <button
               type="button"
               className={`cf-button cf-icon-only${findOpen ? ' cf-button-active' : ''}`}

@@ -67,6 +67,7 @@ import {
   type GridHandle,
   type PaletteCommand,
   type SolverDialogDraft,
+  type UpdateBadgeInfo,
 } from '@cellforge/grid-ui';
 
 import { appCopyFor } from './app-copy.js';
@@ -99,7 +100,7 @@ import {
 } from './io-worker-client.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import type { CellForgeBridge, CommandMessage, OpenedFile } from '../shared/ipc.cjs';
+import type { CellForgeBridge, CommandMessage, OpenedFile, UpdateStatus } from '../shared/ipc.cjs';
 
 /**
  * Version stamped on documents the application creates.
@@ -169,6 +170,10 @@ const DETACHED_BRIDGE: CellForgeBridge = {
   confirmDiscard: async () => 'cancel',
   setDocumentState: () => undefined,
   closeWindow: () => undefined,
+  getUpdateStatus: async () => ({ state: 'idle', currentVersion: APP_VERSION }),
+  checkUpdates: async () => ({ state: 'idle', currentVersion: APP_VERSION }),
+  installUpdate: async () => ({ ok: false }),
+  onUpdateStatus: () => () => undefined,
   onCommand: () => () => undefined,
   onOpenRequested: () => () => undefined,
 };
@@ -1380,11 +1385,15 @@ export function App(): ReactElement {
         case 'shortcuts':
           setShortcutsRequest((request) => request + 1);
           return;
+        case 'check-updates':
+          void bridge.checkUpdates(true);
+          return;
         default:
           return;
       }
     },
     [
+      bridge,
       checkAutosave,
       checkFind,
       checkModel,
@@ -1407,6 +1416,78 @@ export function App(): ReactElement {
 
   useEffect(() => bridge.onCommand(runCommand), [bridge, runCommand]);
   useEffect(() => bridge.onOpenRequested((path) => void openByPath(path)), [bridge, openByPath]);
+
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    state: 'idle',
+    currentVersion: APP_VERSION,
+  });
+  useEffect(() => {
+    let active = true;
+    void bridge
+      .getUpdateStatus()
+      .then((status) => {
+        if (active) setUpdateStatus(status);
+      })
+      .catch(() => undefined);
+    const unsub = bridge.onUpdateStatus((status) => {
+      if (active) setUpdateStatus(status);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [bridge]);
+
+  const updateBadge = useMemo<UpdateBadgeInfo>(() => {
+    const v = updateStatus.currentVersion;
+    if (updateStatus.state === 'available') {
+      return {
+        label: appCopy.updateAvailableLabel(updateStatus.latestVersion),
+        tone: 'available',
+        title: appCopy.updateAvailableTitle(updateStatus.latestVersion),
+        onClick: () => {
+          void bridge.installUpdate();
+        },
+      };
+    }
+    if (updateStatus.state === 'installing') {
+      return {
+        label: appCopy.updateInstallingLabel,
+        tone: 'busy',
+        title: appCopy.updateInstallingTitle(updateStatus.latestVersion),
+        onClick: () => undefined,
+      };
+    }
+    if (updateStatus.state === 'checking') {
+      return {
+        label: `v${v} ...`,
+        tone: 'neutral',
+        title: appCopy.updateCheckingTitle,
+        onClick: () => undefined,
+      };
+    }
+    if (updateStatus.state === 'up-to-date') {
+      return {
+        label: `v${v} ✓`,
+        tone: 'ok',
+        title: appCopy.updateUpToDateTitle(v),
+        onClick: () => {
+          void bridge.checkUpdates(true);
+        },
+      };
+    }
+    return {
+      label: `v${v}`,
+      tone: 'neutral',
+      title:
+        updateStatus.state === 'failed'
+          ? appCopy.updateFailedTitle(updateStatus.message)
+          : appCopy.updateIdleTitle(v),
+      onClick: () => {
+        void bridge.checkUpdates(true);
+      },
+    };
+  }, [appCopy, bridge, updateStatus]);
 
   const onGridReady = useCallback((handle: GridHandle) => {
     handleRef.current = handle;
@@ -1671,6 +1752,7 @@ export function App(): ReactElement {
         paletteRequest={paletteRequest}
         shortcutsRequest={shortcutsRequest}
         extraCommands={paletteExtraCommands}
+        updateBadge={updateBadge}
         onOpenHyperlink={openHyperlinkTarget}
         onValidationRejected={(reason) => setNotice(appCopy.validationRejectedNotice(reason))}
         onEditComment={(cellRef) => {

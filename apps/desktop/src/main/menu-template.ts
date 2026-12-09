@@ -33,6 +33,7 @@ export interface MenuCopy {
   importCsv: string;
   exportCsv: string;
   pageSetupPdf: string;
+  checkUpdates: string;
   closeWindow: string;
   quit: string;
   edit: string;
@@ -101,6 +102,7 @@ const FRENCH: MenuCopy = {
   importCsv: 'Importer un CSV…',
   exportCsv: 'Exporter en CSV…',
   pageSetupPdf: 'Mise en page et PDF…',
+  checkUpdates: 'Vérifier les mises à jour…',
   closeWindow: 'Fermer la fenêtre',
   quit: 'Quitter',
   edit: 'Édition',
@@ -169,6 +171,7 @@ const ENGLISH: MenuCopy = {
   importCsv: 'Import a CSV…',
   exportCsv: 'Export as CSV…',
   pageSetupPdf: 'Page setup & PDF…',
+  checkUpdates: 'Check for updates…',
   closeWindow: 'Close window',
   quit: 'Quit',
   edit: 'Edit',
@@ -316,6 +319,8 @@ export function applicationMenu(
         { label: copy.exportCsv, click: () => send({ command: 'export-csv' }) },
         { type: 'separator' },
         { label: copy.pageSetupPdf, accelerator: 'CmdOrCtrl+P', click: () => send({ command: 'page-setup-pdf' }) },
+        { type: 'separator' },
+        { label: copy.checkUpdates, accelerator: 'CmdOrCtrl+U', click: () => send({ command: 'check-updates' }) },
         { type: 'separator' },
         isMac ? { role: 'close', label: copy.closeWindow } : { role: 'quit', label: copy.quit },
       ],

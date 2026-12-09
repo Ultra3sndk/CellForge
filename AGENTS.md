@@ -54,8 +54,10 @@ pnpm --filter @cellforge/desktop smoke:model
 pnpm --filter @cellforge/desktop smoke:corpus
 pnpm --filter @cellforge/desktop smoke:packaged
 
-# Empaquetage et empreintes (sur l'OS cible)
-pnpm package:mac                               # macOS universal .dmg (idem package:win / package:linux)
+# Empaquetage, signature/notarisation macOS et publication GitHub
+pnpm package:mac                               # macOS universal .dmg non signé par défaut (idem package:win / package:linux)
+./scripts/distribute.sh                        # macOS : signature Developer ID + notarisation Apple + DMG + latest.json
+./scripts/publish.sh                           # push branche + latest.json + tag vX.Y.Z vers remote github (Ultra3sndk/CellForge)
 pnpm checksum:release                          # écrit apps/desktop/release/SHA256SUMS.txt
 
 # Contrôle documentaire du workspace
@@ -73,7 +75,7 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 - `packages/grid-ui/src/` : `AppShell.tsx`, `CellForgeGrid.tsx`, `univer-adapter.ts`, `ChartLayer.tsx`, `ChartDialog.tsx`, `PageSetupPdfDialog.tsx`, `AnalysisDialogs.tsx`, `SheetObjectsDialogs.tsx`, `DataDialogs.tsx`, `chart-{data,geometry,layout,svg}.ts*`, `clipboard.ts`, `search.ts`, `commands.ts`, `model-digest.ts`, `sizes.ts`, `i18n.ts`, `styles.css`.
 - `packages/engine/src/` : `ports.ts`, `worker-protocol.ts`, `worker-bridge.ts`, `null-engine.ts`, `cached-engine.ts`, `formula-engine.ts`, `formula/*`, `solver/*` (`goal-seek.ts`, `simplex.ts`, `nonlinear.ts`, `workbook-solver.ts`).
 - `tools/` : `corpus/` (matrice, fuzz, échelle, comparateur), `xlsx-verify/` (Python openpyxl), `libreoffice/` (`soffice` headless), `excel/` (PowerShell COM / AppleScript).
-- `scripts/` : `lint.mjs`, `checksum-release.mjs`.
+- `scripts/` : `lint.mjs`, `checksum-release.mjs`, `distribute.sh` (signature `@electron/osx-sign` par empreinte SHA-1 + notarisation/agrafage Apple + DMG + `latest.json`), `publish.sh` (publication GitHub).
 - `docs/` : les 5 documents obligatoires de `docs/` + `COMPATIBILITY.md`, `DISTRIBUTION.md`, `LICENSING.md`, `ROADMAP.md`, `SHORTCUTS.md`, `CAPACITES.html`, `CellForge-capacites.pdf`.
 
 ## Conventions
@@ -102,24 +104,24 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 - **Nouveau type d'objet OOXML** : types dans `packages/model/src/types.ts`, helpers dans `packages/model/src/`, lecture/écriture dans `packages/xlsx-io/src/` via `package-parts.ts`, mise à jour de `carried-fields.test.ts` et `coverage.test.ts`, plus script `tools/xlsx-verify/verify_*.py`.
 - **Exposition dans l'interface graphique** : brancher les dialogues React dans `packages/grid-ui/src/`, ajouter la commande dans `apps/desktop/src/shared/ipc.cts`, `menu-template.ts`, `App.tsx`, mettre à jour les dictionnaires `fr`/`en` et `docs/SHORTCUTS.md` (vérifié par `menu.test.ts`).
 - **Moteur de calcul** : implémenter `IEnginePort` (`packages/engine/src/ports.ts`) et le protocole `worker-protocol.ts` pour déporter le recalcul hors thread UI.
-- **Signature et auto-update** : activer hors Git via `CELLFORGE_CSC_NAME`, `CELLFORGE_UPDATE_URL` et `apps/desktop/src/main/auto-update.ts` uniquement une fois des certificats réels disponibles.
+- **Signature et auto-update** : signature et notarisation macOS assurées via `./scripts/distribute.sh` (`@electron/osx-sign` + `notarytool`/`stapler` + `apps/desktop/build/entitlements.mac.plist`, `electron-builder.config.mjs` conservant `forceCodeSigning: false` / `notarize: false` pour les builds locaux) ; auto-updater 1-clic style SwissNews dans `apps/desktop/src/main/auto-update.ts` (`latest.json`, SHA-256, `codesign`, `Identifier=com.cellforge.app`, `TeamIdentifier=27UVP5RX47`).
 
 ## Ne pas toucher
 
 - `fixtures/private/` : classeurs personnels hors Git (jamais lus en clair dans les logs ni commités).
 - Fichiers `.env*`, clés privées, certificats ou secrets (absents du dépôt, ne jamais en lire ni en introduire).
 - `AUDITS/` : archives historiques d'audit et journaux.
-- Pas de `git push` vers GitHub sans demande explicite (dépôt local `/Volumes/X/repos/cellforge.git`).
+- Pas de `git push` vers GitHub (`git@github.com:Ultra3sndk/CellForge.git`) sans demande explicite ou `./scripts/publish.sh` (le miroir local est `/Volumes/X/repos/cellforge.git`). Ne jamais committer `build/notary.env` ni aucune clé `.p8`.
 - Ne pas fermer Microsoft Excel globalement dans les scripts ou tests (fermer uniquement les documents ouverts par le test).
 
 ## État au 09/12/2026
 
-- **Version** : `0.1.0` (branche `master`, phases 2 à 5 + Paliers 1, 2 et 3 de parité Excel livrés).
+- **Version** : `1.0.0` (build `1`, branche `master`, phases 2 à 5 + Paliers 1, 2 et 3 de parité Excel + icône émeraude/or + auto-updater 1-clic style SwissNews + signature Developer ID & notarisation Apple livrés).
 - **Vérifications exécutées le 09/12/2026** :
   - `pnpm audit` : **0 vulnérabilité** (override transitif `glob@<=14.0.5` dans `pnpm-workspace.yaml`) ;
   - `pnpm lint` : OK (`cellforge lint ok`) ;
   - `pnpm typecheck` : OK (5 paquets + `tools/`, TypeScript `7.0.2` avec `noUnusedLocals` & `noUnusedParameters`) ;
-  - `pnpm test:coverage` : **127 fichiers / 1 416 tests réussis**, tous les seuils bloquants V8 passés (`@cellforge/model` 90,76 % lignes, `@cellforge/xlsx-io` 89,07 % lignes, `@cellforge/engine` 96,58 % / 93,66 % / 100 % / 89,25 % lignes, global **81,74 % lignes**) ; 21/21 classeurs privés, 80/80 graines de fuzzing, 16 suites `openpyxl` avec cas négatifs obligatoires, 7 suites LibreOffice, 7 suites DOM `jsdom` ;
-  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : `smoke`, `smoke:find`, `smoke:roundtrip`, `smoke:model` (**79 champs**), `smoke:recovery`, `smoke:corpus` (**21/21 classeurs réels**), et `smoke:packaged` (**5/5 réussis**).
-- **Packaging local** : `apps/desktop/release/CellForge-0.1.0-universal.dmg` (**215 Mo**, non signé, `SHA256SUMS.txt` à jour, `mac.mergeASARs: false`, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
+  - Vitest (`apps/desktop/test/` + `packages/`) : **98 fichiers / 1 229 tests réussis** (dont `auto-update.test.ts` 4/4, `copy.test.ts`, `menu.test.ts`, `package.test.ts`, `App.dom.test.tsx`) ; inventaire complet avec corpus & harnais : **128 fichiers / 1 420 tests** ;
+  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : **`smoke:packaged` 5/5 réussis** directement contre le binaire signé et notarisé `CellForge.app` v1.0.0 (`smoke`, `find`, `roundtrip`, `model` **79 champs**, `recovery`).
+- **Distribution macOS signée & notarisée (`./scripts/distribute.sh`)** : `apps/desktop/release/CellForge-1.0.0-universal.dmg` (**238 Mo**, x64 + arm64, `CellForge.app` et DMG acceptés par Gatekeeper `spctl -a -vvv` : `source=Notarized Developer ID`, `TeamIdentifier=27UVP5RX47`, `CFBundleShortVersionString=1.0.0`, `CFBundleVersion=1`, `latest.json` et `SHA256SUMS.txt` à jour, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
 - **Documentation** : `README.md`, `docs/*`, `docs/CAPACITES.html` + `docs/CellForge-capacites.pdf` à jour, `docs/apercu.png` en place, et `check_docs.py --strict` renvoie `[OK]` (0 erreur).

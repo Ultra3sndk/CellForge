@@ -87,6 +87,7 @@ describe('the shortcuts the documentation lists', () => {
       ['save', 'save', 'CmdOrCtrl+S'],
       ['saveAs', 'save-as', 'CmdOrCtrl+Shift+S'],
       ['pageSetupPdf', 'page-setup-pdf', 'CmdOrCtrl+P'],
+      ['checkUpdates', 'check-updates', 'CmdOrCtrl+U'],
       ['undo', 'undo', 'CmdOrCtrl+Z'],
       ['redo', 'redo', isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y'],
       ['pasteSpecial', 'paste-special', 'CmdOrCtrl+Shift+V'],
@@ -197,6 +198,7 @@ describe('the commands the menu sends', () => {
       expect([...commands].sort(), locale).toEqual(
         [
           'automation-scripts',
+          'check-updates',
           'command-palette',
           'conditional-format',
           'data-validation',

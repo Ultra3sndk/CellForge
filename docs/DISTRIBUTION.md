@@ -9,26 +9,30 @@ citées sont celles qui tournent ; les chiffres sont ceux qui ont été mesurés
 
 ```bash
 pnpm package:win      # NSIS + portable (x64) — hôte Windows requis
-pnpm package:mac      # image disque universelle (x64 + arm64) — hôte macOS
+pnpm package:mac      # image disque universelle (x64 + arm64, non signée par défaut) — hôte macOS
+./scripts/distribute.sh # macOS : signature Developer ID + notarisation Apple + DMG + latest.json
+./scripts/publish.sh  # pousse le code + latest.json + tag vX.Y.Z vers GitHub (Ultra3sndk/CellForge)
 pnpm package:linux    # AppImage + deb (x64) — hôte Linux requis
-pnpm checksum:release # SHA-256 des artefacts dans release/ (distribution privée)
+pnpm checksum:release # SHA-256 des artefacts dans release/
 ```
 
 Chaque plateforme se construit **sur sa propre plateforme** : `scripts/package.mjs`
 refuse un cross-build par défaut (override `CELLFORGE_FORCE_PACKAGE=1`). Les
-installeurs sont **non signés** (décision du 13 octobre 2026) ; Gatekeeper et
-SmartScreen avertissent. Les fichiers atterrissent dans `apps/desktop/release/`.
-Pour un canal de confiance sans certificat, `pnpm checksum:release` écrit
-`SHA256SUMS.txt` à côté des artefacts.
+builds locaux `pnpm package:*` restent non signés par défaut ; sous **macOS**,
+la distribution officielle `./scripts/distribute.sh` signe l'application et le
+DMG avec le certificat **Developer ID (`27UVP5RX47`) + Hardened Runtime**
+(`apps/desktop/build/entitlements.mac.plist`), les fait **notariser et agrafer
+par Apple** (`xcrun notarytool` + `xcrun stapler`), vérifie Gatekeeper (`spctl`)
+et produit `latest.json` ainsi que `apps/desktop/release/SHA256SUMS.txt`.
 
 | Plateforme | Cible | État |
 | --- | --- | --- |
-| macOS | `dmg`, universel | **Construit et vérifié** sur ce poste ; non signé |
+| macOS | `dmg`, universel | **Construit, signé Developer ID (`27UVP5RX47`), notarisé Apple et vérifié** (`spctl` + `smoke:packaged` 5/5) |
 | Windows | `nsis`, `portable` | Configuré, buildable sur Windows (`pnpm package:win`) ; non signé |
 | Linux | `AppImage`, `deb` | Configuré, buildable sur Linux (`pnpm package:linux`) ; non signé |
 
-Pour macOS, la construction a produit `CellForge-0.1.0-universal.dmg`
-(**230 Mo**, x64 + arm64). L'application **empaquetée** est lancée par un
+Pour macOS, la distribution v1.0.0 (build `1`) a produit `CellForge-1.0.0-universal.dmg`
+(**238 Mo**, x64 + arm64, notarisé et agrafé par Apple). L'application **empaquetée** est lancée par un
 contrôle dédié, `smoke:packaged` : les **cinq** vérifications de fumée sont
 rejouées contre le binaire livré, chacune lisant `CELLFORGE_SMOKE_APP` — elle
 démarre, cherche, écrit un classeur qu'elle relit, monte un document riche dans
@@ -177,38 +181,18 @@ privé n'est plus l'un des endroits où la suite est verte **par absence**, puis
 son premier fichier est arrivé ; celui-ci l'est encore, et c'est écrit ici pour
 que ce vert ne soit pas pris pour une preuve.
 
-**Les icônes — reportées** (décision du 13 octobre 2026). Une icône produit
-dédiée viendra plus tard. Si `apps/desktop/build/` porte déjà un `icon.png` /
-`icon.icns` de chantier, `electron-builder` peut en dériver l'`.ico` Windows et
-`scripts/package.mjs` peut vérifier qu'une icône déclarée est présente ; ce
-n'est pas une décision de marque. Pour déposer une icône plus tard :
-`build/icon.icns`, `build/icon.ico`, `build/icon.png`.
+**Icône produit et signature macOS — livrées en v1.0.0 (09/12/2026).**
+L'icône définitive émeraude & or (`apps/desktop/build/icon.icns` / `icon.png`) est embarquée dans le bundle et auditée par `scripts/package.mjs`. Sous macOS, `./scripts/distribute.sh` signe `CellForge.app` via `@electron/osx-sign` (empreinte SHA-1 Developer ID `27UVP5RX47` + Hardened Runtime `entitlements.mac.plist`), notarise et agrafe le `.app` puis le `.dmg` auprès d'Apple (`xcrun notarytool` + `xcrun stapler`), et valide Gatekeeper (`spctl -a -vvv` : `accepted`, `source=Notarized Developer ID`).
 
-**La signature — reportée** (décision du 13 octobre 2026). macOS demande un
-compte Apple Developer et une notarisation, Windows un certificat Authenticode.
-Pour l'instant : pas de signature ; les installeurs se construisent et
-fonctionnent, mais Gatekeeper et SmartScreen avertissent au premier lancement.
-La configuration n'invente aucune identité, et c'est un report écrit plutôt
-qu'un oubli.
+### Modèle de menace et auto-updater 1-clic (style SwissNews)
 
-### Modèle de menace — distribution privée
+CellForge `v1.0.0` intègre un mécanisme de mise à jour 1-clic dans `apps/desktop/src/main/auto-update.ts` (vérification automatique toutes les 6 h sur le manifeste public HTTPS `latest.json` de `Ultra3sndk/CellForge`, pastille interactive dans l'en-tête et commande `Cmd/Ctrl+U`) :
 
-CellForge est prévu pour un cercle de confiance (poste local, partage interne).
-Dans ce modèle :
-
-| Risque | Traitement actuel |
+| Risque | Traitement en v1.0.0 |
 | --- | --- |
-| Usurpation de l'installeur | Hors périmètre : le destinataire obtient le binaire par un canal déjà de confiance (copie directe, partage authentifié). Aucune signature cryptographique n'est produite. |
-| Gatekeeper / SmartScreen | Avertissement attendu au premier lancement ; documenté, pas contourné. |
-| Mises à jour silencieuses | Absentes. Les correctifs se déploient en redistribuant une nouvelle version versionnée, avec vérification manuelle (checksum) si le canal l'exige. |
-
-La configuration `electron-builder` est **préparée et désactivée** :
-
-- `forceCodeSigning: false`, `mac.identity: null`, `mac.notarize: false` — aucun certificat n'est inventé dans le dépôt.
-- `publish: null` — aucun flux de mise à jour.
-- Activation future **hors git** : `CELLFORGE_CSC_NAME` (identité de signature), variables Authenticode / notaire Apple fournies par l'environnement, `CELLFORGE_UPDATE_URL` (feed generic), dépendance `electron-updater`, et `CELLFORGE_AUTO_UPDATE=1` pour armier le module `auto-update.ts` (aujourd'hui un no-op explicite).
-
-Tant que les binaires restent non signés, activer l'auto-update serait dangereux : un feed non authentifié pourrait pousser un binaire de remplacement. La préparation existe pour ne pas avoir à redécouvrir les points d'extension ; elle ne doit pas être armée sans signature.
+| Usurpation du binaire macOS | Le manifeste `latest.json` doit provenir d'une URL `https://` valide ; le DMG téléchargé est contrôlé par **SHA-256**, puis le `.app` monté est vérifié par `codesign --verify --deep --strict` avec exigence stricte `Identifier=com.cellforge.app` et `TeamIdentifier=27UVP5RX47` avant remplacement. |
+| Gatekeeper macOS | **Aucun avertissement** : `CellForge.app` et `CellForge-1.0.0-universal.dmg` sont signés Developer ID et notarisés/agrafés par Apple. |
+| Plateformes sans certificat (Windows / Linux) | Aucun remplacement automatique : le dialogue ouvre la page de téléchargement GitHub Releases. `electron-builder.config.mjs` conserve `forceCodeSigning: false` et `notarize: false` pour les builds locaux. |
 
 **La CI — abandonnée pour l'instant ; tout reste local** (décision du
 13 octobre 2026). Pas de dépôt GitHub ni de CI distante : `.github/workflows/ci.yml`

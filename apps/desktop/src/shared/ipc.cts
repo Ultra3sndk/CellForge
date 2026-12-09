@@ -32,9 +32,29 @@ export const IPC = {
   confirmDiscard: 'cellforge:confirm-discard',
   closeWindow: 'cellforge:close-window',
   setDocumentState: 'cellforge:set-document-state',
+  getUpdateStatus: 'cellforge:get-update-status',
+  checkUpdates: 'cellforge:check-updates',
+  installUpdate: 'cellforge:install-update',
+  updateStatus: 'cellforge:update-status',
   command: 'cellforge:command',
   openRequest: 'cellforge:open-request',
 } as const;
+
+/** Status of the SwissNews-style remote update check. */
+export type UpdateStatus =
+  | { state: 'idle'; currentVersion: string }
+  | { state: 'checking'; currentVersion: string }
+  | { state: 'up-to-date'; currentVersion: string }
+  | {
+      state: 'available';
+      currentVersion: string;
+      latestVersion: string;
+      build?: number;
+      url?: string;
+      sha256?: string;
+    }
+  | { state: 'installing'; currentVersion: string; latestVersion: string }
+  | { state: 'failed'; currentVersion: string; message: string };
 
 /** A workbook read from disk. */
 export interface OpenedFile {
@@ -152,6 +172,7 @@ export type MenuCommand =
   | 'unfreeze-panes'
   | 'command-palette'
   | 'shortcuts'
+  | 'check-updates'
   | 'close-requested'
   /**
    * Exercises the whole file path — build a document, save it, read it back —
@@ -246,6 +267,14 @@ export interface CellForgeBridge {
   setDocumentState(state: DocumentState): void;
   /** Closes the window after the renderer has handled a close request. */
   closeWindow(): void;
+  /** Returns the current update status held by the main process. */
+  getUpdateStatus(): Promise<UpdateStatus>;
+  /** Checks the remote update manifest on demand. */
+  checkUpdates(interactive?: boolean): Promise<UpdateStatus>;
+  /** Prompts and installs an available update (1-click on macOS). */
+  installUpdate(): Promise<{ ok: boolean; message?: string }>;
+  /** Subscribes to update status changes pushed by the main process. */
+  onUpdateStatus(listener: (status: UpdateStatus) => void): () => void;
   /** Subscribes to menu commands; returns an unsubscribe function. */
   onCommand(listener: (message: CommandMessage) => void): () => void;
   /**

@@ -99,6 +99,10 @@ function createMockBridge(overrides: Partial<CellForgeBridge> = {}): {
     confirmDiscard: vi.fn(async (): Promise<DiscardChoice> => 'cancel'),
     setDocumentState: vi.fn(),
     closeWindow: vi.fn(),
+    getUpdateStatus: vi.fn(async () => ({ state: 'idle' as const, currentVersion: '1.0.0' })),
+    checkUpdates: vi.fn(async () => ({ state: 'up-to-date' as const, currentVersion: '1.0.0' })),
+    installUpdate: vi.fn(async () => ({ ok: false })),
+    onUpdateStatus: vi.fn(() => () => undefined),
     onCommand: vi.fn((listener: (message: CommandMessage) => void) => {
       commandListener = listener;
       return () => {

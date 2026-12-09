@@ -30,9 +30,13 @@ const codeSignIdentity = process.env.CELLFORGE_CSC_NAME ?? null;
 /** Set when a signed update feed exists; left null so electron-builder never publishes. */
 const updatePublishUrl = process.env.CELLFORGE_UPDATE_URL ?? null;
 
+/** Monotonic macOS CFBundleVersion build number stamped during distribution. */
+const buildNumber = process.env.CELLFORGE_BUILD_NUMBER ?? '1';
+
 export default {
   appId: 'com.cellforge.app',
   productName: 'CellForge',
+  buildVersion: buildNumber,
   copyright: `Copyright © ${new Date().getFullYear()} CellForge`,
   directories: {
     output: 'release',
@@ -72,6 +76,8 @@ export default {
     // `null` forces an unsigned app; a future Apple identity goes through CELLFORGE_CSC_NAME.
     identity: codeSignIdentity,
     hardenedRuntime: codeSignIdentity !== null,
+    entitlements: codeSignIdentity !== null ? 'build/entitlements.mac.plist' : undefined,
+    entitlementsInherit: codeSignIdentity !== null ? 'build/entitlements.mac.plist' : undefined,
     gatekeeperAssess: false,
     // Notarisation stays off until an Apple identity and app-specific password exist outside git.
     notarize: false,

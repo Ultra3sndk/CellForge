@@ -56,6 +56,26 @@ export interface DialogCopy {
   discardMessage: (name: string) => string;
   /** What happens if the changes are not saved. */
   discardDetail: string;
+  /** Message when no newer update is available. */
+  updateUpToDateMessage: (version: string) => string;
+  /** Detail when the application is already up to date. */
+  updateUpToDateDetail: string;
+  /** Message when checking for updates fails. */
+  updateFailedMessage: string;
+  /** Message when a newer version is available. */
+  updateAvailableMessage: (latest: string) => string;
+  /** Detail showing installed version and prompting for automatic install. */
+  updateAvailableDetail: (current: string) => string;
+  /** Button to download, verify, replace and relaunch on macOS. */
+  updateInstallAndRelaunch: string;
+  /** Button to open the DMG download URL in the browser. */
+  updateDownloadDmg: string;
+  /** Button to postpone an available update. */
+  updateLater: string;
+  /** Error message when automatic installation fails. */
+  updateInstallFailedMessage: string;
+  /** Generic close button label. */
+  close: string;
 }
 
 const FRENCH: DialogCopy = {
@@ -81,6 +101,17 @@ const FRENCH: DialogCopy = {
   cancel: 'Annuler',
   discardMessage: (name) => `Enregistrer les modifications de « ${name} » ?`,
   discardDetail: 'Vos modifications seront perdues si vous ne les enregistrez pas.',
+  updateUpToDateMessage: (version) => `CellForge ${version} est à jour.`,
+  updateUpToDateDetail: 'Vous utilisez déjà la dernière version publiée.',
+  updateFailedMessage: 'Impossible de vérifier les mises à jour.',
+  updateAvailableMessage: (latest) => `CellForge ${latest} est disponible`,
+  updateAvailableDetail: (current) =>
+    `Version installée : ${current}. Voulez-vous installer la mise à jour automatiquement ?`,
+  updateInstallAndRelaunch: 'Installer et relancer',
+  updateDownloadDmg: 'Télécharger le DMG',
+  updateLater: 'Plus tard',
+  updateInstallFailedMessage: 'Installation automatique impossible',
+  close: 'Fermer',
 };
 
 const ENGLISH: DialogCopy = {
@@ -106,6 +137,17 @@ const ENGLISH: DialogCopy = {
   cancel: 'Cancel',
   discardMessage: (name) => `Save the changes to “${name}”?`,
   discardDetail: 'Your changes will be lost if you do not save them.',
+  updateUpToDateMessage: (version) => `CellForge ${version} is up to date.`,
+  updateUpToDateDetail: 'You are already running the latest published version.',
+  updateFailedMessage: 'Could not check for updates.',
+  updateAvailableMessage: (latest) => `CellForge ${latest} is available`,
+  updateAvailableDetail: (current) =>
+    `Installed version: ${current}. Do you want to install the update automatically?`,
+  updateInstallAndRelaunch: 'Install and relaunch',
+  updateDownloadDmg: 'Download DMG',
+  updateLater: 'Later',
+  updateInstallFailedMessage: 'Automatic installation failed',
+  close: 'Close',
 };
 
 const DICTIONARIES: Record<MenuLocale, DialogCopy> = { fr: FRENCH, en: ENGLISH };

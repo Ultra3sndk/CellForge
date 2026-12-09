@@ -227,9 +227,9 @@ Tous les fichiers persistés par Electron vivent sous `app.getPath('userData')` 
 ## 6. Contrat IPC et protocole du moteur
 
 - **Pont preload `window.cellforge`** (`apps/desktop/src/shared/ipc.cts`) : 21 canaux nommés `cellforge:*` :
-  - Appels `invoke` (renderer → main) : `open-file`, `open-path`, `save-file`, `import-csv`, `export-csv`, `export-pdf`, `print-page`, `pick-image`, `pick-data-file`, `read-data-file`, `pick-workbook-bytes`, `fetch-query-url`, `recent-files`, `autosave`, `recover-document`, `discard-recovery`, `confirm-discard`.
+  - Appels `invoke` (renderer → main) : `open-file`, `open-path`, `save-file`, `import-csv`, `export-csv`, `export-pdf`, `print-page`, `pick-image`, `pick-data-file`, `read-data-file`, `pick-workbook-bytes`, `fetch-query-url`, `recent-files`, `autosave`, `recover-document`, `discard-recovery`, `confirm-discard`, `update-get-state`, `update-check`, `update-install`.
   - Notifications `send` (renderer → main) : `set-document-state`, `close-window`.
-  - Événements poussés (main → renderer) : `command` (`MenuCommand`, 41 commandes utilisateur), `open-request` (chemin `.xlsx`/`.xlsm` transmis par l'OS ou une seconde instance).
+  - Événements poussés (main → renderer) : `command` (`MenuCommand`, 42 commandes utilisateur dont `check-updates` `Cmd/Ctrl+U`), `open-request` (chemin `.xlsx`/`.xlsm` transmis par l'OS ou une seconde instance), `update-state` (état en direct de l'auto-updater).
 - **Protocole worker moteur** (`packages/engine/src/worker-protocol.ts`) : messages structurés `EngineRequest` (`load`, `recalc`, `evaluate`, `dispose`) et `EngineResponse` (`loaded`, `recalculated`, `evaluated`, `failed`), types de sortie autorisés `ENGINE_OUTPUT_TYPES = ['n', 's', 'b', 'e']`.
 
 ## 7. Règles de validation, versionnage et sécurité
@@ -252,7 +252,7 @@ Tous les fichiers persistés par Electron vivent sous `app.getPath('userData')` 
 
 ### Versionnage et compatibilité ascendante
 
-- **Format applicatif** : version `0.1.0` (`package.json`), injectée à la construction dans `__CELLFORGE_VERSION__`.
+- **Format applicatif** : version `1.0.0` (build `1`, `package.json`), injectée à la construction dans `__CELLFORGE_VERSION__`.
 - **Schémas internes OOXML** : estampille `urn:cellforge:stamp:1`, requêtes `urn:cellforge:queries:1` (`version="1"`) et scripts `urn:cellforge:scripts:1` (`version="1"`). Une partie portant un espace de noms ou une version inconnue (ou une définition invalide) n'est pas interprétée et reste conservée telle quelle dans `preservedParts`.
 - **Fichiers locaux** : un fichier `preferences.json` absent ou illisible revient aux valeurs par défaut sans bloquer le démarrage ; un `recovery.json` mal formé ou pointant hors dossier est ignoré.
 

@@ -5,7 +5,7 @@
  * to know that the grid is currently rendered by Univer.
  */
 
-export { AppShell, type AppShellProps, type ForgeThemeMode } from './AppShell.js';
+export { AppShell, type AppShellProps, type ForgeThemeMode, type UpdateBadgeInfo } from './AppShell.js';
 export {
   CommandPalette,
   ShortcutsDialog,

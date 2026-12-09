@@ -26,6 +26,7 @@ import {
   type SaveFileRequest,
   type SaveFileResult,
   type SaveTextRequest,
+  type UpdateStatus,
 } from '../shared/ipc.cjs';
 
 /**
@@ -63,6 +64,12 @@ const bridge: CellForgeBridge = {
   confirmDiscard: (name) => ipcRenderer.invoke(IPC.confirmDiscard, name) as Promise<DiscardChoice>,
   setDocumentState: (state: DocumentState) => ipcRenderer.send(IPC.setDocumentState, state),
   closeWindow: () => ipcRenderer.send(IPC.closeWindow),
+  getUpdateStatus: () => ipcRenderer.invoke(IPC.getUpdateStatus) as Promise<UpdateStatus>,
+  checkUpdates: (interactive?: boolean) =>
+    ipcRenderer.invoke(IPC.checkUpdates, interactive === true) as Promise<UpdateStatus>,
+  installUpdate: () =>
+    ipcRenderer.invoke(IPC.installUpdate) as Promise<{ ok: boolean; message?: string }>,
+  onUpdateStatus: (listener) => subscribe<UpdateStatus>(IPC.updateStatus, listener),
   onCommand: (listener) => subscribe<CommandMessage>(IPC.command, listener),
   onOpenRequested: (listener) => subscribe<string>(IPC.openRequest, listener),
 };

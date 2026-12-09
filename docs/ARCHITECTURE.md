@@ -274,13 +274,13 @@ se bloque pas sur un gros fichier.
 - **Exposition UI des modules prêts** : brancher les dialogues React dans `packages/grid-ui/src/` et les commandes de menu dans `apps/desktop/src/main/menu-template.ts` et `apps/desktop/src/shared/ipc.cts` (en mettant à jour les dictionnaires `fr`/`en` et `docs/SHORTCUTS.md`).
 - **Moteur de calcul alternatif ou déporté en worker** : implémenter `IEnginePort` (`packages/engine/src/ports.ts`) et relier le protocole de messages `worker-protocol.ts` (piste `FormulaEngine` ou moteur headless externe).
 - **Nouvelle langue d'interface** : ajouter un dictionnaire typé dans `packages/grid-ui/src/i18n.ts`, `apps/desktop/src/renderer/app-copy.ts`, `apps/desktop/src/main/menu-template.ts` et `apps/desktop/src/main/dialog-copy.ts`.
-- **Signature et mise à jour automatique** : points d'ancrage prêts et désactivés dans `apps/desktop/electron-builder.config.mjs` et `apps/desktop/src/main/auto-update.ts` (voir [`DISTRIBUTION.md`](DISTRIBUTION.md)).
+- **Signature, notarisation et auto-update** : livrés en `v1.0.0` — signature/notarisation macOS via `./scripts/distribute.sh` (`@electron/osx-sign` + `notarytool` + `stapler` + `apps/desktop/build/entitlements.mac.plist`) et auto-updater 1-clic style SwissNews dans `apps/desktop/src/main/auto-update.ts` (`latest.json`, SHA-256, `codesign`, `TeamIdentifier=27UVP5RX47` ; voir [`DISTRIBUTION.md`](DISTRIBUTION.md)).
 
 ## Schéma d'ensemble (Mermaid)
 
 ```mermaid
 flowchart LR
-  subgraph Desktop["@cellforge/desktop (Electron 44)"]
+  subgraph Desktop["@cellforge/desktop (Electron 45)"]
     MAIN["main (ESM) - fenetre, menus, dialogues, writeFileAtomic, recovery"] <-->|IPC window.cellforge| PRE["preload (CJS, sandboxe)"]
     PRE <--> REN["renderer (sandboxe) - React + Univer"]
   end

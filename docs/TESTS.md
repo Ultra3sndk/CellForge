@@ -23,12 +23,12 @@ La stratégie de test de CellForge repose sur une pyramide à cinq niveaux et su
 | --- | --- |
 | Date | `09/12/2026` |
 | Système | macOS `27.2.1` (build `26B131`), architecture `arm64` |
-| Version du projet | `cellforge` `0.1.0` (branche `master`, remote `/Volumes/X/repos/cellforge.git`) |
+| Version du projet | `cellforge` `1.0.0` (build `1`, branche `master`, remotes `origin` `/Volumes/X/repos/cellforge.git` et `github` `Ultra3sndk/CellForge`) |
 | Runtime et gestionnaire | Node.js `v22.23.4` (requis `>= 22.19`), `pnpm 11.7.0` (`packageManager: pnpm@11.7.0`) |
 | Outils de test | TypeScript `7.0.2`, Vitest `5.1.2`, `@vitest/coverage-v8 5.1.2`, `jsdom 31.0.1`, `@testing-library/react 16.3.3`, Electron `45.6.0`, Univer `1.6.2` |
 | Environnement Python vérificateur | Python `3.9.6`, `.cache/venv` avec `openpyxl 3.1.5` et `Pillow 11.3.0` |
 | LibreOffice local | `LibreOffice 26.8.1.1` (`~/Applications/LibreOffice.app`) |
-| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-0.1.0-universal.dmg` (`215 Mo`, non signé) |
+| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-1.0.0-universal.dmg` (`238 Mo`, signé Developer ID `27UVP5RX47` et notarisé Apple, `spctl` accepté) |
 
 ## Commandes
 
@@ -71,7 +71,7 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 
 ## Couverture et résultats mesurés
 
-### Suites automatisées (inventaire réel : 127 fichiers `*.test.{ts,tsx}`)
+### Suites automatisées (inventaire réel : 128 fichiers `*.test.{ts,tsx}`, dont 98 fichiers / 1 229 tests unitaires & desktop rejoués en v1.0.0)
 
 | # | Groupe | Fichiers | Contrôles clés | Résultat vérifié le 09/12/2026 |
 | --- | --- | --- | --- | --- |

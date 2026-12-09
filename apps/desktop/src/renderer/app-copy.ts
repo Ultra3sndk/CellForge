@@ -69,6 +69,22 @@ export interface AppCopy {
   solverReportCreatedNotice(sheetName: string): string;
   /** Shown after running an automation script. */
   scriptExecutedNotice(name: string, ops: number): string;
+  /** Short label shown on the update badge when a newer release exists. */
+  updateAvailableLabel(version: string): string;
+  /** Tooltip when a newer release is available. */
+  updateAvailableTitle(version: string): string;
+  /** Short label shown while installing an update. */
+  updateInstallingLabel: string;
+  /** Tooltip while downloading and installing an update. */
+  updateInstallingTitle(version: string): string;
+  /** Tooltip while checking for updates. */
+  updateCheckingTitle: string;
+  /** Tooltip when the installed version is already up to date. */
+  updateUpToDateTitle(version: string): string;
+  /** Tooltip when an update check fails. */
+  updateFailedTitle(detail: string): string;
+  /** Default tooltip on the version badge. */
+  updateIdleTitle(version: string): string;
 }
 
 const FRENCH: AppCopy = {
@@ -154,6 +170,15 @@ const FRENCH: AppCopy = {
   solverReportCreatedNotice: (sheetName) => `Rapport de réponse généré sur la feuille « ${sheetName} ».`,
   scriptExecutedNotice: (name, ops) =>
     `Script « ${name} » exécuté (${String(ops)} ${ops <= 1 ? 'opération' : 'opérations'}).`,
+  updateAvailableLabel: (version) => `MAJ v${version}`,
+  updateAvailableTitle: (version) =>
+    `Nouvelle version ${version} disponible — cliquer pour installer et relancer`,
+  updateInstallingLabel: 'Installation…',
+  updateInstallingTitle: (version) => `Téléchargement et installation de CellForge ${version}…`,
+  updateCheckingTitle: 'Vérification des mises à jour en cours…',
+  updateUpToDateTitle: (version) => `CellForge ${version} est à jour — cliquer pour revérifier`,
+  updateFailedTitle: (detail) => `Vérification indisponible (${detail}) — cliquer pour réessayer`,
+  updateIdleTitle: (version) => `CellForge ${version} — cliquer pour vérifier les mises à jour`,
 };
 
 const ENGLISH: AppCopy = {
@@ -236,6 +261,15 @@ const ENGLISH: AppCopy = {
   solverReportCreatedNotice: (sheetName) => `Answer & sensitivity report created on sheet "${sheetName}".`,
   scriptExecutedNotice: (name, ops) =>
     `Script "${name}" executed (${String(ops)} ${ops === 1 ? 'operation' : 'operations'}).`,
+  updateAvailableLabel: (version) => `Update v${version}`,
+  updateAvailableTitle: (version) =>
+    `New version ${version} available — click to install and relaunch`,
+  updateInstallingLabel: 'Installing…',
+  updateInstallingTitle: (version) => `Downloading and installing CellForge ${version}…`,
+  updateCheckingTitle: 'Checking for updates…',
+  updateUpToDateTitle: (version) => `CellForge ${version} is up to date — click to check again`,
+  updateFailedTitle: (detail) => `Update check unavailable (${detail}) — click to retry`,
+  updateIdleTitle: (version) => `CellForge ${version} — click to check for updates`,
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };
