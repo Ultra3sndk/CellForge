@@ -30,6 +30,8 @@ import { applyCommentsArchive, workbookHasComments } from './comments.js';
 import { applyDrawingsArchive, workbookHasDrawings } from './drawings.js';
 import { applySheetRulesArchive, workbookHasSheetRules } from './rules.js';
 import { applySparklinesArchive, workbookHasSparklines } from './sparklines.js';
+import { applyRichTextArchive, workbookHasRichText } from './rich-text.js';
+import { applyScriptsArchive, workbookHasScripts } from './scripts.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import { toFileFormula } from './formula-names.js';
@@ -190,6 +192,8 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (workbookHasQueries(model)) archiveChanged = applyQueriesArchive(archive, model, report) || archiveChanged;
   if (workbookHasSheetRules(model)) archiveChanged = applySheetRulesArchive(archive, model) || archiveChanged;
   if (workbookHasSparklines(model)) archiveChanged = applySparklinesArchive(archive, model) || archiveChanged;
+  if (workbookHasRichText(model)) archiveChanged = applyRichTextArchive(archive, model) || archiveChanged;
+  if (workbookHasScripts(model)) archiveChanged = applyScriptsArchive(archive, model) || archiveChanged;
   return archiveChanged ? zipSync(archive, { level: 6 }) : written;
 }
 

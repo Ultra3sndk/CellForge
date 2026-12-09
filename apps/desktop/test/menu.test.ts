@@ -98,9 +98,12 @@ describe('the shortcuts the documentation lists', () => {
       ['insertComment', 'insert-comment', 'CmdOrCtrl+Shift+M'],
       ['insertHyperlink', 'insert-hyperlink', 'CmdOrCtrl+K'],
       ['sortFilter', 'sort-filter', 'CmdOrCtrl+Shift+F'],
+      ['flashFill', 'flash-fill', 'CmdOrCtrl+E'],
       ['nameManager', 'name-manager', 'CmdOrCtrl+F3'],
       ['goalSeek', 'goal-seek', 'CmdOrCtrl+Shift+K'],
       ['solver', 'solver', 'CmdOrCtrl+Shift+L'],
+      ['formulaAudit', 'formula-audit', 'CmdOrCtrl+Shift+A'],
+      ['toggleFormulas', 'toggle-formulas', 'CmdOrCtrl+`'],
       ['commandPalette', 'command-palette', 'CmdOrCtrl+Shift+P'],
       ['shortcuts', 'shortcuts', 'CmdOrCtrl+/'],
     ];
@@ -193,11 +196,15 @@ describe('the commands the menu sends', () => {
 
       expect([...commands].sort(), locale).toEqual(
         [
+          'automation-scripts',
           'command-palette',
           'conditional-format',
           'data-validation',
+          'edit-rich-text',
           'export-csv',
           'find',
+          'flash-fill',
+          'formula-audit',
           'freeze-first-col',
           'freeze-panes',
           'freeze-top-row',
@@ -227,6 +234,7 @@ describe('the commands the menu sends', () => {
           'solver',
           'sort-filter',
           'text-to-columns',
+          'toggle-formulas',
           'undo',
           'unfreeze-panes',
         ].sort(),

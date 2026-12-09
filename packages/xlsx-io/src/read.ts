@@ -32,6 +32,8 @@ import { extractComments } from './comments.js';
 import { extractDrawings } from './drawings.js';
 import { extractSheetRules } from './rules.js';
 import { extractSparklines } from './sparklines.js';
+import { extractRichText } from './rich-text.js';
+import { extractScripts } from './scripts.js';
 import {
   inventoryArchive,
   inventoryWorkbook,
@@ -163,6 +165,11 @@ export async function readWorkbook(
   extractDrawings(model);
   extractSheetRules(model);
   extractSparklines(model);
+  extractScripts(model);
+  const richTextResult = extractRichText(unzipped, model);
+  if (unzipped !== undefined) {
+    findings.richText = richTextResult.hasUnmodeledRichText;
+  }
   if (findings.fontAttributes) {
     reportDegradation(report, 'fontAttributes');
   }

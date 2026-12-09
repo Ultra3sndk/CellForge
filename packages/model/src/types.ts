@@ -62,6 +62,19 @@ export interface HyperlinkModel {
   tooltip?: string;
 }
 
+/** One styled text segment inside a rich-text cell (`<si><r><rPr>...<t>...</r></si>`). */
+export interface RichTextRunModel {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  /** RGB or ARGB hex colour (e.g. `D14343` or `FFD14343`). */
+  color?: string;
+  fontName?: string;
+  fontSize?: number;
+}
+
 /**
  * One cell.
  *
@@ -89,6 +102,8 @@ export interface CellModel {
   /** Cached display text as Excel last wrote it. */
   w?: string;
   l?: HyperlinkModel;
+  /** Optional intra-cell rich text runs; `v` stays the concatenated plain text. */
+  richText?: RichTextRunModel[];
 }
 
 /**
@@ -1071,7 +1086,7 @@ export interface QuerySourceModel {
   /** A path or `file:///` URL for `file`, an `http(s)://` URL for `web`. */
   location: string;
   /** How the text is parsed. */
-  format: 'csv' | 'json';
+  format: 'csv' | 'json' | 'html';
   /** CSV delimiter; detected from the text when omitted. */
   delimiter?: string;
   /**
@@ -1114,7 +1129,22 @@ export type QueryStepModel =
   | { kind: 'keepRows'; count: number }
   | { kind: 'skipRows'; count: number }
   | { kind: 'changeType'; column: string; to: 'number' | 'text' | 'boolean' }
-  | { kind: 'removeDuplicates'; columns?: string[] };
+  | { kind: 'removeDuplicates'; columns?: string[] }
+  | { kind: 'addColumn'; name: string; expression: string }
+  | {
+      kind: 'groupBy';
+      groupColumns: string[];
+      aggregations: Array<{ column: string; op: 'sum' | 'count' | 'avg' | 'min' | 'max'; as: string }>;
+    }
+  | {
+      kind: 'mergeQuery';
+      otherQuery: string;
+      leftKey: string;
+      rightKey: string;
+      joinKind: 'left' | 'inner';
+      selectColumns?: string[];
+    }
+  | { kind: 'appendQuery'; otherQuery: string };
 
 /** Where a query's result is written. */
 export interface QueryLoadModel {
@@ -1284,6 +1314,17 @@ export interface WorkbookModel {
    * (their order is what the formulas refer to, so they are never split).
    */
   externalLinks?: ExternalLinkModel[];
-  /** Saved imports (CSV, JSON, web) with their transform steps; see {@link QueryModel}. */
+  /** Saved imports (CSV, JSON, HTML, web) with their transform steps; see {@link QueryModel}. */
   queries?: QueryModel[];
+  /** Sandboxed CellForge automation scripts persisted safely in `customXml` (zero VBA). */
+  scripts?: AutomationScriptModel[];
+}
+
+/** One sandboxed JavaScript automation script attached to a workbook. */
+export interface AutomationScriptModel {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  updatedAt?: string;
 }

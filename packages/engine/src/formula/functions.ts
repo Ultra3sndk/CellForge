@@ -11,6 +11,7 @@
  * tells `SORT(a, , -1)` from `SORT(a, 1, -1)`.
  */
 
+import { registerExtraFunctions } from './functions-extra.js';
 import {
   MAX_ARRAY_CELLS,
   arrayOf,
@@ -60,6 +61,10 @@ const registry = new Map<string, SheetFunction>();
  */
 export function getFunction(name: string): SheetFunction | undefined {
   return registry.get(name);
+}
+
+export function registerFunction(name: string, implementation: SheetFunction): void {
+  registry.set(name, implementation);
 }
 
 function register(name: string, implementation: SheetFunction): void {
@@ -999,3 +1004,5 @@ register('MAKEARRAY', ([rowsArg, colsArg, lambdaArg], context) => {
   }
   return arrayOf(out);
 });
+
+registerExtraFunctions(register);

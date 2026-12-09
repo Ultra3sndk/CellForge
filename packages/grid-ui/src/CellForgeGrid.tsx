@@ -29,6 +29,7 @@ import {
 } from '@cellforge/model';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
+import { AuditLayer, type AuditArrow } from './AuditLayer.js';
 import { chartDataRangeA1, parseChartRange } from './chart-data.js';
 import { ChartDialog, type ChartDialogDraft } from './ChartDialog.js';
 import { ChartLayer } from './ChartLayer.js';
@@ -128,6 +129,8 @@ export interface CellForgeGridProps {
   onEditComment?(cellRef: string): void;
   /** Called when the user double-clicks an image or shape on the grid. */
   onEditDrawing?(): void;
+  /** Optional formula audit arrows rendered over the active worksheet. */
+  auditArrows?: readonly AuditArrow[];
 }
 
 /** Number of cells above which the status bar stops aggregating. */
@@ -817,6 +820,10 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
               const currentSheet = latest.sheets.find((entry) => entry.id === sheet.id) ?? sheet;
               setDialog({ mode: 'edit', chart, range: chartDataRangeA1(latest, currentSheet, chart) });
             }}
+          />
+          <AuditLayer
+            sheet={sheet}
+            {...(props.auditArrows === undefined ? {} : { arrows: props.auditArrows })}
           />
         </>
       ) : null}

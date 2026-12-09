@@ -34,6 +34,8 @@ import {
   clonePageSetup,
   clonePivot,
   cloneQuery,
+  cloneRichTextRuns,
+  cloneScript,
   cloneSparkline,
   cloneStyle,
   createStyleTable,
@@ -1085,6 +1087,8 @@ export function fromUniverWorkbook(
       : { externalLinks: previous.externalLinks.map((link) => cloneExternalLink(link)) }),
     // Saved imports are definitions the grid knows nothing about.
     ...(previous?.queries === undefined ? {} : { queries: previous.queries.map((query) => cloneQuery(query)) }),
+    // Automation scripts are workbook-level definitions.
+    ...(previous?.scripts === undefined ? {} : { scripts: previous.scripts.map((script) => cloneScript(script)) }),
   };
 }
 
@@ -1348,10 +1352,16 @@ function cellFromUniver(
   if (previous !== undefined && previous.v === value && previous.f === formula) {
     // The grid only reports what it changed; everything else keeps its record.
     if (style === previous.s && (previous.z === undefined || keepCellFormat)) {
-      return previous.l === undefined ? previous : { ...previous, l: { ...previous.l } };
+      if (previous.l === undefined && previous.richText === undefined) return previous;
+      return {
+        ...previous,
+        ...(previous.l === undefined ? {} : { l: { ...previous.l } }),
+        ...(previous.richText === undefined ? {} : { richText: cloneRichTextRuns(previous.richText) }),
+      };
     }
     const copy: CellModel = { ...previous };
     if (previous.l !== undefined) copy.l = { ...previous.l };
+    if (previous.richText !== undefined) copy.richText = cloneRichTextRuns(previous.richText);
     if (style === undefined) delete copy.s;
     else copy.s = style;
     if (!keepCellFormat) delete copy.z;

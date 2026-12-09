@@ -54,4 +54,23 @@ export {
 
 export { FormulaSyntaxError, parseFormula, type Node as FormulaNode } from './formula/parser.js';
 
+export {
+  auditCellFormula,
+  evaluateFormulaSteps,
+  formatFormulaNode,
+  traceDependents,
+  tracePrecedents,
+  type FormulaAuditResult,
+  type FormulaEvalStep,
+  type FormulaReference,
+} from './formula/audit.js';
+
+export {
+  DEFAULT_SCRIPT_MAX_LOGS,
+  DEFAULT_SCRIPT_MAX_OPS,
+  runWorkbookScript,
+  type RunScriptOptions,
+  type ScriptRunResult,
+} from './scripts/runner.js';
+
 export * from './solver/index.js';

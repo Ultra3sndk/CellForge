@@ -8,8 +8,11 @@ import {
   createQuery,
   listExternalLinks,
   listQueries,
+  normalizeRange,
+  parseRange,
   removeExternalLink,
   removeQuery,
+  toCellKey,
   type QueryStepModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -60,11 +63,17 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
   const [name, setName] = useState(`Query${String(queries.length + 1)}`);
   const [kind, setKind] = useState<'file' | 'web'>('file');
   const [location, setLocation] = useState('');
-  const [format, setFormat] = useState<'csv' | 'json'>('csv');
+  const [format, setFormat] = useState<'csv' | 'json' | 'html'>('csv');
   const [targetSheet, setTargetSheet] = useState(`Query${String(queries.length + 1)}`);
   const [filterColumn, setFilterColumn] = useState('');
   const [filterValue, setFilterValue] = useState('');
   const [rowLimit, setRowLimit] = useState('');
+  const [calcColName, setCalcColName] = useState('');
+  const [calcColExpr, setCalcColExpr] = useState('');
+  const [groupByCol, setGroupByCol] = useState('');
+  const [groupAggCol, setGroupAggCol] = useState('');
+  const [groupAggFn, setGroupAggFn] = useState<'sum' | 'count' | 'avg' | 'min' | 'max'>('sum');
+  const [previewQueryName, setPreviewQueryName] = useState<string | undefined>(queries[0]?.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -76,6 +85,7 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
       if (picked === null) return;
       setLocation(picked.path);
       if (/\.json$/i.test(picked.name)) setFormat('json');
+      else if (/\.html?$/i.test(picked.name)) setFormat('html');
       else setFormat('csv');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -93,6 +103,26 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
           column: filterColumn.trim(),
           op: 'contains',
           value: filterValue,
+        });
+      }
+      if (calcColName.trim() !== '' && calcColExpr.trim() !== '') {
+        steps.push({
+          kind: 'addColumn',
+          name: calcColName.trim(),
+          expression: calcColExpr.trim(),
+        });
+      }
+      if (groupByCol.trim() !== '' && groupAggCol.trim() !== '') {
+        steps.push({
+          kind: 'groupBy',
+          groupColumns: [groupByCol.trim()],
+          aggregations: [
+            {
+              column: groupAggCol.trim(),
+              op: groupAggFn,
+              as: `${groupAggFn.toUpperCase()}_${groupAggCol.trim()}`,
+            },
+          ],
         });
       }
       if (rowLimit.trim() !== '') {
@@ -182,9 +212,10 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
             </label>
             <label className="cf-field">
               <span>{props.copy.queryFormat}</span>
-              <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'json')}>
+              <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'json' | 'html')}>
                 <option value="csv">CSV</option>
                 <option value="json">JSON</option>
+                <option value="html">HTML (Table)</option>
               </select>
             </label>
           </div>
@@ -212,6 +243,43 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
             </label>
           </div>
 
+          <div className="cf-dialog-grid">
+            <label className="cf-field">
+              <span>{props.copy.queryCalcColName}</span>
+              <input value={calcColName} onChange={(event) => setCalcColName(event.target.value)} />
+            </label>
+            <label className="cf-field">
+              <span>{props.copy.queryCalcColExpr}</span>
+              <input value={calcColExpr} onChange={(event) => setCalcColExpr(event.target.value)} />
+            </label>
+          </div>
+
+          <div className="cf-dialog-grid">
+            <label className="cf-field">
+              <span>{props.copy.queryGroupByCol}</span>
+              <input value={groupByCol} onChange={(event) => setGroupByCol(event.target.value)} />
+            </label>
+            <label className="cf-field">
+              <span>{props.copy.queryGroupAggCol}</span>
+              <div className="cf-input-row">
+                <input value={groupAggCol} onChange={(event) => setGroupAggCol(event.target.value)} />
+                <select
+                  aria-label={props.copy.queryGroupAggFn}
+                  value={groupAggFn}
+                  onChange={(event) =>
+                    setGroupAggFn(event.target.value as 'sum' | 'count' | 'avg' | 'min' | 'max')
+                  }
+                >
+                  <option value="sum">SUM</option>
+                  <option value="count">COUNT</option>
+                  <option value="avg">AVG</option>
+                  <option value="min">MIN</option>
+                  <option value="max">MAX</option>
+                </select>
+              </div>
+            </label>
+          </div>
+
           <label className="cf-field">
             <span>{props.copy.queryRowLimit}</span>
             <input
@@ -222,6 +290,56 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
             />
           </label>
 
+          {(() => {
+            const activeQ =
+              queries.find((q) => q.name === previewQueryName && q.loaded !== undefined) ??
+              queries.find((q) => q.loaded !== undefined);
+            if (activeQ?.loaded === undefined) return null;
+            const target = props.workbook.sheets.find((s) => s.name === activeQ.loaded!.sheet);
+            const parsed = parseRange(activeQ.loaded.range);
+            if (target === undefined || parsed === undefined) return null;
+            const bounds = normalizeRange(parsed);
+            const maxR = Math.min(bounds.end.row, bounds.start.row + 5);
+            const maxC = Math.min(bounds.end.col, bounds.start.col + 5);
+            const rows: string[][] = [];
+            for (let r = bounds.start.row; r <= maxR; r += 1) {
+              const line: string[] = [];
+              for (let c = bounds.start.col; c <= maxC; c += 1) {
+                const cell = target.cells.get(toCellKey({ row: r, col: c }));
+                line.push(cell?.v === undefined || cell.v === null ? '' : String(cell.v));
+              }
+              rows.push(line);
+            }
+            if (rows.length === 0) return null;
+            return (
+              <div className="cf-dialog-section">
+                <h3>
+                  {props.copy.queryPreviewTitle} — {activeQ.name} ({activeQ.loaded.sheet}!{activeQ.loaded.range})
+                </h3>
+                <div className="cf-query-preview-wrap">
+                  <table className="cf-query-preview-table">
+                    <thead>
+                      <tr>
+                        {rows[0]!.map((header, idx) => (
+                          <th key={idx}>{header}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.slice(1).map((line, rIdx) => (
+                        <tr key={rIdx}>
+                          {line.map((val, cIdx) => (
+                            <td key={cIdx}>{val}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="cf-dialog-section">
             <h3>{props.copy.queryExisting}</h3>
             {queries.length === 0 ? (
@@ -229,7 +347,11 @@ export function QueriesDialog(props: QueriesDialogProps): ReactElement {
             ) : (
               <div className="cf-dialog-list">
                 {queries.map((query) => (
-                  <div key={query.name} className="cf-dialog-item">
+                  <div
+                    key={query.name}
+                    className="cf-dialog-item"
+                    onClick={() => setPreviewQueryName(query.name)}
+                  >
                     <div className="cf-dialog-item-info">
                       <strong>{query.name}</strong>
                       <span className="cf-dialog-item-meta">

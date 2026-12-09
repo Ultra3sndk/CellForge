@@ -57,6 +57,18 @@ export interface AppCopy {
   panesUpdatedNotice: string;
   /** Shown when data validation rejects a value. */
   validationRejectedNotice(reason: string): string;
+  /** Shown after Flash Fill executes on a column. */
+  flashFillNotice(filled: number): string;
+  /** Shown after toggling Show Formulas mode on the active sheet. */
+  showFormulasNotice(enabled: boolean): string;
+  /** Shown when Solver model parameters are persisted as hidden defined names. */
+  solverModelSavedNotice: string;
+  /** Shown when Solver model parameters are restored from hidden defined names. */
+  solverModelLoadedNotice: string;
+  /** Shown when a Solver Answer & Sensitivity report sheet is generated. */
+  solverReportCreatedNotice(sheetName: string): string;
+  /** Shown after running an automation script. */
+  scriptExecutedNotice(name: string, ops: number): string;
 }
 
 const FRENCH: AppCopy = {
@@ -106,7 +118,7 @@ const FRENCH: AppCopy = {
     strictNamespaces:
       'Ce classeur est écrit dans le format strict (ISO 29500) : l’enregistrement écrit le format de transition, que tous les lecteurs acceptent, et les espaces de noms changent avec lui.',
     richText:
-      'La mise en forme à l’intérieur d’une cellule (un mot en gras dans une phrase, par exemple) est ramenée à du texte : le modèle ne porte qu’une chaîne par cellule.',
+      'Les segments de texte riche standard (gras, italique, souligné, barré, couleur RGB, taille, police) sont conservés ; un attribut de segment avancé (jeu de caractères, phonétique ou couleur de thème) ne peut pas être réécrit.',
   },
   noFileAccess: "L’accès aux fichiers n’est disponible que dans l’application.",
   macroWorkbookKept:
@@ -131,6 +143,17 @@ const FRENCH: AppCopy = {
     `${String(rows)} ${rows <= 1 ? 'ligne découpée' : 'lignes découpées'} sur ${String(cols)} ${cols <= 1 ? 'colonne' : 'colonnes'}.`,
   panesUpdatedNotice: 'Volets de la feuille mis à jour.',
   validationRejectedNotice: (reason) => `Saisie refusée par la validation : ${reason}`,
+  flashFillNotice: (filled) =>
+    filled === 0
+      ? 'Remplissage instantané : aucun motif détecté à partir des exemples.'
+      : `Remplissage instantané : ${String(filled)} ${filled === 1 ? 'cellule complétée' : 'cellules complétées'}.`,
+  showFormulasNotice: (enabled) =>
+    enabled ? 'Affichage des formules activé sur la feuille.' : 'Affichage des valeurs calculées rétabli.',
+  solverModelSavedNotice: 'Modèle du solveur enregistré dans le classeur (noms définis solver_*).',
+  solverModelLoadedNotice: 'Modèle du solveur restauré depuis la feuille active.',
+  solverReportCreatedNotice: (sheetName) => `Rapport de réponse généré sur la feuille « ${sheetName} ».`,
+  scriptExecutedNotice: (name, ops) =>
+    `Script « ${name} » exécuté (${String(ops)} ${ops <= 1 ? 'opération' : 'opérations'}).`,
 };
 
 const ENGLISH: AppCopy = {
@@ -177,7 +200,7 @@ const ENGLISH: AppCopy = {
     strictNamespaces:
       'This workbook is written in the strict format (ISO 29500): saving writes the transitional one, which every reader accepts, and the namespaces change with it.',
     richText:
-      'Formatting inside a cell — one bold word in a sentence, say — is reduced to text: the model holds a single string per cell.',
+      'Standard rich-text runs (bold, italic, underline, strike, RGB colour, size, font) are preserved; an advanced run attribute (charset, phonetic run, or theme colour) cannot be rewritten.',
   },
   noFileAccess: 'File access is only available in the application.',
   macroWorkbookKept:
@@ -202,6 +225,17 @@ const ENGLISH: AppCopy = {
     `${String(rows)} ${rows === 1 ? 'row split' : 'rows split'} into ${String(cols)} ${cols === 1 ? 'column' : 'columns'}.`,
   panesUpdatedNotice: 'Worksheet panes updated.',
   validationRejectedNotice: (reason) => `Input rejected by validation rule: ${reason}`,
+  flashFillNotice: (filled) =>
+    filled === 0
+      ? 'Flash Fill: no pattern inferred from the current examples.'
+      : `Flash Fill completed ${String(filled)} ${filled === 1 ? 'cell' : 'cells'}.`,
+  showFormulasNotice: (enabled) =>
+    enabled ? 'Show formulas enabled on this sheet.' : 'Calculated values view restored.',
+  solverModelSavedNotice: 'Solver model saved in workbook (solver_* defined names).',
+  solverModelLoadedNotice: 'Solver model loaded from the active sheet.',
+  solverReportCreatedNotice: (sheetName) => `Answer & sensitivity report created on sheet "${sheetName}".`,
+  scriptExecutedNotice: (name, ops) =>
+    `Script "${name}" executed (${String(ops)} ${ops === 1 ? 'operation' : 'operations'}).`,
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };

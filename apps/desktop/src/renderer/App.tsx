@@ -8,6 +8,7 @@
 
 import {
   addSheet,
+  applyFlashFill,
   cloneWorkbook,
   createEmptyWorkbook,
   freezeFirstColumn,
@@ -15,6 +16,7 @@ import {
   freezeTopRow,
   internStyle,
   isAllowedHyperlinkTarget,
+  parseCellKey,
   parseRange,
   setCellValue,
   setFormula,
@@ -24,6 +26,14 @@ import {
   type WorkbookModel,
 } from '@cellforge/model';
 import {
+  auditCellFormula,
+  createSolverReportSheet,
+  loadSolverModelFromWorkbook,
+  runWorkbookScript,
+  saveSolverModelToWorkbook,
+  type SolverOutcome,
+} from '@cellforge/engine';
+import {
   AppShell,
   CommentDialog,
   ConditionalFormatDialog,
@@ -31,6 +41,7 @@ import {
   DataValidationDialog,
   DrawingDialog,
   ExternalLinksDialog,
+  FormulaAuditDialog,
   GoalSeekDialog,
   HyperlinkDialog,
   NameManagerDialog,
@@ -39,6 +50,8 @@ import {
   PivotDialog,
   PivotSidePanel,
   QueriesDialog,
+  RichTextDialog,
+  ScriptsDialog,
   SolverDialog,
   SortFilterDialog,
   SparklineDialog,
@@ -47,7 +60,9 @@ import {
   differences,
   digestOf,
   localeFromLanguages,
+  type AuditArrow,
   type FindPosition,
+  type FormulaAuditSnapshot,
   type GoalSeekDialogDraft,
   type GridHandle,
   type PaletteCommand,
@@ -221,11 +236,16 @@ export function App(): ReactElement {
     | { kind: 'paste-special'; workbook: WorkbookModel; sheetIndex: number; initialSource: string; initialTarget: string }
     | { kind: 'data-tools'; workbook: WorkbookModel; sheetIndex: number; initialRange: string; tab: 'duplicates' | 'textToCols' }
     | { kind: 'sparkline'; workbook: WorkbookModel; sheetIndex: number; initialCell: string; initialRange: string }
+    | { kind: 'formula-audit'; audit: FormulaAuditSnapshot; showFormulas: boolean }
+    | { kind: 'rich-text'; workbook: WorkbookModel; sheetIndex: number; cellKey: string }
+    | { kind: 'scripts'; workbook: WorkbookModel }
     | undefined
   >(undefined);
   const [pivotPanelWorkbook, setPivotPanelWorkbook] = useState<{ workbook: WorkbookModel; sheetIndex: number } | undefined>(
     undefined,
   );
+  const [auditArrows, setAuditArrows] = useState<AuditArrow[]>([]);
+  const lastSolverOutcomeRef = useRef<SolverOutcome | undefined>(undefined);
 
   const handleRef = useRef<GridHandle | undefined>(undefined);
   const dirtyRef = useRef(false);
@@ -797,7 +817,10 @@ export function App(): ReactElement {
         | 'paste-special'
         | 'remove-duplicates'
         | 'text-to-columns'
-        | 'sparkline',
+        | 'sparkline'
+        | 'formula-audit'
+        | 'rich-text'
+        | 'scripts',
     ) => {
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return;
@@ -837,6 +860,45 @@ export function App(): ReactElement {
         case 'sparkline':
           setActiveDialog({ kind: 'sparkline', workbook: model, sheetIndex, initialCell: firstCell, initialRange: selection });
           return;
+        case 'formula-audit': {
+          const sheet = model.sheets[sheetIndex] ?? model.sheets[0];
+          if (sheet === undefined) return;
+          const result = auditCellFormula(model, sheet.name, firstCell);
+          const snapshot: FormulaAuditSnapshot = {
+            sheet: result.sheet,
+            cell: result.cell,
+            ...(result.formula === undefined ? {} : { formula: result.formula }),
+            precedents: result.precedents.map((ref) => ({
+              sheet: ref.sheet,
+              rangeA1: ref.rangeA1,
+              label: ref.label,
+              fromRow: ref.from.row,
+              fromCol: ref.from.col,
+              toRow: ref.to.row,
+              toCol: ref.to.col,
+            })),
+            dependents: result.dependents.map((ref) => ({
+              sheet: ref.sheet,
+              rangeA1: ref.rangeA1,
+              label: ref.label,
+              fromRow: ref.from.row,
+              fromCol: ref.from.col,
+              toRow: ref.to.row,
+              toCol: ref.to.col,
+            })),
+            steps: result.steps,
+            ...(result.finalResult === undefined ? {} : { finalResult: result.finalResult }),
+            ...(result.error === undefined ? {} : { error: result.error }),
+          };
+          setActiveDialog({ kind: 'formula-audit', audit: snapshot, showFormulas: sheet.showFormulas === true });
+          return;
+        }
+        case 'rich-text':
+          setActiveDialog({ kind: 'rich-text', workbook: model, sheetIndex, cellKey: firstCell });
+          return;
+        case 'scripts':
+          setActiveDialog({ kind: 'scripts', workbook: model });
+          return;
         case 'queries':
         case 'external-links':
           setActiveDialog({ kind, workbook: model });
@@ -860,6 +922,39 @@ export function App(): ReactElement {
     );
     if (nextNotice !== undefined) setNotice(nextNotice);
   }, []);
+
+  const toggleShowFormulas = useCallback(() => {
+    const model = handleRef.current?.readWorkbook();
+    if (model === undefined) return;
+    const next = cloneWorkbook(model);
+    const sheet = next.sheets[next.activeSheet] ?? next.sheets[0];
+    if (sheet === undefined) return;
+    const enabled = sheet.showFormulas !== true;
+    sheet.showFormulas = enabled;
+    commitWorkbookMutation(next, appCopy.showFormulasNotice(enabled));
+    setActiveDialog((current) =>
+      current?.kind === 'formula-audit' ? { ...current, showFormulas: enabled } : current,
+    );
+  }, [appCopy, commitWorkbookMutation]);
+
+  const runFlashFill = useCallback(() => {
+    const model = handleRef.current?.readWorkbook();
+    if (model === undefined) return;
+    const next = cloneWorkbook(model);
+    const sheet = next.sheets[next.activeSheet] ?? next.sheets[0];
+    if (sheet === undefined) return;
+    const selection = handleRef.current?.getActiveSelectionA1() ?? 'B2';
+    const range = parseRange(selection.replace(/\$/g, '')) ?? {
+      start: { row: 1, col: 1 },
+      end: { row: 1, col: 1 },
+    };
+    const result = applyFlashFill(sheet, range);
+    if (result.filledCount > 0) {
+      commitWorkbookMutation(next, appCopy.flashFillNotice(result.filledCount));
+    } else {
+      setNotice(appCopy.flashFillNotice(0));
+    }
+  }, [appCopy, commitWorkbookMutation]);
 
   const togglePivotPanel = useCallback(() => {
     setPivotPanelWorkbook((current) => {
@@ -983,12 +1078,82 @@ export function App(): ReactElement {
         },
         { apply },
       );
+      lastSolverOutcomeRef.current = outcome;
       if (apply && outcome.applied) {
         commitWorkbookMutation(updated, appCopy.analysisAppliedNotice);
       }
       return outcome;
     },
     [appCopy.analysisAppliedNotice, commitWorkbookMutation],
+  );
+
+  const saveSolverModel = useCallback(
+    (draft: SolverDialogDraft) => {
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return;
+      const next = cloneWorkbook(model);
+      const sheet = next.sheets[next.activeSheet] ?? next.sheets[0];
+      if (sheet === undefined) return;
+      saveSolverModelToWorkbook(next, sheet.name, {
+        objective: draft.objective,
+        goal: draft.goal,
+        ...(draft.value === undefined ? {} : { value: draft.value }),
+        variables: draft.variables,
+        constraints: draft.constraints,
+        nonNegative: draft.nonNegative,
+        method: draft.method,
+        sheet: sheet.name,
+      });
+      commitWorkbookMutation(next, appCopy.solverModelSavedNotice);
+    },
+    [appCopy.solverModelSavedNotice, commitWorkbookMutation],
+  );
+
+  const loadSolverModel = useCallback((): SolverDialogDraft | undefined => {
+    const model = handleRef.current?.readWorkbook();
+    if (model === undefined) return undefined;
+    const sheet = model.sheets[model.activeSheet] ?? model.sheets[0];
+    if (sheet === undefined) return undefined;
+    const loaded = loadSolverModelFromWorkbook(model, sheet.name);
+    if (loaded === undefined) return undefined;
+    setNotice(appCopy.solverModelLoadedNotice);
+    return {
+      objective: loaded.objective,
+      goal: loaded.goal,
+      ...(loaded.value === undefined ? {} : { value: loaded.value }),
+      variables: [...loaded.variables],
+      constraints: [...(loaded.constraints ?? [])],
+      nonNegative: loaded.nonNegative ?? true,
+      method: loaded.method ?? 'auto',
+    };
+  }, [appCopy.solverModelLoadedNotice]);
+
+  const createSolverReport = useCallback(
+    (draft: SolverDialogDraft) => {
+      const outcome = lastSolverOutcomeRef.current;
+      const model = handleRef.current?.readWorkbook();
+      if (outcome === undefined || model === undefined) return;
+      const next = cloneWorkbook(model);
+      const sheet = next.sheets[next.activeSheet] ?? next.sheets[0];
+      const reportSheet = createSolverReportSheet(
+        next,
+        {
+          objective: draft.objective,
+          goal: draft.goal,
+          ...(draft.value === undefined ? {} : { value: draft.value }),
+          variables: draft.variables,
+          constraints: draft.constraints,
+          nonNegative: draft.nonNegative,
+          method: draft.method,
+          ...(sheet === undefined ? {} : { sheet: sheet.name }),
+        },
+        outcome,
+        { locale },
+      );
+      next.activeSheet = next.sheets.length - 1;
+      commitWorkbookMutation(next, appCopy.solverReportCreatedNotice(reportSheet.name));
+    },
+    [appCopy, commitWorkbookMutation, locale],
   );
 
   const queryHost = useMemo<QueryHost>(
@@ -1182,6 +1347,21 @@ export function App(): ReactElement {
         case 'solver':
           openDialog('solver');
           return;
+        case 'flash-fill':
+          runFlashFill();
+          return;
+        case 'toggle-formulas':
+          toggleShowFormulas();
+          return;
+        case 'formula-audit':
+          openDialog('formula-audit');
+          return;
+        case 'edit-rich-text':
+          openDialog('rich-text');
+          return;
+        case 'automation-scripts':
+          openDialog('scripts');
+          return;
         case 'freeze-panes':
           updateFreezePanes('active');
           return;
@@ -1217,8 +1397,10 @@ export function App(): ReactElement {
       open,
       openByPath,
       openDialog,
+      runFlashFill,
       save,
       togglePivotPanel,
+      toggleShowFormulas,
       updateFreezePanes,
     ],
   );
@@ -1418,6 +1600,39 @@ export function App(): ReactElement {
         run: () => openDialog('solver'),
       },
       {
+        id: 'formula-audit',
+        category: copy.categoryAnalysis,
+        label: copy.auditDialogTitle,
+        shortcut: `${mod}${shift}A`,
+        run: () => openDialog('formula-audit'),
+      },
+      {
+        id: 'automation-scripts',
+        category: copy.categoryAnalysis,
+        label: copy.scriptsDialogTitle,
+        run: () => openDialog('scripts'),
+      },
+      {
+        id: 'flash-fill',
+        category: copy.categoryData,
+        label: copy.flashFillLabel,
+        shortcut: `${mod}E`,
+        run: runFlashFill,
+      },
+      {
+        id: 'edit-rich-text',
+        category: copy.categoryEdit,
+        label: copy.richTextDialogTitle,
+        run: () => openDialog('rich-text'),
+      },
+      {
+        id: 'toggle-formulas',
+        category: copy.categoryView,
+        label: copy.auditShowFormulas,
+        shortcut: `${mod}\``,
+        run: toggleShowFormulas,
+      },
+      {
         id: 'freeze-panes',
         category: copy.categoryView,
         label: copy.freezePanes,
@@ -1442,7 +1657,7 @@ export function App(): ReactElement {
         run: () => updateFreezePanes('unfreeze'),
       },
     ];
-  }, [copy, openDialog, togglePivotPanel, updateFreezePanes]);
+  }, [copy, openDialog, runFlashFill, togglePivotPanel, toggleShowFormulas, updateFreezePanes]);
 
   return (
     <>
@@ -1464,6 +1679,7 @@ export function App(): ReactElement {
           setActiveDialog({ kind: 'comment', workbook: model, sheetIndex: model.activeSheet, initialCell: cellRef });
         }}
         onEditDrawing={() => openDialog('drawing')}
+        {...(auditArrows.length === 0 ? {} : { auditArrows })}
         {...(pivotPanelWorkbook === undefined
           ? {}
           : {
@@ -1519,6 +1735,9 @@ export function App(): ReactElement {
           initialObjectiveCell={activeDialog.initialCell}
           onClose={() => setActiveDialog(undefined)}
           onRun={runSolver}
+          onSaveModel={saveSolverModel}
+          onLoadModel={loadSolverModel}
+          onCreateReport={(draft) => createSolverReport(draft)}
         />
       ) : null}
       {activeDialog?.kind === 'table' ? (
@@ -1673,6 +1892,66 @@ export function App(): ReactElement {
           initialRange={activeDialog.initialRange}
           onClose={() => setActiveDialog(undefined)}
           onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'formula-audit' ? (
+        <FormulaAuditDialog
+          copy={copy}
+          audit={activeDialog.audit}
+          showFormulas={activeDialog.showFormulas}
+          onClose={() => setActiveDialog(undefined)}
+          onToggleShowFormulas={toggleShowFormulas}
+          onClearArrows={() => setAuditArrows([])}
+          onJumpToCell={(sheetName, a1) => handleRef.current?.goToCell(sheetName, a1)}
+          onTracePrecedents={() => {
+            const target = parseCellKey(activeDialog.audit.cell);
+            if (target === undefined) return;
+            const arrows: AuditArrow[] = activeDialog.audit.precedents
+              .filter((ref) => ref.sheet.toLowerCase() === activeDialog.audit.sheet.toLowerCase())
+              .map((ref) => ({
+                sheetName: activeDialog.audit.sheet,
+                fromRow: ref.fromRow,
+                fromCol: ref.fromCol,
+                toRow: target.row,
+                toCol: target.col,
+                kind: 'precedent',
+              }));
+            setAuditArrows(arrows);
+          }}
+          onTraceDependents={() => {
+            const origin = parseCellKey(activeDialog.audit.cell);
+            if (origin === undefined) return;
+            const arrows: AuditArrow[] = activeDialog.audit.dependents
+              .filter((ref) => ref.sheet.toLowerCase() === activeDialog.audit.sheet.toLowerCase())
+              .map((ref) => ({
+                sheetName: activeDialog.audit.sheet,
+                fromRow: origin.row,
+                fromCol: origin.col,
+                toRow: ref.fromRow,
+                toCol: ref.fromCol,
+                kind: 'dependent',
+              }));
+            setAuditArrows(arrows);
+          }}
+        />
+      ) : null}
+      {activeDialog?.kind === 'rich-text' ? (
+        <RichTextDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          cellKey={activeDialog.cellKey}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'scripts' ? (
+        <ScriptsDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next, msg) => commitWorkbookMutation(next, msg)}
+          onRunScript={(wb, code) => runWorkbookScript(wb, code)}
         />
       ) : null}
     </>

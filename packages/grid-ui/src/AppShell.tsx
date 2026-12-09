@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
+import type { AuditArrow } from './AuditLayer.js';
 import { CellForgeGrid, type GridHandle, type SelectionSummary } from './CellForgeGrid.js';
 import {
   CommandPalette,
@@ -118,6 +119,8 @@ export interface AppShellProps {
   onEditDrawing?(): void;
   /** Optional docked right-hand side panel (e.g. Pivot Table Field List). */
   sidePanel?: ReactNode;
+  /** Optional formula audit arrows displayed over the active worksheet. */
+  auditArrows?: readonly AuditArrow[];
 }
 
 /**
@@ -463,6 +466,7 @@ export function AppShell(props: AppShellProps): ReactElement {
           { label: copy.search, keys: `${mod}F` },
           { label: copy.searchReplaceOne, keys: `${mod}H` },
           { label: copy.pasteSpecialTitle, keys: `${mod}${shiftKey}V` },
+          { label: copy.flashFillLabel, keys: `${mod}E` },
           { label: copy.hyperlinkTitle, keys: `${mod}K` },
           { label: copy.shortcutClipboard, keys: `${mod}X / C / V` },
           { label: copy.shortcutSelectAll, keys: `${mod}A` },
@@ -482,6 +486,8 @@ export function AppShell(props: AppShellProps): ReactElement {
         items: [
           { label: copy.goalSeekTitle, keys: `${mod}${shiftKey}K` },
           { label: copy.solverTitle, keys: `${mod}${shiftKey}L` },
+          { label: copy.auditDialogTitle, keys: `${mod}${shiftKey}A` },
+          { label: copy.auditShowFormulas, keys: `${mod}\`` },
           { label: copy.paletteTitle, keys: `${mod}${shiftKey}P` },
           { label: copy.shortcutsButton, keys: `${mod}/` },
           { label: copy.shortcutZoom, keys: `${mod}+ / - / 0` },
@@ -808,6 +814,7 @@ export function AppShell(props: AppShellProps): ReactElement {
             {...(props.onValidationRejected === undefined ? {} : { onValidationRejected: props.onValidationRejected })}
             {...(props.onEditComment === undefined ? {} : { onEditComment: props.onEditComment })}
             {...(props.onEditDrawing === undefined ? {} : { onEditDrawing: props.onEditDrawing })}
+            {...(props.auditArrows === undefined ? {} : { auditArrows: props.auditArrows })}
           />
         </div>
         {props.sidePanel ?? null}

@@ -27,8 +27,10 @@ import {
   addQuery,
   createExternalLink,
   createQuery,
+  createScript,
   internStyle,
   setExternalCell,
+  upsertScript,
   createImage,
   createShape,
   createPivotTable,
@@ -119,6 +121,7 @@ const WORKBOOK_FIELDS = [
   'themePalette',
   'externalLinks',
   'queries',
+  'scripts',
 ] as const;
 
 /**
@@ -260,6 +263,7 @@ function completeWorkbook(): WorkbookModel {
       steps: [{ kind: 'selectColumns', columns: ['A'] }],
     }),
   );
+  upsertScript(workbook, createScript({ name: 'Format', code: 'cf.log("ok");' }));
   workbook.preservedContentTypes = '<Types/>';
   workbook.preservedWorkbookElements.set('pivotCaches', ['<pivotCaches/>']);
   workbook.preservedWorkbookNamespaces = {

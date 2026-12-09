@@ -27,6 +27,19 @@ export {
 } from './AnalysisDialogs.js';
 export { ChartDialog, type ChartDialogDraft, type ChartDialogProps } from './ChartDialog.js';
 export { ChartLayer, type ChartLayerProps } from './ChartLayer.js';
+export { AuditLayer, type AuditArrow, type AuditLayerProps } from './AuditLayer.js';
+export {
+  FormulaAuditDialog,
+  RichTextDialog,
+  ScriptsDialog,
+  type FormulaAuditDialogProps,
+  type FormulaAuditRefView,
+  type FormulaAuditSnapshot,
+  type FormulaAuditStepView,
+  type RichTextDialogProps,
+  type ScriptExecutionOutcome,
+  type ScriptsDialogProps,
+} from './Palier3Dialogs.js';
 export { DrawingLayer, type DrawingLayerProps } from './DrawingLayer.js';
 export { CommentsSparklinesLayer, type CommentsSparklinesLayerProps } from './CommentsSparklinesLayer.js';
 export { PivotSidePanel, type PivotSidePanelProps } from './PivotSidePanel.js';

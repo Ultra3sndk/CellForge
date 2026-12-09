@@ -407,6 +407,53 @@ export interface GridCopy {
   shortcutClipboard: string;
   shortcutSelectAll: string;
   shortcutZoom: string;
+  /** Palier 3 — Formula audit, Flash Fill, Rich Text, Automation Scripts, Queries & Solver extensions. */
+  auditDialogTitle: string;
+  auditActiveCell: string;
+  auditFormulaLabel: string;
+  auditNoFormula: string;
+  auditTracePrecedents: string;
+  auditTraceDependents: string;
+  auditClearArrows: string;
+  auditPrecedents: string;
+  auditDependents: string;
+  auditStepsTitle: string;
+  auditFinalResult: string;
+  auditNone: string;
+  auditShowFormulas: string;
+  flashFillLabel: string;
+  richTextDialogTitle: string;
+  richTextAddSegment: string;
+  richTextSegmentText: string;
+  richTextBold: string;
+  richTextItalic: string;
+  richTextUnderline: string;
+  richTextStrike: string;
+  richTextColor: string;
+  richTextSize: string;
+  richTextPreview: string;
+  richTextClear: string;
+  scriptsDialogTitle: string;
+  scriptName: string;
+  scriptDescription: string;
+  scriptCode: string;
+  scriptRun: string;
+  scriptSave: string;
+  scriptNew: string;
+  scriptSavedList: string;
+  scriptOutput: string;
+  scriptTemplates: string;
+  scriptTemplateSummary: string;
+  scriptTemplateNormalize: string;
+  queryCalcColName: string;
+  queryCalcColExpr: string;
+  queryGroupByCol: string;
+  queryGroupAggCol: string;
+  queryGroupAggFn: string;
+  queryPreviewTitle: string;
+  solverSaveModel: string;
+  solverLoadModel: string;
+  solverCreateReport: string;
 }
 
 const FRENCH: GridCopy = {
@@ -790,6 +837,52 @@ const FRENCH: GridCopy = {
   shortcutClipboard: 'Couper / Copier / Coller',
   shortcutSelectAll: 'Tout sélectionner',
   shortcutZoom: 'Zoom avant / arrière / 100 %',
+  auditDialogTitle: 'Audit de formules',
+  auditActiveCell: 'Cellule active',
+  auditFormulaLabel: 'Formule',
+  auditNoFormula: 'Cette cellule ne contient pas de formule.',
+  auditTracePrecedents: 'Repérer les antécédents',
+  auditTraceDependents: 'Repérer les dépendants',
+  auditClearArrows: 'Effacer les flèches',
+  auditPrecedents: 'Antécédents',
+  auditDependents: 'Dépendants',
+  auditStepsTitle: 'Évaluation pas à pas',
+  auditFinalResult: 'Résultat final',
+  auditNone: 'Aucune référence.',
+  auditShowFormulas: 'Afficher les formules',
+  flashFillLabel: 'Remplissage instantané',
+  richTextDialogTitle: 'Texte riche dans la cellule',
+  richTextAddSegment: 'Ajouter un segment',
+  richTextSegmentText: 'Texte',
+  richTextBold: 'Gras',
+  richTextItalic: 'Italique',
+  richTextUnderline: 'Souligné',
+  richTextStrike: 'Barré',
+  richTextColor: 'Couleur',
+  richTextSize: 'Taille',
+  richTextPreview: 'Aperçu',
+  richTextClear: 'Revenir au texte simple',
+  scriptsDialogTitle: 'Scripts d’automatisation',
+  scriptName: 'Nom du script',
+  scriptDescription: 'Description (optionnel)',
+  scriptCode: 'Code JavaScript (API cf)',
+  scriptRun: 'Exécuter',
+  scriptSave: 'Enregistrer',
+  scriptNew: 'Nouveau script',
+  scriptSavedList: 'Scripts enregistrés dans le classeur',
+  scriptOutput: 'Console d’exécution',
+  scriptTemplates: 'Modèles prêts à l’emploi',
+  scriptTemplateSummary: 'Somme automatique',
+  scriptTemplateNormalize: 'Normaliser en-têtes',
+  queryCalcColName: 'Colonne calculée (optionnel)',
+  queryCalcColExpr: 'Formule (ex. [Prix] * [Qté])',
+  queryGroupByCol: 'Grouper par colonne (optionnel)',
+  queryGroupAggCol: 'Colonne à agréger',
+  queryGroupAggFn: 'Agrégation',
+  queryPreviewTitle: 'Aperçu des données chargées',
+  solverSaveModel: 'Enregistrer le modèle',
+  solverLoadModel: 'Charger le modèle',
+  solverCreateReport: 'Générer le rapport',
 };
 
 const ENGLISH: GridCopy = {
@@ -1172,6 +1265,52 @@ const ENGLISH: GridCopy = {
   shortcutClipboard: 'Cut / Copy / Paste',
   shortcutSelectAll: 'Select all',
   shortcutZoom: 'Zoom in / out / 100%',
+  auditDialogTitle: 'Formula audit',
+  auditActiveCell: 'Active cell',
+  auditFormulaLabel: 'Formula',
+  auditNoFormula: 'This cell does not contain a formula.',
+  auditTracePrecedents: 'Trace precedents',
+  auditTraceDependents: 'Trace dependents',
+  auditClearArrows: 'Clear arrows',
+  auditPrecedents: 'Precedents',
+  auditDependents: 'Dependents',
+  auditStepsTitle: 'Step-by-step evaluation',
+  auditFinalResult: 'Final result',
+  auditNone: 'No references.',
+  auditShowFormulas: 'Show formulas',
+  flashFillLabel: 'Flash Fill',
+  richTextDialogTitle: 'Cell rich text',
+  richTextAddSegment: 'Add segment',
+  richTextSegmentText: 'Text',
+  richTextBold: 'Bold',
+  richTextItalic: 'Italic',
+  richTextUnderline: 'Underline',
+  richTextStrike: 'Strike',
+  richTextColor: 'Color',
+  richTextSize: 'Size',
+  richTextPreview: 'Preview',
+  richTextClear: 'Reset to plain text',
+  scriptsDialogTitle: 'Automation scripts',
+  scriptName: 'Script name',
+  scriptDescription: 'Description (optional)',
+  scriptCode: 'JavaScript code (cf API)',
+  scriptRun: 'Run',
+  scriptSave: 'Save',
+  scriptNew: 'New script',
+  scriptSavedList: 'Scripts saved in workbook',
+  scriptOutput: 'Execution console',
+  scriptTemplates: 'Ready-to-use templates',
+  scriptTemplateSummary: 'Auto summary',
+  scriptTemplateNormalize: 'Normalize headers',
+  queryCalcColName: 'Calculated column (optional)',
+  queryCalcColExpr: 'Formula (e.g. [Price] * [Qty])',
+  queryGroupByCol: 'Group by column (optional)',
+  queryGroupAggCol: 'Column to aggregate',
+  queryGroupAggFn: 'Aggregation',
+  queryPreviewTitle: 'Loaded data preview',
+  solverSaveModel: 'Save model',
+  solverLoadModel: 'Load model',
+  solverCreateReport: 'Generate report',
 };
 
 const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };

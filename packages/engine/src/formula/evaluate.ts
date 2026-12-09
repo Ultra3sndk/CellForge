@@ -251,6 +251,12 @@ function call(name: string, args: readonly (Node | null)[], context: EvalContext
       return isOmittedForm(args, context);
     case 'IF':
       return ifForm(args, context);
+    case 'IFS':
+      return ifsForm(args, context);
+    case 'SWITCH':
+      return switchForm(args, context);
+    case 'CHOOSE':
+      return chooseForm(args, context);
     case 'IFERROR':
     case 'IFNA':
       return recover(name, args, context);
@@ -379,6 +385,59 @@ function ifForm(args: readonly (Node | null)[], context: EvalContext): Value {
     rows.push(row);
   }
   return arrayOf(rows);
+}
+
+function ifsForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 2 || args.length % 2 !== 0) return error('#VALUE!');
+  for (let i = 0; i < args.length; i += 2) {
+    const condNode = args[i];
+    const valNode = args[i + 1];
+    const condVal = condNode === null || condNode === undefined ? false : evaluate(condNode, context);
+    const condItem = scalarOf(condVal);
+    if (isError(condItem)) return condItem;
+    const truth = toBoolean(condItem);
+    if (isError(truth)) return truth;
+    if (truth) {
+      return valNode === null || valNode === undefined ? 0 : evaluate(valNode, context);
+    }
+  }
+  return error('#N/A');
+}
+
+function switchForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 3) return error('#VALUE!');
+  const exprNode = args[0];
+  const expr = scalarOf(exprNode === null || exprNode === undefined ? null : evaluate(exprNode, context));
+  if (isError(expr)) return expr;
+  const hasDefault = args.length % 2 === 0;
+  const pairEnd = hasDefault ? args.length - 1 : args.length;
+  for (let i = 1; i < pairEnd; i += 2) {
+    const matchNode = args[i];
+    const resultNode = args[i + 1];
+    const candidate = scalarOf(matchNode === null || matchNode === undefined ? null : evaluate(matchNode, context));
+    if (isError(candidate)) continue;
+    if (equalItems(expr, candidate)) {
+      return resultNode === null || resultNode === undefined ? 0 : evaluate(resultNode, context);
+    }
+  }
+  if (hasDefault) {
+    const fallbackNode = args[args.length - 1];
+    return fallbackNode === null || fallbackNode === undefined ? 0 : evaluate(fallbackNode, context);
+  }
+  return error('#N/A');
+}
+
+function chooseForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 2) return error('#VALUE!');
+  const idxNode = args[0];
+  const idxVal = scalarOf(idxNode === null || idxNode === undefined ? null : evaluate(idxNode, context));
+  if (isError(idxVal)) return idxVal;
+  const idxNum = toNumber(idxVal);
+  if (isError(idxNum)) return idxNum;
+  const index = Math.trunc(idxNum);
+  if (index < 1 || index >= args.length) return error('#VALUE!');
+  const picked = args[index];
+  return picked === null || picked === undefined ? 0 : evaluate(picked, context);
 }
 
 function recover(name: 'IFERROR' | 'IFNA', args: readonly (Node | null)[], context: EvalContext): Value {

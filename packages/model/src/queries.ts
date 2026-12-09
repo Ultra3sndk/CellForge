@@ -137,7 +137,9 @@ export function validateQuery(query: QueryModel): string[] {
   if (source.kind === 'web' && typeof source.location === 'string' && !/^https?:\/\//i.test(source.location.trim())) {
     problems.push('A web source must be an http:// or https:// address.');
   }
-  if (source.format !== 'csv' && source.format !== 'json') problems.push('The source format is neither CSV nor JSON.');
+  if (source.format !== 'csv' && source.format !== 'json' && source.format !== 'html') {
+    problems.push('The source format must be CSV, JSON, or HTML.');
+  }
   if (source.delimiter !== undefined && (typeof source.delimiter !== 'string' || source.delimiter.length !== 1)) {
     problems.push('A delimiter is one character.');
   }
@@ -205,6 +207,35 @@ function stepProblem(step: QueryStepModel): string | undefined {
         : 'it needs a column and a type (number, text or boolean).';
     case 'removeDuplicates':
       return step.columns === undefined || isNames(step.columns) ? undefined : 'the columns must be a list of names.';
+    case 'addColumn':
+      return typeof step.name === 'string' && step.name.trim() !== '' && typeof step.expression === 'string' && step.expression.trim() !== ''
+        ? undefined
+        : 'it needs a new column name and an expression.';
+    case 'groupBy':
+      return Array.isArray(step.groupColumns) &&
+        Array.isArray(step.aggregations) &&
+        step.aggregations.length > 0 &&
+        step.aggregations.every(
+          (agg) =>
+            typeof agg.column === 'string' &&
+            typeof agg.as === 'string' &&
+            agg.as.trim() !== '' &&
+            ['sum', 'count', 'avg', 'min', 'max'].includes(agg.op),
+        )
+        ? undefined
+        : 'it needs group columns and at least one valid aggregation.';
+    case 'mergeQuery':
+      return typeof step.otherQuery === 'string' &&
+        step.otherQuery.trim() !== '' &&
+        typeof step.leftKey === 'string' &&
+        typeof step.rightKey === 'string' &&
+        (step.joinKind === 'left' || step.joinKind === 'inner')
+        ? undefined
+        : 'it needs another query name, left/right key columns, and a join kind.';
+    case 'appendQuery':
+      return typeof step.otherQuery === 'string' && step.otherQuery.trim() !== ''
+        ? undefined
+        : 'it needs another query name to append.';
     default:
       return `unknown step "${String((step as { kind?: unknown }).kind)}".`;
   }
@@ -512,7 +543,11 @@ function convert(value: QueryValue, to: 'number' | 'text' | 'boolean'): QueryVal
  * @returns The resulting table.
  * @throws QueryError naming the first step that cannot run.
  */
-export function applyQuerySteps(input: QueryTable, steps: readonly QueryStepModel[]): QueryTable {
+export function applyQuerySteps(
+  input: QueryTable,
+  steps: readonly QueryStepModel[],
+  relatedTables?: ReadonlyMap<string, QueryTable>,
+): QueryTable {
   let table: QueryTable = { columns: [...input.columns], rows: input.rows.map((row) => [...row]) };
 
   steps.forEach((step, position) => {
@@ -607,10 +642,240 @@ export function applyQuerySteps(input: QueryTable, steps: readonly QueryStepMode
         };
         break;
       }
+      case 'addColumn': {
+        if (table.columns.includes(step.name)) {
+          throw new QueryError(`column "${step.name}" already exists.`, position);
+        }
+        const computedRows = table.rows.map((row) => [...row, evaluateColumnExpression(step.expression, table.columns, row)]);
+        table = { columns: [...table.columns, step.name], rows: computedRows };
+        break;
+      }
+      case 'groupBy': {
+        const groupIdxs = step.groupColumns.map((name) => columnIndex(table, name, position));
+        const aggSpecs = step.aggregations.map((agg) => ({
+          idx: columnIndex(table, agg.column, position),
+          op: agg.op,
+          as: agg.as,
+        }));
+        const buckets = new Map<string, { groupVals: QueryValue[]; rows: QueryValue[][] }>();
+        for (const row of table.rows) {
+          const groupVals = groupIdxs.map((idx) => row[idx] ?? null);
+          const key = JSON.stringify(groupVals);
+          let entry = buckets.get(key);
+          if (entry === undefined) {
+            entry = { groupVals, rows: [] };
+            buckets.set(key, entry);
+          }
+          entry.rows.push(row);
+        }
+        const outRows: QueryValue[][] = [];
+        for (const { groupVals, rows } of buckets.values()) {
+          const aggVals = aggSpecs.map((spec) => aggregateQueryColumn(rows, spec.idx, spec.op));
+          outRows.push([...groupVals, ...aggVals]);
+        }
+        table = {
+          columns: [...step.groupColumns, ...aggSpecs.map((s) => s.as)],
+          rows: outRows,
+        };
+        break;
+      }
+      case 'mergeQuery': {
+        const right = findRelatedTable(relatedTables, step.otherQuery);
+        if (right === undefined) {
+          throw new QueryError(`related query "${step.otherQuery}" is not loaded.`, position);
+        }
+        table = mergeQueryTables(table, right, {
+          leftKey: step.leftKey,
+          rightKey: step.rightKey,
+          joinKind: step.joinKind,
+          ...(step.selectColumns === undefined ? {} : { selectColumns: step.selectColumns }),
+        });
+        break;
+      }
+      case 'appendQuery': {
+        const right = findRelatedTable(relatedTables, step.otherQuery);
+        if (right === undefined) {
+          throw new QueryError(`related query "${step.otherQuery}" is not loaded.`, position);
+        }
+        table = appendQueryTables(table, right);
+        break;
+      }
     }
   });
 
   return table;
+}
+
+function findRelatedTable(
+  relatedTables: ReadonlyMap<string, QueryTable> | undefined,
+  name: string,
+): QueryTable | undefined {
+  if (relatedTables === undefined) return undefined;
+  const direct = relatedTables.get(name) ?? relatedTables.get(name.toLocaleLowerCase());
+  if (direct !== undefined) return direct;
+  const target = name.toLocaleLowerCase();
+  for (const [key, value] of relatedTables) {
+    if (key.toLocaleLowerCase() === target) return value;
+  }
+  return undefined;
+}
+
+/** Merges (left or inner joins) two query tables on matching key columns. */
+export function mergeQueryTables(
+  left: QueryTable,
+  right: QueryTable,
+  options: { leftKey: string; rightKey: string; joinKind: 'left' | 'inner'; selectColumns?: readonly string[] },
+): QueryTable {
+  const leftKeyIdx = left.columns.indexOf(options.leftKey);
+  const rightKeyIdx = right.columns.indexOf(options.rightKey);
+  if (leftKeyIdx < 0) throw new QueryError(`Unknown column "${options.leftKey}".`);
+  if (rightKeyIdx < 0) throw new QueryError(`Unknown column "${options.rightKey}".`);
+  const rightCols =
+    options.selectColumns !== undefined && options.selectColumns.length > 0
+      ? options.selectColumns.map((c) => {
+          const idx = right.columns.indexOf(c);
+          if (idx < 0) throw new QueryError(`Unknown column "${c}".`);
+          return { name: c, idx };
+        })
+      : right.columns
+          .map((name, idx) => ({ name, idx }))
+          .filter((c) => c.idx !== rightKeyIdx);
+
+  const rightIndex = new Map<string, QueryValue[][]>();
+  for (const row of right.rows) {
+    const k = textOf(row[rightKeyIdx] ?? null).toLocaleLowerCase();
+    const list = rightIndex.get(k);
+    if (list === undefined) rightIndex.set(k, [row]);
+    else list.push(row);
+  }
+
+  const outCols = uniqueQueryColumnNames([...left.columns, ...rightCols.map((c) => c.name)]);
+  const outRows: QueryValue[][] = [];
+  for (const lRow of left.rows) {
+    const k = textOf(lRow[leftKeyIdx] ?? null).toLocaleLowerCase();
+    const matches = rightIndex.get(k);
+    if (matches !== undefined && matches.length > 0) {
+      for (const rRow of matches) {
+        outRows.push([...lRow, ...rightCols.map((c) => rRow[c.idx] ?? null)]);
+      }
+    } else if (options.joinKind === 'left') {
+      outRows.push([...lRow, ...rightCols.map(() => null)]);
+    }
+  }
+  return { columns: outCols, rows: outRows };
+}
+
+/** Appends rows of `bottom` onto `top`, aligning columns by name and adding any new columns. */
+export function appendQueryTables(top: QueryTable, bottom: QueryTable): QueryTable {
+  const columns = [...top.columns];
+  for (const col of bottom.columns) {
+    if (!columns.includes(col)) columns.push(col);
+  }
+  const mapRow = (srcCols: readonly string[], row: readonly QueryValue[]): QueryValue[] =>
+    columns.map((col) => {
+      const idx = srcCols.indexOf(col);
+      return idx < 0 ? null : (row[idx] ?? null);
+    });
+  return {
+    columns,
+    rows: [
+      ...top.rows.map((r) => mapRow(top.columns, r)),
+      ...bottom.rows.map((r) => mapRow(bottom.columns, r)),
+    ],
+  };
+}
+
+function aggregateQueryColumn(
+  rows: readonly (readonly QueryValue[])[],
+  colIdx: number,
+  op: 'sum' | 'count' | 'avg' | 'min' | 'max',
+): QueryValue {
+  if (op === 'count') {
+    return rows.filter((r) => r[colIdx] !== null && r[colIdx] !== undefined && r[colIdx] !== '').length;
+  }
+  const nums = rows
+    .map((r) => r[colIdx])
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (nums.length === 0) return null;
+  if (op === 'sum') return nums.reduce((a, b) => a + b, 0);
+  if (op === 'avg') return nums.reduce((a, b) => a + b, 0) / nums.length;
+  if (op === 'min') return Math.min(...nums);
+  return Math.max(...nums);
+}
+
+/** Safe expression evaluator for `addColumn`: supports UPPER/LOWER/TRIM/CONCAT and binary + - * /. */
+function evaluateColumnExpression(
+  expression: string,
+  columns: readonly string[],
+  row: readonly QueryValue[],
+): QueryValue {
+  const expr = expression.trim();
+  const resolveAtom = (token: string): QueryValue => {
+    const t = token.trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      return t.slice(1, -1);
+    }
+    if (PLAIN_NUMBER.test(t)) return Number(t);
+    const unbracketed = t.startsWith('[') && t.endsWith(']') ? t.slice(1, -1) : t;
+    const idx = columns.findIndex((c) => c.toLocaleLowerCase() === unbracketed.toLocaleLowerCase());
+    if (idx >= 0) return row[idx] ?? null;
+    return t;
+  };
+
+  const fnMatch = /^(UPPER|LOWER|TRIM|LEN|CONCAT)\((.*)\)$/i.exec(expr);
+  if (fnMatch !== null) {
+    const fn = fnMatch[1]!.toUpperCase();
+    const rawArgs = splitTopArgs(fnMatch[2]!);
+    const vals = rawArgs.map((a) => resolveAtom(a));
+    if (fn === 'UPPER') return textOf(vals[0] ?? null).toLocaleUpperCase();
+    if (fn === 'LOWER') return textOf(vals[0] ?? null).toLocaleLowerCase();
+    if (fn === 'TRIM') return textOf(vals[0] ?? null).trim();
+    if (fn === 'LEN') return textOf(vals[0] ?? null).length;
+    if (fn === 'CONCAT') return vals.map((v) => textOf(v)).join('');
+  }
+
+  // Binary arithmetic or string concatenation `A + B`, `A * 1.2`, `A - B`, `A / B`
+  const binMatch = /^(.+?)\s*([+\-*/&])\s*(.+)$/.exec(expr);
+  if (binMatch !== null) {
+    const left = resolveAtom(binMatch[1]!);
+    const op = binMatch[2]!;
+    const right = resolveAtom(binMatch[3]!);
+    if (op === '&') return `${textOf(left)}${textOf(right)}`;
+    const ln = typeof left === 'number' ? left : Number(left);
+    const rn = typeof right === 'number' ? right : Number(right);
+    if (Number.isFinite(ln) && Number.isFinite(rn)) {
+      if (op === '+') return ln + rn;
+      if (op === '-') return ln - rn;
+      if (op === '*') return ln * rn;
+      if (op === '/') return rn === 0 ? null : ln / rn;
+    }
+    if (op === '+') return `${textOf(left)}${textOf(right)}`;
+  }
+
+  return resolveAtom(expr);
+}
+
+function splitTopArgs(text: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let quote: string | undefined;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (quote !== undefined) {
+      current += ch;
+      if (ch === quote) quote = undefined;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ',') {
+      out.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim() !== '') out.push(current.trim());
+  return out;
 }
 
 /**

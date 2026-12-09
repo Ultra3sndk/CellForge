@@ -173,6 +173,9 @@ function compareCell(
   const leftStyle = styleKey(withoutDefaults(resolveStyle(leftModel, left.s)));
   const rightStyle = styleKey(withoutDefaults(resolveStyle(rightModel, right.s)));
   if (leftStyle !== rightStyle) into.push({ where, detail: `style ${leftStyle} became ${rightStyle}` });
+  if (JSON.stringify(left.richText ?? null) !== JSON.stringify(right.richText ?? null)) {
+    into.push({ where, detail: 'richText runs differ' });
+  }
 }
 
 /**
@@ -726,6 +729,18 @@ export function compareWorkbooks(left: WorkbookModel, right: WorkbookModel): Dif
   const queriesOf = (model: WorkbookModel): string => JSON.stringify(model.queries ?? []);
   if (queriesOf(left) !== queriesOf(right)) {
     into.push({ where: 'workbook (queries)', detail: `${queriesOf(left)} became ${queriesOf(right)}` });
+  }
+
+  const scriptsOf = (model: WorkbookModel): string =>
+    JSON.stringify(
+      (model.scripts ?? []).map((s) => ({
+        name: s.name,
+        code: s.code,
+        description: s.description ?? null,
+      })),
+    );
+  if (scriptsOf(left) !== scriptsOf(right)) {
+    into.push({ where: 'workbook (scripts)', detail: `${scriptsOf(left)} became ${scriptsOf(right)}` });
   }
 
   // The theme's colours: a themed colour is stored as a slot number, so a palette

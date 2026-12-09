@@ -32,9 +32,12 @@ diffèrent que par leurs mots.
 | `Ctrl+Shift+M` | `Cmd+Shift+M` | Note de cellule (Insertion ▸ Note de cellule…) |
 | `Ctrl+K` | `Cmd+K` | Lien hypertexte (Insertion ▸ Lien hypertexte…) |
 | `Ctrl+Shift+F` | `Cmd+Shift+F` | Trier et filtrer (Données ▸ Trier et filtrer…) |
+| `Ctrl+E` | `Cmd+E` | Remplissage instantané — Flash Fill (Données ▸ Remplissage instantané) |
 | `Ctrl+F3` | `Cmd+F3` | Gestionnaire de noms (Données ▸ Gestionnaire de noms…) |
 | `Ctrl+Shift+K` | `Cmd+Shift+K` | Valeur cible (Outils ▸ Valeur cible…) |
 | `Ctrl+Shift+L` | `Cmd+Shift+L` | Solveur d'optimisation (Outils ▸ Solveur…) |
+| `Ctrl+Shift+A` | `Cmd+Shift+A` | Audit de formules : antécédents, dépendants et pas à pas (Outils ▸ Audit de formules…) |
+| `` Ctrl+` `` | `` Cmd+` `` | Afficher / masquer les formules sur la feuille (Affichage ▸ Afficher les formules) |
 | `Ctrl+Shift+P` | `Cmd+Shift+P` | Palette de commandes (Affichage ▸ Palette de commandes…) |
 | `Ctrl+/` | `Cmd+/` | Guide des raccourcis clavier (Affichage ▸ Raccourcis clavier…) |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | `Cmd+X` / `Cmd+C` / `Cmd+V` | Couper, copier, coller |
@@ -47,10 +50,10 @@ diffèrent que par leurs mots.
 L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
 (Fichier ▸ Importer un CSV… / Exporter en CSV…), également accessibles depuis la
 palette de commandes (`Ctrl+Shift+P` / `Cmd+Shift+P`). Il en va de même pour
-`Insertion ▸ Forme ou image…`, `Insertion ▸ Graphique sparkline…`, les commandes sans raccourci du menu `Données`
+`Insertion ▸ Forme ou image…`, `Insertion ▸ Graphique sparkline…`, `Édition ▸ Texte riche de la cellule…`, les commandes sans raccourci du menu `Données`
 (`Mise en forme conditionnelle…`, `Validation des données…`,
 `Supprimer les doublons…`, `Convertir (texte en colonnes)…`,
-`Requêtes d’import…`, `Liaisons externes…`) et les actions `Affichage ▸ Figer / Libérer les volets` et `Affichage ▸ Volet Tableau croisé…`.
+`Requêtes d’import…`, `Liaisons externes…`), `Outils ▸ Scripts d’automatisation…` et les actions `Affichage ▸ Figer / Libérer les volets` et `Affichage ▸ Volet Tableau croisé…`.
 
 ## Recherche
 

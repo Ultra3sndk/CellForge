@@ -214,6 +214,12 @@ export interface SolverDialogProps {
   initialObjectiveCell: string;
   onClose(): void;
   onRun(draft: SolverDialogDraft, apply: boolean): Promise<SolverDialogOutcome>;
+  /** Optional: persist the current Solver parameters into hidden `solver_*` defined names. */
+  onSaveModel?(draft: SolverDialogDraft): void;
+  /** Optional: load previously saved `solver_*` parameters from the active sheet. */
+  onLoadModel?(): SolverDialogDraft | undefined;
+  /** Optional: generate a formatted Answer & Sensitivity report sheet. */
+  onCreateReport?(draft: SolverDialogDraft, outcome: SolverDialogOutcome): void;
 }
 
 /**
@@ -291,6 +297,47 @@ export function SolverDialog(props: SolverDialogProps): ReactElement {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveCurrentModel = (): void => {
+    setError(undefined);
+    try {
+      const draft = parseDraft();
+      props.onSaveModel?.(draft);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const loadSavedModel = (): void => {
+    setError(undefined);
+    const loaded = props.onLoadModel?.();
+    if (loaded === undefined) return;
+    setObjective(loaded.objective);
+    setGoal(loaded.goal);
+    if (loaded.value !== undefined) setGoalValue(String(loaded.value));
+    setVariablesText(loaded.variables.join(', '));
+    setMethod(loaded.method);
+    setNonNegative(loaded.nonNegative);
+    setConstraints(
+      loaded.constraints.map((entry) => ({
+        cell: entry.cell,
+        op: entry.op,
+        rhs: entry.rhs === undefined ? '' : String(entry.rhs),
+      })),
+    );
+  };
+
+  const generateReport = (): void => {
+    if (outcome === undefined || props.onCreateReport === undefined) return;
+    setError(undefined);
+    try {
+      const draft = parseDraft();
+      props.onCreateReport(draft, outcome);
+      props.onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
     }
   };
 
@@ -441,6 +488,21 @@ export function SolverDialog(props: SolverDialogProps): ReactElement {
           )}
         </div>
         <footer className="cf-dialog-footer">
+          {props.onLoadModel !== undefined ? (
+            <button type="button" className="cf-button cf-button-sm" onClick={loadSavedModel} disabled={busy}>
+              {props.copy.solverLoadModel}
+            </button>
+          ) : null}
+          {props.onSaveModel !== undefined ? (
+            <button type="button" className="cf-button cf-button-sm" onClick={saveCurrentModel} disabled={busy}>
+              {props.copy.solverSaveModel}
+            </button>
+          ) : null}
+          {props.onCreateReport !== undefined && outcome !== undefined ? (
+            <button type="button" className="cf-button cf-button-sm" onClick={generateReport} disabled={busy}>
+              {props.copy.solverCreateReport}
+            </button>
+          ) : null}
           <button type="button" className="cf-button" onClick={props.onClose} disabled={busy}>
             {props.copy.chartCancel}
           </button>

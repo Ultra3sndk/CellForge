@@ -102,6 +102,21 @@ export {
   extractSparklines,
   workbookHasSparklines,
 } from './sparklines.js';
+export {
+  applyRichTextArchive,
+  extractRichText,
+  workbookHasRichText,
+  type RichTextExtractionResult,
+} from './rich-text.js';
+export {
+  SCRIPTS_NAMESPACE,
+  applyScripts,
+  applyScriptsArchive,
+  extractScripts,
+  parseScripts,
+  serializeScripts,
+  workbookHasScripts,
+} from './scripts.js';
 
 export {
   decorationPlan,
@@ -158,6 +173,7 @@ export {
   DEFAULT_MAX_WEB_CHARACTERS,
   DEFAULT_WEB_TIMEOUT_MS,
   createWebFetcher,
+  htmlToTable,
   jsonToTable,
   parseSourceText,
   querySourceFor,

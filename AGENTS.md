@@ -1,6 +1,6 @@
 # Notes pour les agents IA — CellForge
 
-> Mis à jour le 03/12/2026. Lire d'abord [`README.md`](README.md),
+> Mis à jour le 09/12/2026. Lire d'abord [`README.md`](README.md),
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/EXPLOITATION.md`](docs/EXPLOITATION.md),
 > [`docs/UTILISATION.md`](docs/UTILISATION.md), [`docs/FORMAT-DONNEES.md`](docs/FORMAT-DONNEES.md)
 > et [`docs/TESTS.md`](docs/TESTS.md).
@@ -112,15 +112,13 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 - Pas de `git push` vers GitHub sans demande explicite (dépôt local `/Volumes/X/repos/cellforge.git`).
 - Ne pas fermer Microsoft Excel globalement dans les scripts ou tests (fermer uniquement les documents ouverts par le test).
 
-## État au 03/12/2026
+## État au 09/12/2026
 
-- **Version** : `0.1.0` (branche `master`, phases 2 et 4 livrées, phase 5 UI/moteur/OOXML/PDF/Worker/packaging complète, audit complet corrigé et dépendances à jour).
-- **Vérifications exécutées le 03/12/2026** :
-  - `pnpm audit` : **0 vulnérabilité** ;
+- **Version** : `0.1.0` (branche `master`, phases 2 à 5 + Paliers 1, 2 et 3 de parité Excel livrés).
+- **Vérifications exécutées le 09/12/2026** :
   - `pnpm lint` : OK (`cellforge lint ok`) ;
   - `pnpm typecheck` : OK (5 paquets + `tools/`, TypeScript `7.0.2` avec `noUnusedLocals` & `noUnusedParameters`) ;
-  - `pnpm test:coverage` : **113 fichiers / 1 355 tests réussis** (dont 4 suites DOM React `jsdom`, 16 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; 21/21 classeurs privés passés ; 80/80 graines de fuzzing Phase 5 ; 13 suites `openpyxl`, 7 suites LibreOffice, 1 suite Excel source) ;
-  - Couverture V8 mesurée : `@cellforge/model` 93,59 % lignes, `@cellforge/xlsx-io` 89,88 % lignes, `@cellforge/engine` 96,58 % / 92,61 % / 88,38 % lignes, `@cellforge/grid-ui` 72,36 % lignes, `apps/desktop/src/main` 54,44 % lignes, `apps/desktop/src/renderer` 35,58 % lignes, global **79,91 % instructions / 83,50 % lignes** ;
-  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : `smoke`, `smoke:find`, `smoke:roundtrip`, `smoke:model`, `smoke:recovery` (**5/5 réussis sur sources et 5/5 sur `smoke:packaged`**).
-- **Packaging local** : `apps/desktop/release/CellForge-0.1.0-universal.dmg` (**214 Mo**, non signé, `app.asar` **28 fichiers / 8,6 Mo** avec `dist/THIRD-PARTY-NOTICES.txt`, `SHA256SUMS.txt` à jour, `mac.mergeASARs: false`).
+  - `pnpm test` : **127 fichiers / 1 413 tests réussis** (19 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; 21/21 classeurs privés passés ; 80/80 graines de fuzzing ; 16 suites `openpyxl` avec cas négatifs obligatoires dont `verify_rules.py`, `verify_sparklines.py`, `verify_palier3.py` ; 7 suites LibreOffice ; 7 suites DOM React `jsdom`) ;
+  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : `smoke`, `smoke:find`, `smoke:roundtrip`, `smoke:model` (**79 champs**), `smoke:recovery` (**5/5 réussis sur sources et 5/5 sur `smoke:packaged`**).
+- **Packaging local** : `apps/desktop/release/CellForge-0.1.0-universal.dmg` (**215 Mo**, non signé, `SHA256SUMS.txt` à jour, `mac.mergeASARs: false`, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
 - **Documentation** : `docs/apercu.png` en place et `check_docs.py --strict` renvoie `[OK]` (0 erreur).

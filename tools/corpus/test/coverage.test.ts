@@ -301,6 +301,9 @@ const BREAK_WORKBOOK: Record<
       },
     ];
   },
+  scripts: (workbook) => {
+    workbook.scripts = [{ id: 's-broken', name: 'Broken', code: 'cf.log(2);' }];
+  },
   themePalette: (workbook) => {
     workbook.themePalette = workbook.themePalette?.map((color, slot) => (slot === 4 ? 'FF000001' : color));
   },
@@ -463,6 +466,7 @@ function completeWorkbook(): WorkbookModel {
       load: { sheet: 'Une' },
     },
   ];
+  workbook.scripts = [{ id: 's-fixture', name: 'Auto', code: 'cf.log(1);' }];
   workbook.preservedContentTypes =
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="xml" ContentType="application/xml"/>' +

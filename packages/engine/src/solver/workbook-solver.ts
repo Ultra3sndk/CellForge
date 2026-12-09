@@ -16,11 +16,15 @@
  */
 
 import {
+  addSheet,
+  applyStyleToRange,
   cloneWorkbook,
   forEachCellInRange,
   normalizeRange,
   parseCellKey,
+  parseRange,
   qualifyReference,
+  setCellValue,
   sheetByName,
   toCellKey,
   type CellKey,
@@ -766,4 +770,273 @@ function measureLinear(
     objective: { a: slopes[0]!, constant: base[0]! },
     rows: rows.map((_, index) => ({ a: slopes[index + 1]!, constant: base[index + 1]! })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Solver model persistence (Excel-compatible hidden solver_* defined names)
+// and Answer / Sensitivity report sheet generation (Palier 3)
+// ---------------------------------------------------------------------------
+
+const SOLVER_REL_TO_CODE: Record<SolverConstraintSpec['op'], string> = {
+  '<=': '1',
+  '=': '2',
+  '>=': '3',
+  int: '4',
+  bin: '5',
+};
+
+const SOLVER_CODE_TO_REL: Record<string, SolverConstraintSpec['op']> = {
+  '1': '<=',
+  '2': '=',
+  '3': '>=',
+  '4': 'int',
+  '5': 'bin',
+};
+
+/**
+ * Persists a {@link SolverModel} into sheet-scoped hidden `solver_*` defined
+ * names compatible with Excel's Solver add-in convention so it round-trips
+ * natively through `.xlsx` files.
+ *
+ * @param workbook Workbook to update.
+ * @param sheetName Worksheet owning the Solver model.
+ * @param model Solver configuration to save.
+ */
+export function saveSolverModelToWorkbook(
+  workbook: WorkbookModel,
+  sheetName: string,
+  model: SolverModel,
+): void {
+  const sheet = sheetByName(workbook, sheetName);
+  if (sheet === undefined) throw new Error(`Unknown sheet "${sheetName}"`);
+
+  // Strip previous solver_* defined names on this worksheet.
+  workbook.definedNames = workbook.definedNames.filter(
+    (entry) => !(entry.sheetId === sheet.id && entry.name.toLowerCase().startsWith('solver_')),
+  );
+
+  const push = (name: string, refersTo: string): void => {
+    workbook.definedNames.push({
+      name,
+      refersTo,
+      sheetId: sheet.id,
+      hidden: true,
+    });
+  };
+
+  const goalCode = model.goal === 'max' ? '1' : model.goal === 'min' ? '2' : '3';
+  const methodCode = model.method === 'simplex' ? '2' : model.method === 'nonlinear' ? '1' : '0';
+  const constraints = model.constraints ?? [];
+
+  push('solver_opt', model.objective.trim());
+  push('solver_adj', model.variables.map((v) => v.trim()).filter((v) => v !== '').join(','));
+  push('solver_typ', goalCode);
+  if (model.goal === 'value' && model.value !== undefined && Number.isFinite(model.value)) {
+    push('solver_val', String(model.value));
+  }
+  push('solver_neg', model.nonNegative === false ? '2' : '1');
+  push('solver_eng', methodCode);
+  push('solver_num', String(constraints.length));
+
+  constraints.forEach((constraint, idx) => {
+    const n = idx + 1;
+    push(`solver_lhs${String(n)}`, constraint.cell.trim());
+    push(`solver_rel${String(n)}`, SOLVER_REL_TO_CODE[constraint.op]);
+    if (constraint.rhs !== undefined && constraint.op !== 'int' && constraint.op !== 'bin') {
+      push(`solver_rhs${String(n)}`, String(constraint.rhs).trim());
+    }
+  });
+}
+
+/**
+ * Loads a previously persisted {@link SolverModel} from a worksheet's hidden
+ * `solver_*` defined names.
+ *
+ * @param workbook Workbook to inspect.
+ * @param sheetName Worksheet owning the Solver model.
+ * @returns The loaded Solver model, or `undefined` when none is saved.
+ */
+export function loadSolverModelFromWorkbook(
+  workbook: WorkbookModel,
+  sheetName: string,
+): SolverModel | undefined {
+  const sheet = sheetByName(workbook, sheetName);
+  if (sheet === undefined) return undefined;
+
+  const byName = new Map<string, string>();
+  for (const entry of workbook.definedNames) {
+    if (entry.sheetId !== sheet.id) continue;
+    const lower = entry.name.toLowerCase();
+    if (!lower.startsWith('solver_')) continue;
+    byName.set(lower, entry.refersTo.replace(/^=/, '').trim());
+  }
+
+  const objective = byName.get('solver_opt');
+  const adj = byName.get('solver_adj');
+  if (objective === undefined || objective === '' || adj === undefined || adj === '') return undefined;
+
+  const variables = adj
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  if (variables.length === 0) return undefined;
+
+  const typ = byName.get('solver_typ') ?? '1';
+  const goal: SolverModel['goal'] = typ === '2' ? 'min' : typ === '3' ? 'value' : 'max';
+  const rawVal = byName.get('solver_val');
+  const parsedVal = rawVal !== undefined ? Number(rawVal) : Number.NaN;
+  const nonNegative = (byName.get('solver_neg') ?? '1') !== '2';
+  const eng = byName.get('solver_eng') ?? '0';
+  const method: SolverModel['method'] = eng === '2' ? 'simplex' : eng === '1' ? 'nonlinear' : 'auto';
+
+  const count = Number.parseInt(byName.get('solver_num') ?? '0', 10);
+  const constraints: SolverConstraintSpec[] = [];
+  if (Number.isFinite(count) && count > 0) {
+    for (let n = 1; n <= count; n += 1) {
+      const lhs = byName.get(`solver_lhs${String(n)}`);
+      const relCode = byName.get(`solver_rel${String(n)}`);
+      const op = relCode === undefined ? undefined : SOLVER_CODE_TO_REL[relCode];
+      if (lhs === undefined || lhs === '' || op === undefined) continue;
+      const rhsRaw = byName.get(`solver_rhs${String(n)}`);
+      if (op === 'int' || op === 'bin' || rhsRaw === undefined) {
+        constraints.push({ cell: lhs, op });
+      } else {
+        const rhsNum = Number(rhsRaw);
+        constraints.push({ cell: lhs, op, rhs: rhsRaw !== '' && Number.isFinite(rhsNum) ? rhsNum : rhsRaw });
+      }
+    }
+  }
+
+  return {
+    objective,
+    goal,
+    ...(goal === 'value' && Number.isFinite(parsedVal) ? { value: parsedVal } : {}),
+    variables,
+    ...(constraints.length > 0 ? { constraints } : {}),
+    nonNegative,
+    method,
+    sheet: sheet.name,
+  };
+}
+
+/** Options of {@link createSolverReportSheet}. */
+export interface SolverReportOptions {
+  /** Base worksheet name; deduplicated automatically when taken. */
+  sheetName?: string;
+  /** Locale for section labels (`'fr'` or `'en'`). */
+  locale?: 'fr' | 'en';
+}
+
+/**
+ * Generates a formatted Answer & Sensitivity Report worksheet summarizing a
+ * {@link SolverOutcome} (objective, variable values, constraints binding status & slack).
+ *
+ * @param workbook Workbook receiving the report worksheet.
+ * @param model Solver configuration that was solved.
+ * @param outcome Result returned by {@link solveWorkbook}.
+ * @param options Optional sheet base name and locale.
+ * @returns The newly added report worksheet.
+ */
+export function createSolverReportSheet(
+  workbook: WorkbookModel,
+  model: SolverModel,
+  outcome: SolverOutcome,
+  options: SolverReportOptions = {},
+): SheetModel {
+  const isFr = (options.locale ?? 'fr') === 'fr';
+  const baseName = (options.sheetName ?? (isFr ? 'Rapport Solveur' : 'Solver Report')).slice(0, 26);
+  const existing = new Set(workbook.sheets.map((s) => s.name.toLowerCase()));
+  let finalName = baseName;
+  let suffix = 2;
+  while (existing.has(finalName.toLowerCase())) {
+    finalName = `${baseName} ${String(suffix)}`;
+    suffix += 1;
+  }
+
+  const sheet = addSheet(workbook, finalName);
+  const putRow = (rowIndex: number, values: readonly (string | number)[], bold = false, fillColor?: string): void => {
+    values.forEach((val, colIndex) => {
+      setCellValue(sheet, toCellKey({ row: rowIndex, col: colIndex }), val);
+    });
+    if (bold || fillColor !== undefined) {
+      const range = parseRange(
+        `${toCellKey({ row: rowIndex, col: 0 })}:${toCellKey({ row: rowIndex, col: Math.max(0, values.length - 1) })}`,
+      );
+      if (range !== undefined) {
+        applyStyleToRange(workbook, sheet, range, {
+          ...(bold ? { font: { bold: true } } : {}),
+          ...(fillColor === undefined ? {} : { fill: { pattern: 'solid', fgColor: fillColor } }),
+        });
+      }
+    }
+  };
+
+  let row = 0;
+  putRow(row, [isFr ? 'Rapport de reponse et sensibilite - Solveur CellForge' : 'CellForge Solver Answer & Sensitivity Report'], true, 'FFE2E8F0');
+  row += 2;
+
+  putRow(row, [isFr ? 'Parametre' : 'Parameter', isFr ? 'Valeur' : 'Value'], true, 'FFF1F5F9');
+  row += 1;
+  putRow(row, [isFr ? 'Statut' : 'Status', outcome.status]);
+  row += 1;
+  putRow(row, [isFr ? 'Methode' : 'Method', outcome.method]);
+  row += 1;
+  putRow(row, [isFr ? 'Modele lineaire' : 'Linear model', outcome.linear ? (isFr ? 'Oui' : 'Yes') : (isFr ? 'Non' : 'No')]);
+  row += 1;
+  putRow(row, [isFr ? 'Recalculs' : 'Calculations', outcome.calculations]);
+  row += 1;
+  putRow(row, [isFr ? 'Diagnostic' : 'Message', outcome.message]);
+  row += 2;
+
+  putRow(row, [isFr ? 'Cellule objectif' : 'Objective Cell', isFr ? 'But' : 'Goal', isFr ? 'Valeur finale' : 'Final Value'], true, 'FFF1F5F9');
+  row += 1;
+  putRow(row, [model.objective, model.goal, Number.isFinite(outcome.objective) ? outcome.objective : 'N/A']);
+  row += 2;
+
+  putRow(row, [isFr ? 'Cellule variable' : 'Variable Cell', isFr ? 'Valeur finale' : 'Final Value'], true, 'FFF1F5F9');
+  row += 1;
+  for (const variable of outcome.variables) {
+    putRow(row, [variable.cell, variable.value]);
+    row += 1;
+  }
+  row += 1;
+
+  putRow(
+    row,
+    [
+      isFr ? 'Contrainte' : 'Constraint',
+      isFr ? 'Valeur' : 'Cell Value',
+      isFr ? 'Operateur' : 'Relation',
+      isFr ? 'Borne' : 'Limit',
+      isFr ? 'Etat' : 'Status',
+      isFr ? 'Marge (Slack)' : 'Slack',
+    ],
+    true,
+    'FFF1F5F9',
+  );
+  row += 1;
+  for (const constraint of outcome.constraints) {
+    const binding = constraint.satisfied && Math.abs(constraint.slack) <= 1e-6;
+    const statusText = !constraint.satisfied
+      ? isFr
+        ? 'Violee'
+        : 'Violated'
+      : binding
+        ? isFr
+          ? 'Liee (Binding)'
+          : 'Binding'
+        : isFr
+          ? 'Non liee'
+          : 'Not Binding';
+    putRow(row, [constraint.label, constraint.lhs, constraint.op, constraint.rhs, statusText, constraint.slack]);
+    row += 1;
+  }
+
+  sheet.colWidths.set(0, 26);
+  sheet.colWidths.set(1, 18);
+  sheet.colWidths.set(2, 14);
+  sheet.colWidths.set(3, 14);
+  sheet.colWidths.set(4, 18);
+  sheet.colWidths.set(5, 16);
+  return sheet;
 }

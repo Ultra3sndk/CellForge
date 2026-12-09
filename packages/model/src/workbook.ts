@@ -27,7 +27,9 @@ import { cloneExternalLink } from './external-links.js';
 import { clonePageSetup, retargetPrintNames } from './print.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
+import { cloneRichTextRuns } from './rich-text.js';
 import { cloneConditionalFormat, cloneDataValidation } from './rules.js';
+import { cloneScript } from './scripts.js';
 import { cloneSparkline } from './sparklines.js';
 import type {
   CellModel,
@@ -806,6 +808,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };
       if (cell.l !== undefined) cellCopy.l = { ...cell.l };
+      if (cell.richText !== undefined) cellCopy.richText = cloneRichTextRuns(cell.richText);
       copy.cells.set(key, cellCopy);
     }
     return copy;
@@ -843,6 +846,7 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
       : { externalLinks: workbook.externalLinks.map((link) => cloneExternalLink(link)) }),
     // A query is plain data; `queries.ts` imports this file so we clone via `clonePlain`.
     ...(workbook.queries === undefined ? {} : { queries: clonePlain(workbook.queries) }),
+    ...(workbook.scripts === undefined ? {} : { scripts: workbook.scripts.map((script) => cloneScript(script)) }),
   };
 }
 

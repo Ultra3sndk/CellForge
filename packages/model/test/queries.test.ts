@@ -289,7 +289,7 @@ describe('validateQuery', () => {
     const problems = validateQuery(bad);
     expect(problems.join('\n')).toMatch(/no name/);
     expect(problems.join('\n')).toMatch(/http:\/\/ or https:\/\//);
-    expect(problems.join('\n')).toMatch(/neither CSV nor JSON/);
+    expect(problems.join('\n')).toMatch(/CSV, JSON, or HTML/);
     expect(problems.join('\n')).toMatch(/Step 1/);
     expect(problems.join('\n')).toMatch(/valid worksheet name/);
     expect(problems.join('\n')).toMatch(/anchor/);

@@ -30,14 +30,18 @@ export {
 } from './nonlinear.js';
 
 export {
+  createSolverReportSheet,
   expandReference,
   goalSeekWorkbook,
+  loadSolverModelFromWorkbook,
+  saveSolverModelToWorkbook,
   solveWorkbook,
   type CellAddress,
   type SolverConstraintReport,
   type SolverConstraintSpec,
   type SolverModel,
   type SolverOutcome,
+  type SolverReportOptions,
   type SolverStatus,
   type WorkbookGoalSeek,
   type WorkbookGoalSeekResult,

@@ -19,6 +19,9 @@ import {
   getQuery,
   listQueries,
   loadQueryTable,
+  normalizeRange,
+  parseRange,
+  toCellKey,
   uniqueQueryColumnNames,
   type QueryModel,
   type QuerySourceModel,
@@ -79,9 +82,13 @@ export function querySourceFor(location: string, overrides: Partial<QuerySourceM
       ? 'json'
       : extension === 'csv' || extension === 'tsv' || extension === 'txt'
         ? 'csv'
-        : undefined;
+        : extension === 'html' || extension === 'htm'
+          ? 'html'
+          : undefined;
   const format = overrides.format ?? guessed;
-  if (format === undefined) throw new QueryError(`Cannot tell whether "${location}" is CSV or JSON; state the format.`);
+  if (format === undefined) {
+    throw new QueryError(`Cannot tell whether "${location}" is CSV, JSON or HTML; state the format.`);
+  }
   return { ...overrides, kind, location, format };
 }
 
@@ -290,6 +297,265 @@ export function jsonToTable(text: string, options: { path?: string; headers?: bo
   throw new QueryError('The JSON mixes records, lists and plain values; it has no single table shape.');
 }
 
+/** Strips `<script>` and `<style>` blocks linearly without regex backtracking. */
+function stripHtmlBlocks(html: string, tagName: 'script' | 'style'): string {
+  const lower = html.toLowerCase();
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}>`;
+  let out = '';
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = lower.indexOf(openToken, cursor);
+    if (start < 0) {
+      out += html.slice(cursor);
+      break;
+    }
+    const nextChar = lower.charCodeAt(start + openToken.length);
+    if (nextChar !== 62 && nextChar !== 32 && nextChar !== 9 && nextChar !== 10 && nextChar !== 13 && nextChar !== 47) {
+      out += html.slice(cursor, start + openToken.length);
+      cursor = start + openToken.length;
+      continue;
+    }
+    out += html.slice(cursor, start);
+    const end = lower.indexOf(closeToken, start + openToken.length);
+    if (end < 0) break;
+    cursor = end + closeToken.length;
+  }
+  return out;
+}
+
+/** Decodes common HTML entities and strips HTML tags from cell markup. */
+function htmlCellText(markup: string): string {
+  // Strip tags linearly.
+  let plain = '';
+  let inTag = false;
+  for (let i = 0; i < markup.length; i += 1) {
+    const ch = markup[i]!;
+    if (ch === '<') {
+      inTag = true;
+    } else if (ch === '>') {
+      inTag = false;
+    } else if (!inTag) {
+      plain += ch;
+    }
+  }
+  return plain
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Converts an extracted HTML cell string to a typed {@link QueryValue}. */
+function coerceHtmlValue(raw: string): QueryValue {
+  if (raw === '') return null;
+  const lower = raw.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(raw)) {
+    const num = Number(raw);
+    if (Number.isFinite(num)) return num;
+  }
+  return raw;
+}
+
+/** Extracts top-level `<table>...</table>` inner bodies from an HTML string. */
+function extractHtmlTableBodies(html: string): string[] {
+  const cleaned = stripHtmlBlocks(stripHtmlBlocks(html, 'script'), 'style');
+  const lower = cleaned.toLowerCase();
+  const bodies: string[] = [];
+  let cursor = 0;
+
+  while (cursor < cleaned.length) {
+    const open = lower.indexOf('<table', cursor);
+    if (open < 0) break;
+    const afterOpen = lower.charCodeAt(open + 6);
+    if (afterOpen !== 62 && afterOpen !== 32 && afterOpen !== 9 && afterOpen !== 10 && afterOpen !== 13) {
+      cursor = open + 6;
+      continue;
+    }
+    const openEnd = cleaned.indexOf('>', open + 6);
+    if (openEnd < 0) break;
+
+    let depth = 1;
+    let scan = openEnd + 1;
+    let closeStart = -1;
+    while (scan < cleaned.length && depth > 0) {
+      const nextOpen = lower.indexOf('<table', scan);
+      const nextClose = lower.indexOf('</table', scan);
+      if (nextClose < 0) break;
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        const ch = lower.charCodeAt(nextOpen + 6);
+        if (ch === 62 || ch === 32 || ch === 9 || ch === 10 || ch === 13) depth += 1;
+        scan = nextOpen + 6;
+      } else {
+        depth -= 1;
+        if (depth === 0) {
+          closeStart = nextClose;
+          break;
+        }
+        scan = nextClose + 7;
+      }
+    }
+    if (closeStart < 0) break;
+    bodies.push(cleaned.slice(openEnd + 1, closeStart));
+    const closeEnd = cleaned.indexOf('>', closeStart + 7);
+    cursor = closeEnd < 0 ? cleaned.length : closeEnd + 1;
+  }
+
+  return bodies;
+}
+
+/** Extracts cell texts from one HTML `<table>` body. */
+function parseHtmlRows(tableBody: string): string[][] {
+  const lower = tableBody.toLowerCase();
+  const rows: string[][] = [];
+  let cursor = 0;
+
+  while (cursor < tableBody.length) {
+    const trStart = lower.indexOf('<tr', cursor);
+    if (trStart < 0) break;
+    const trNext = lower.charCodeAt(trStart + 3);
+    if (trNext !== 62 && trNext !== 32 && trNext !== 9 && trNext !== 10 && trNext !== 13) {
+      cursor = trStart + 3;
+      continue;
+    }
+    const trOpenEnd = tableBody.indexOf('>', trStart + 3);
+    if (trOpenEnd < 0) break;
+    const trClose = lower.indexOf('</tr>', trOpenEnd + 1);
+    const nextTr = lower.indexOf('<tr', trOpenEnd + 1);
+    const rowEnd = trClose >= 0 && (nextTr < 0 || trClose < nextTr) ? trClose : nextTr >= 0 ? nextTr : tableBody.length;
+    const rowHtml = tableBody.slice(trOpenEnd + 1, rowEnd);
+    const rowLower = rowHtml.toLowerCase();
+
+    const cells: string[] = [];
+    let cellPos = 0;
+    while (cellPos < rowHtml.length) {
+      const tdPos = rowLower.indexOf('<td', cellPos);
+      const thPos = rowLower.indexOf('<th', cellPos);
+      let start = -1;
+      let tag: 'td' | 'th' = 'td';
+      if (tdPos >= 0 && (thPos < 0 || tdPos < thPos)) {
+        start = tdPos;
+        tag = 'td';
+      } else if (thPos >= 0) {
+        start = thPos;
+        tag = 'th';
+      }
+      if (start < 0) break;
+      const ch = rowLower.charCodeAt(start + 3);
+      if (ch !== 62 && ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13) {
+        cellPos = start + 3;
+        continue;
+      }
+      const openEnd = rowHtml.indexOf('>', start + 3);
+      if (openEnd < 0) break;
+      const closeTag = `</${tag}>`;
+      const closeIdx = rowLower.indexOf(closeTag, openEnd + 1);
+      const cellEnd = closeIdx >= 0 ? closeIdx : rowHtml.length;
+      cells.push(htmlCellText(rowHtml.slice(openEnd + 1, cellEnd)));
+      cellPos = closeIdx >= 0 ? closeIdx + closeTag.length : rowHtml.length;
+    }
+
+    if (cells.length > 0) rows.push(cells);
+    cursor = trClose >= 0 && rowEnd === trClose ? trClose + 5 : rowEnd;
+  }
+
+  return rows;
+}
+
+/**
+ * Parses an HTML document into a {@link QueryTable} from one of its `<table>` elements.
+ *
+ * @param html Raw HTML text.
+ * @param options Table index (0-based, or `path` as numeric index) and whether row 0 is headers.
+ * @returns Parsed table.
+ * @throws QueryError when no `<table>` is found.
+ */
+export function htmlToTable(
+  html: string,
+  options: { headers?: boolean; tableIndex?: number; path?: string } = {},
+): QueryTable {
+  const bodies = extractHtmlTableBodies(html);
+  if (bodies.length === 0) {
+    throw new QueryError('No HTML <table> element was found in the source.');
+  }
+  const requested =
+    options.tableIndex !== undefined
+      ? options.tableIndex
+      : options.path !== undefined && /^\d+$/.test(options.path.trim())
+        ? Number.parseInt(options.path.trim(), 10)
+        : 0;
+  const tableBody = bodies[requested];
+  if (tableBody === undefined) {
+    throw new QueryError(`HTML table index ${String(requested)} does not exist (${String(bodies.length)} found).`);
+  }
+  const rawRows = parseHtmlRows(tableBody);
+  if (rawRows.length === 0) return { columns: [], rows: [] };
+  const width = rawRows.reduce((max, row) => Math.max(max, row.length), 0);
+  const headed = options.headers !== false;
+  const headerTexts = headed ? rawRows[0]! : [];
+  const columns = uniqueQueryColumnNames(Array.from({ length: width }, (_, index) => headerTexts[index] ?? ''));
+  const dataRows = (headed ? rawRows.slice(1) : rawRows).map((row) =>
+    columns.map((_, index) => coerceHtmlValue(row[index] ?? '')),
+  );
+  return { columns, rows: dataRows };
+}
+
+/**
+ * Reads a previously loaded query table back from its worksheet range so
+ * `mergeQuery` and `appendQuery` steps can reference sibling queries.
+ */
+function readLoadedTables(workbook: WorkbookModel, excludeName: string): Map<string, QueryTable> {
+  const map = new Map<string, QueryTable>();
+  const skip = excludeName.toLocaleLowerCase();
+  for (const query of listQueries(workbook)) {
+    if (query.name.toLocaleLowerCase() === skip || query.loaded === undefined) continue;
+    const sheet = workbook.sheets.find((s) => s.name === query.loaded!.sheet);
+    const parsed = parseRange(query.loaded.range);
+    if (sheet === undefined || parsed === undefined) continue;
+    const bounds = normalizeRange(parsed);
+    const width = bounds.end.col - bounds.start.col + 1;
+    if (width <= 0) continue;
+
+    const headerCells: string[] = [];
+    for (let c = bounds.start.col; c <= bounds.end.col; c += 1) {
+      const cell = sheet.cells.get(toCellKey({ row: bounds.start.row, col: c }));
+      headerCells.push(cell?.v === undefined || cell.v === null ? '' : String(cell.v));
+    }
+    const columns = uniqueQueryColumnNames(headerCells);
+    const rows: QueryValue[][] = [];
+    for (let r = bounds.start.row + 1; r <= bounds.end.row; r += 1) {
+      const row: QueryValue[] = [];
+      for (let c = bounds.start.col; c <= bounds.end.col; c += 1) {
+        const cell = sheet.cells.get(toCellKey({ row: r, col: c }));
+        if (cell === undefined || cell.v === undefined || cell.v === null) {
+          row.push(null);
+        } else if (typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string') {
+          row.push(cell.v);
+        } else {
+          row.push(String(cell.v));
+        }
+      }
+      rows.push(row);
+    }
+    map.set(query.name.toLocaleLowerCase(), { columns, rows });
+  }
+  return map;
+}
+
 /**
  * Parses the text a source returned.
  *
@@ -298,15 +564,22 @@ export function jsonToTable(text: string, options: { path?: string; headers?: bo
  * @returns The table, before any step.
  */
 export function parseSourceText(source: QuerySourceModel, text: string): QueryTable {
-  return source.format === 'json'
-    ? jsonToTable(text, {
-        ...(source.path === undefined ? {} : { path: source.path }),
-        ...(source.headers === undefined ? {} : { headers: source.headers }),
-      })
-    : csvToTable(text, {
-        ...(source.delimiter === undefined ? {} : { delimiter: source.delimiter }),
-        ...(source.headers === undefined ? {} : { headers: source.headers }),
-      });
+  if (source.format === 'json') {
+    return jsonToTable(text, {
+      ...(source.path === undefined ? {} : { path: source.path }),
+      ...(source.headers === undefined ? {} : { headers: source.headers }),
+    });
+  }
+  if (source.format === 'html') {
+    return htmlToTable(text, {
+      ...(source.path === undefined ? {} : { path: source.path }),
+      ...(source.headers === undefined ? {} : { headers: source.headers }),
+    });
+  }
+  return csvToTable(text, {
+    ...(source.delimiter === undefined ? {} : { delimiter: source.delimiter }),
+    ...(source.headers === undefined ? {} : { headers: source.headers }),
+  });
 }
 
 /**
@@ -338,12 +611,17 @@ async function readSource(query: QueryModel, host: QueryHost): Promise<string> {
  *
  * @param query Query to run.
  * @param host What the host can read.
+ * @param relatedTables Optional tables from sibling queries for `mergeQuery`/`appendQuery`.
  * @returns The table the steps produce.
  * @throws QueryError when reading, parsing or a step fails.
  */
-export async function runQuery(query: QueryModel, host: QueryHost): Promise<QueryTable> {
+export async function runQuery(
+  query: QueryModel,
+  host: QueryHost,
+  relatedTables?: ReadonlyMap<string, QueryTable>,
+): Promise<QueryTable> {
   const text = await readSource(query, host);
-  return applyQuerySteps(parseSourceText(query.source, text), query.steps);
+  return applyQuerySteps(parseSourceText(query.source, text), query.steps, relatedTables);
 }
 
 /**
@@ -364,7 +642,8 @@ export async function refreshQuery(
   const query = getQuery(workbook, name);
   if (query === undefined) return { name, status: 'failed', rows: 0, columns: 0, error: `There is no query named "${name}".` };
   try {
-    const table = await runQuery(query, host);
+    const relatedTables = readLoadedTables(workbook, query.name);
+    const table = await runQuery(query, host, relatedTables);
     const loaded = loadQueryTable(workbook, query, table, options);
     return { name: query.name, status: 'refreshed', rows: table.rows.length, columns: table.columns.length, range: `${loaded.sheet}!${loaded.range}` };
   } catch (error) {

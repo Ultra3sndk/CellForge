@@ -195,6 +195,7 @@ export function digestOf(model: WorkbookModel): Digest {
     },
     'workbook.externalLinks': { value: render(model.externalLinks) },
     'workbook.queries': { value: render(model.queries) },
+    'workbook.scripts': { value: render(model.scripts) },
     'workbook.sheetNames': { value: render(model.sheets.map((sheet) => sheet.name)) },
   };
   model.sheets.forEach((sheet) => {

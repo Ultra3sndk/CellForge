@@ -42,6 +42,7 @@ export interface MenuCopy {
   copy: string;
   paste: string;
   pasteSpecial: string;
+  editRichText: string;
   find: string;
   replace: string;
   selectAll: string;
@@ -60,13 +61,17 @@ export interface MenuCopy {
   dataValidation: string;
   removeDuplicates: string;
   textToColumns: string;
+  flashFill: string;
   nameManager: string;
   manageQueries: string;
   manageExternalLinks: string;
   tools: string;
   goalSeek: string;
   solver: string;
+  formulaAudit: string;
+  automationScripts: string;
   view: string;
+  toggleFormulas: string;
   freezePanes: string;
   freezeTopRow: string;
   freezeFirstCol: string;
@@ -105,6 +110,7 @@ const FRENCH: MenuCopy = {
   copy: 'Copier',
   paste: 'Coller',
   pasteSpecial: 'Collage spécial…',
+  editRichText: 'Texte riche de la cellule…',
   find: 'Rechercher…',
   replace: 'Rechercher et remplacer…',
   selectAll: 'Tout sélectionner',
@@ -123,13 +129,17 @@ const FRENCH: MenuCopy = {
   dataValidation: 'Validation des données…',
   removeDuplicates: 'Supprimer les doublons…',
   textToColumns: 'Convertir (texte en colonnes)…',
+  flashFill: 'Remplissage instantané',
   nameManager: 'Gestionnaire de noms…',
   manageQueries: 'Requêtes d’import…',
   manageExternalLinks: 'Liaisons externes…',
   tools: 'Outils',
   goalSeek: 'Valeur cible…',
   solver: 'Solveur…',
+  formulaAudit: 'Audit de formules…',
+  automationScripts: 'Scripts d’automatisation…',
   view: 'Affichage',
+  toggleFormulas: 'Afficher les formules',
   freezePanes: 'Figer les volets (cellule active)',
   freezeTopRow: 'Figer la ligne supérieure',
   freezeFirstCol: 'Figer la première colonne',
@@ -168,6 +178,7 @@ const ENGLISH: MenuCopy = {
   copy: 'Copy',
   paste: 'Paste',
   pasteSpecial: 'Paste special…',
+  editRichText: 'Cell rich text…',
   find: 'Find…',
   replace: 'Find and replace…',
   selectAll: 'Select all',
@@ -186,13 +197,17 @@ const ENGLISH: MenuCopy = {
   dataValidation: 'Data validation…',
   removeDuplicates: 'Remove duplicates…',
   textToColumns: 'Text to columns…',
+  flashFill: 'Flash Fill',
   nameManager: 'Name manager…',
   manageQueries: 'Import queries…',
   manageExternalLinks: 'External links…',
   tools: 'Tools',
   goalSeek: 'Goal Seek…',
   solver: 'Solver…',
+  formulaAudit: 'Formula audit…',
+  automationScripts: 'Automation scripts…',
   view: 'View',
+  toggleFormulas: 'Show formulas',
   freezePanes: 'Freeze panes (active cell)',
   freezeTopRow: 'Freeze top row',
   freezeFirstCol: 'Freeze first column',
@@ -315,6 +330,7 @@ export function applicationMenu(
         { role: 'copy', label: copy.copy },
         { role: 'paste', label: copy.paste },
         { label: copy.pasteSpecial, accelerator: 'CmdOrCtrl+Shift+V', click: () => send({ command: 'paste-special' }) },
+        { label: copy.editRichText, click: () => send({ command: 'edit-rich-text' }) },
         { type: 'separator' },
         { label: copy.find, accelerator: 'CmdOrCtrl+F', click: () => send({ command: 'find' }) },
         { label: copy.replace, accelerator: 'CmdOrCtrl+H', click: () => send({ command: 'replace' }) },
@@ -343,6 +359,7 @@ export function applicationMenu(
         { type: 'separator' },
         { label: copy.removeDuplicates, click: () => send({ command: 'remove-duplicates' }) },
         { label: copy.textToColumns, click: () => send({ command: 'text-to-columns' }) },
+        { label: copy.flashFill, accelerator: 'CmdOrCtrl+E', click: () => send({ command: 'flash-fill' }) },
         { label: copy.nameManager, accelerator: 'CmdOrCtrl+F3', click: () => send({ command: 'name-manager' }) },
         { type: 'separator' },
         { label: copy.manageQueries, click: () => send({ command: 'manage-queries' }) },
@@ -354,6 +371,9 @@ export function applicationMenu(
       submenu: [
         { label: copy.goalSeek, accelerator: 'CmdOrCtrl+Shift+K', click: () => send({ command: 'goal-seek' }) },
         { label: copy.solver, accelerator: 'CmdOrCtrl+Shift+L', click: () => send({ command: 'solver' }) },
+        { type: 'separator' },
+        { label: copy.formulaAudit, accelerator: 'CmdOrCtrl+Shift+A', click: () => send({ command: 'formula-audit' }) },
+        { label: copy.automationScripts, click: () => send({ command: 'automation-scripts' }) },
       ],
     },
     {
@@ -375,6 +395,7 @@ export function applicationMenu(
         { label: copy.freezeFirstCol, click: () => send({ command: 'freeze-first-col' }) },
         { label: copy.unfreezePanes, click: () => send({ command: 'unfreeze-panes' }) },
         { label: copy.pivotPanel, click: () => send({ command: 'pivot-panel' }) },
+        { label: copy.toggleFormulas, accelerator: 'CmdOrCtrl+`', click: () => send({ command: 'toggle-formulas' }) },
         { type: 'separator' },
         { role: 'reload', label: copy.reload },
         { role: 'toggleDevTools', label: copy.developerTools },

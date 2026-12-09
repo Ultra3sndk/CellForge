@@ -257,12 +257,14 @@ export {
 export {
   QueryError,
   addQuery,
+  appendQueryTables,
   applyQuerySteps,
   cloneQuery,
   createQuery,
   getQuery,
   listQueries,
   loadQueryTable,
+  mergeQueryTables,
   readLoadedTable,
   removeQuery,
   replaceQuery,
@@ -270,6 +272,29 @@ export {
   validateQuery,
   type QueryTable,
 } from './queries.js';
+
+export {
+  clearCellRichText,
+  cloneRichTextRuns,
+  normalizeRichTextRuns,
+  plainTextFromRuns,
+  setCellRichText,
+} from './rich-text.js';
+
+export {
+  applyFlashFill,
+  inferFlashFill,
+  type FlashFillExample,
+} from './flash-fill.js';
+
+export {
+  cloneScript,
+  createScript,
+  nextScriptId,
+  removeScript,
+  upsertScript,
+  validateScript,
+} from './scripts.js';
 
 export {
   addSparkline,
@@ -338,10 +363,12 @@ export {
 export {
   EXCEL_ERROR_VALUES,
   type AlignmentModel,
+  type AutomationScriptModel,
   type BorderEdgeModel,
   type BordersModel,
   type CellModel,
   type CellProtectionModel,
+  type RichTextRunModel,
   type ConditionalFormatOperator,
   type ConditionalFormatRuleKind,
   type ConditionalFormatRuleModel,

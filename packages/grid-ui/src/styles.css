@@ -1591,6 +1591,195 @@ body {
   border: 0.5px solid #c5cad3;
 }
 
+/* --- Palier 3: Formula Audit Overlay, Rich Text, Scripts & Query Preview --- */
+
+.cf-audit-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  overflow: hidden;
+}
+
+.cf-audit-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cf-formula-badge {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #1e3a8a;
+  background: rgba(239, 246, 255, 0.94);
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
+
+.cf-audit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-code-pill {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--cf-surface-muted);
+  border: 1px solid var(--cf-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.cf-dialog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cf-audit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cf-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.cf-chip-blue {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.cf-chip-green {
+  background: rgba(5, 150, 105, 0.12);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.3);
+}
+
+.cf-audit-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.cf-audit-step {
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-audit-arrow {
+  color: var(--cf-text-muted);
+}
+
+.cf-richtext-preview {
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-surface);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cf-richtext-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cf-richtext-input {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.cf-richtext-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cf-richtext-size {
+  width: 56px;
+}
+
+.cf-code-editor {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-surface);
+  color: var(--cf-text);
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.cf-script-console {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-surface-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.cf-query-preview-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--cf-border);
+  border-radius: 6px;
+}
+
+.cf-query-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.cf-query-preview-table th,
+.cf-query-preview-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--cf-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.cf-query-preview-table th {
+  background: var(--cf-surface-muted);
+  font-weight: 600;
+}
+
 /* --- Subtle Scrollbars --- */
 
 .cf-palette-list::-webkit-scrollbar,
