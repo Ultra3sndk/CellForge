@@ -66,6 +66,10 @@ export default {
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
     shortcutName: 'CellForge',
+    artifactName: '${productName}-${version}-${arch}-Setup.${ext}',
+  },
+  portable: {
+    artifactName: '${productName}-${version}-${arch}-Portable.${ext}',
   },
   mac: {
     icon: 'build/icon.icns',

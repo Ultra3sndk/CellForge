@@ -28,7 +28,7 @@ et produit `latest.json` ainsi que `apps/desktop/release/SHA256SUMS.txt`.
 | Plateforme | Cible | État |
 | --- | --- | --- |
 | macOS | `dmg`, universel | **Construit, signé Developer ID (`27UVP5RX47`), notarisé Apple et vérifié** (`spctl` + `smoke:packaged` 5/5) |
-| Windows | `nsis`, `portable` | Configuré, buildable sur Windows (`pnpm package:win`) ; non signé |
+| Windows | `nsis`, `portable` | **Construit et vérifié sur Windows 11 (`x64`)** (`CellForge-1.1.1-x64-Setup.exe` 117,7 Mo, `CellForge-1.1.1-x64-Portable.exe` 107,0 Mo, `app.asar` 28 fichiers / 9,1 Mo, `smoke:packaged` 5/5, `SHA256SUMS.txt`) ; non signé |
 | Linux | `AppImage`, `deb` | Configuré, buildable sur Linux (`pnpm package:linux`) ; non signé |
 
 Pour macOS, la distribution v1.1.1 (build `3`) a produit `CellForge-1.1.1-universal.dmg`
