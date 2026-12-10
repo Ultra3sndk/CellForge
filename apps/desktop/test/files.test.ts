@@ -103,18 +103,23 @@ describe('writeFileAtomic', () => {
     await rm(target);
     const locked = path.join(directory, 'verrouille');
     await mkdir(locked);
-    await writeFileAtomic(path.join(locked, 'document.xlsx'), new TextEncoder().encode('version enregistrée'));
+    const lockedFile = path.join(locked, 'document.xlsx');
+    await writeFileAtomic(lockedFile, new TextEncoder().encode('version enregistrée'));
 
     const { chmod } = await import('node:fs/promises');
-    await chmod(locked, 0o500);
+    // Windows NTFS ignores POSIX directory read-only mode bits (`chmod(dir, 0o500)`),
+    // whereas marking the target file read-only (`0o444`) makes `rename` reject with EPERM
+    // and exercises the exact same temp-file cleanup and preservation path.
+    const lockTarget = process.platform === 'win32' ? lockedFile : locked;
+    await chmod(lockTarget, process.platform === 'win32' ? 0o444 : 0o500);
     try {
       await expect(
-        writeFileAtomic(path.join(locked, 'document.xlsx'), new TextEncoder().encode('nouvelle version')),
+        writeFileAtomic(lockedFile, new TextEncoder().encode('nouvelle version')),
       ).rejects.toThrow();
-      expect(await textOf(path.join(locked, 'document.xlsx'))).toBe('version enregistrée');
+      expect(await textOf(lockedFile)).toBe('version enregistrée');
       expect(await temporaryFiles(locked)).toEqual([]);
     } finally {
-      await chmod(locked, 0o700);
+      await chmod(lockTarget, process.platform === 'win32' ? 0o600 : 0o700);
     }
   });
 

@@ -48,6 +48,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Configure Linux Electron SUID sandbox
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter @cellforge/desktop exec node -e "require('electron')"
+          SANDBOX=$(find node_modules -name chrome-sandbox -type f | head -1)
+          test -n "$SANDBOX"
+          sudo chown root:root "$SANDBOX"
+          sudo chmod 4755 "$SANDBOX"
+
       - name: Lint checks
         run: pnpm lint
 
@@ -113,6 +122,15 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Configure Linux Electron SUID sandbox
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter @cellforge/desktop exec node -e "require('electron')"
+          SANDBOX=$(find node_modules -name chrome-sandbox -type f | head -1)
+          test -n "$SANDBOX"
+          sudo chown root:root "$SANDBOX"
+          sudo chmod 4755 "$SANDBOX"
 
       # No certificate is configured, so the installers build and work but come
       # out unsigned: SmartScreen and Gatekeeper warn. Signing is a decision for
