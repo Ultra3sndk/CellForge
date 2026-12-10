@@ -12,6 +12,7 @@
  */
 
 import { registerExtraFunctions } from './functions-extra.js';
+import { registerPalier4Functions } from './functions-palier4.js';
 import {
   MAX_ARRAY_CELLS,
   arrayOf,
@@ -1006,3 +1007,4 @@ register('MAKEARRAY', ([rowsArg, colsArg, lambdaArg], context) => {
 });
 
 registerExtraFunctions(register);
+registerPalier4Functions(register);

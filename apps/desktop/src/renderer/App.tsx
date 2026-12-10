@@ -46,16 +46,20 @@ import {
   HyperlinkDialog,
   NameManagerDialog,
   PageSetupPdfDialog,
+  PasswordDialog,
   PasteSpecialDialog,
   PivotDialog,
   PivotSidePanel,
   QueriesDialog,
   RichTextDialog,
   ScriptsDialog,
+  SheetProtectionDialog,
+  SlicerDialog,
   SolverDialog,
   SortFilterDialog,
   SparklineDialog,
   TableDialog,
+  ThreadedCommentsDialog,
   copyFor,
   differences,
   digestOf,
@@ -79,6 +83,7 @@ import {
   suggestedWorkbookName,
 } from './save-path.js';
 import {
+  EncryptedWorkbookError,
   lossFeatures,
   refreshExternalLinks,
   refreshQueries,
@@ -244,6 +249,11 @@ export function App(): ReactElement {
     | { kind: 'formula-audit'; audit: FormulaAuditSnapshot; showFormulas: boolean }
     | { kind: 'rich-text'; workbook: WorkbookModel; sheetIndex: number; cellKey: string }
     | { kind: 'scripts'; workbook: WorkbookModel }
+    | { kind: 'protect-sheet'; workbook: WorkbookModel; sheetIndex: number; selectionRange: string }
+    | { kind: 'slicer'; workbook: WorkbookModel; sheetIndex: number }
+    | { kind: 'threaded-comments'; workbook: WorkbookModel; sheetIndex: number; initialCell: string }
+    | { kind: 'password-open'; file: OpenedFile; errorMessage?: string }
+    | { kind: 'password-save' }
     | undefined
   >(undefined);
   const [pivotPanelWorkbook, setPivotPanelWorkbook] = useState<{ workbook: WorkbookModel; sheetIndex: number } | undefined>(
@@ -317,12 +327,65 @@ export function App(): ReactElement {
   );
 
   const loadFile = useCallback(
-    async (file: OpenedFile) => {
-      const { model, report } = await readWorkbookOffThread(file.bytes, { id: `workbook-${file.path}` });
-      applyModel(model, report, file.path);
-      await discardRecovery();
+    async (file: OpenedFile, password?: string) => {
+      try {
+        const { model, report } = await readWorkbookOffThread(file.bytes, {
+          id: `workbook-${file.path}`,
+          ...(password === undefined ? {} : { password }),
+        });
+        setActiveDialog((curr) => (curr?.kind === 'password-open' ? undefined : curr));
+        applyModel(model, report, file.path);
+        await discardRecovery();
+      } catch (error) {
+        if (error instanceof EncryptedWorkbookError && (error.reason === 'passwordRequired' || error.reason === 'invalidPassword')) {
+          setActiveDialog({
+            kind: 'password-open',
+            file,
+            ...(error.reason === 'invalidPassword' ? { errorMessage: copy.passwordInvalidNotice } : {}),
+          });
+          return;
+        }
+        throw error;
+      }
     },
-    [applyModel, discardRecovery],
+    [applyModel, copy.passwordInvalidNotice, discardRecovery],
+  );
+
+  const saveEncrypted = useCallback(
+    async (password: string): Promise<boolean> => {
+      if (window.cellforge === undefined) {
+        setNotice(appCopy.noFileAccess);
+        return false;
+      }
+      if (savingRef.current) return false;
+      const model = handleRef.current?.readWorkbook();
+      if (model === undefined) return false;
+      savingRef.current = true;
+      const report: CompatibilityReport = { preserved: [], degraded: [], dropped: [], parts: [] };
+      try {
+        const bytes = await writeWorkbookOffThread(model, { report, password });
+        const result = await bridge.saveFile({
+          suggestedName: suggestedWorkbookName(documentName),
+          bytes,
+        });
+        if (result.canceled || result.path === undefined) return false;
+        pathRef.current = result.path;
+        setDocumentPath(result.path);
+        showLosses(report, false);
+        handleRef.current?.markSaved();
+        dirtyRef.current = false;
+        setDirty(false);
+        await discardRecovery();
+        setNotice(appCopy.encryptedSavedNotice(baseName(result.path)));
+        return true;
+      } catch (error) {
+        setNotice(`${copy.saveFailed} : ${messageOf(error)}`);
+        return false;
+      } finally {
+        savingRef.current = false;
+      }
+    },
+    [appCopy, bridge, copy.saveFailed, discardRecovery, documentName, showLosses],
   );
 
   const save = useCallback(
@@ -825,7 +888,10 @@ export function App(): ReactElement {
         | 'sparkline'
         | 'formula-audit'
         | 'rich-text'
-        | 'scripts',
+        | 'scripts'
+        | 'protect-sheet'
+        | 'slicer'
+        | 'threaded-comments',
     ) => {
       const model = handleRef.current?.readWorkbook();
       if (model === undefined) return;
@@ -903,6 +969,15 @@ export function App(): ReactElement {
           return;
         case 'scripts':
           setActiveDialog({ kind: 'scripts', workbook: model });
+          return;
+        case 'protect-sheet':
+          setActiveDialog({ kind: 'protect-sheet', workbook: model, sheetIndex, selectionRange: selection || firstCell });
+          return;
+        case 'slicer':
+          setActiveDialog({ kind: 'slicer', workbook: model, sheetIndex });
+          return;
+        case 'threaded-comments':
+          setActiveDialog({ kind: 'threaded-comments', workbook: model, sheetIndex, initialCell: firstCell });
           return;
         case 'queries':
         case 'external-links':
@@ -1256,6 +1331,9 @@ export function App(): ReactElement {
         case 'save-as':
           void save(true);
           return;
+        case 'save-encrypted':
+          setActiveDialog({ kind: 'password-save' });
+          return;
         case 'undo':
           handleRef.current?.undo();
           return;
@@ -1310,11 +1388,17 @@ export function App(): ReactElement {
         case 'insert-pivot':
           openDialog('pivot');
           return;
+        case 'insert-slicer':
+          openDialog('slicer');
+          return;
         case 'pivot-panel':
           togglePivotPanel();
           return;
         case 'insert-comment':
           openDialog('comment');
+          return;
+        case 'threaded-comments':
+          openDialog('threaded-comments');
           return;
         case 'insert-drawing':
           openDialog('drawing');
@@ -1366,6 +1450,9 @@ export function App(): ReactElement {
           return;
         case 'automation-scripts':
           openDialog('scripts');
+          return;
+        case 'protect-sheet':
+          openDialog('protect-sheet');
           return;
         case 'freeze-panes':
           updateFreezePanes('active');
@@ -1694,6 +1781,30 @@ export function App(): ReactElement {
         run: () => openDialog('scripts'),
       },
       {
+        id: 'protect-sheet',
+        category: copy.categoryAnalysis,
+        label: copy.protectionTitle,
+        run: () => openDialog('protect-sheet'),
+      },
+      {
+        id: 'insert-slicer',
+        category: copy.categoryInsert,
+        label: copy.slicerDialogTitle,
+        run: () => openDialog('slicer'),
+      },
+      {
+        id: 'threaded-comments',
+        category: copy.categoryInsert,
+        label: copy.threadedDialogTitle,
+        run: () => openDialog('threaded-comments'),
+      },
+      {
+        id: 'save-encrypted',
+        category: copy.categoryFile,
+        label: copy.passwordSaveTitle,
+        run: () => setActiveDialog({ kind: 'password-save' }),
+      },
+      {
         id: 'flash-fill',
         category: copy.categoryData,
         label: copy.flashFillLabel,
@@ -1755,10 +1866,21 @@ export function App(): ReactElement {
         updateBadge={updateBadge}
         onOpenHyperlink={openHyperlinkTarget}
         onValidationRejected={(reason) => setNotice(appCopy.validationRejectedNotice(reason))}
+        onProtectionRejected={(reason) => setNotice(reason)}
         onEditComment={(cellRef) => {
           const model = handleRef.current?.readWorkbook();
           if (model === undefined) return;
           setActiveDialog({ kind: 'comment', workbook: model, sheetIndex: model.activeSheet, initialCell: cellRef });
+        }}
+        onEditThreadedComment={(cellRef) => {
+          const model = handleRef.current?.readWorkbook();
+          if (model === undefined) return;
+          setActiveDialog({
+            kind: 'threaded-comments',
+            workbook: model,
+            sheetIndex: model.activeSheet,
+            initialCell: cellRef,
+          });
         }}
         onEditDrawing={() => openDialog('drawing')}
         {...(auditArrows.length === 0 ? {} : { auditArrows })}
@@ -1771,7 +1893,12 @@ export function App(): ReactElement {
                   workbook={pivotPanelWorkbook.workbook}
                   sheetIndex={pivotPanelWorkbook.sheetIndex}
                   onClose={() => setPivotPanelWorkbook(undefined)}
-                  onCommit={(next) => commitWorkbookMutation(next)}
+                  onCommit={(next, detailSheetName) =>
+                    commitWorkbookMutation(
+                      next,
+                      detailSheetName === undefined ? undefined : appCopy.pivotDrillDownNotice(detailSheetName),
+                    )
+                  }
                 />
               ),
             })}
@@ -2034,6 +2161,64 @@ export function App(): ReactElement {
           onClose={() => setActiveDialog(undefined)}
           onCommit={(next, msg) => commitWorkbookMutation(next, msg)}
           onRunScript={(wb, code) => runWorkbookScript(wb, code)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'protect-sheet' ? (
+        <SheetProtectionDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          selectionRange={activeDialog.selectionRange}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next, protectedNow) => commitWorkbookMutation(next, appCopy.sheetProtectedNotice(protectedNow))}
+        />
+      ) : null}
+      {activeDialog?.kind === 'slicer' ? (
+        <SlicerDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next, addedName) =>
+            commitWorkbookMutation(next, addedName === undefined ? undefined : appCopy.slicerAddedNotice(addedName))
+          }
+        />
+      ) : null}
+      {activeDialog?.kind === 'threaded-comments' ? (
+        <ThreadedCommentsDialog
+          copy={copy}
+          workbook={activeDialog.workbook}
+          sheetIndex={activeDialog.sheetIndex}
+          initialCell={activeDialog.initialCell}
+          onClose={() => setActiveDialog(undefined)}
+          onCommit={(next) => commitWorkbookMutation(next)}
+        />
+      ) : null}
+      {activeDialog?.kind === 'password-open' ? (
+        <PasswordDialog
+          copy={copy}
+          mode="open"
+          fileName={activeDialog.file.name}
+          {...(activeDialog.errorMessage === undefined ? {} : { errorMessage: activeDialog.errorMessage })}
+          onCancel={() => setActiveDialog(undefined)}
+          onSubmit={(password) => {
+            void loadFile(activeDialog.file, password).catch((err) => {
+              setActiveDialog(undefined);
+              setNotice(`${copy.openFailed} : ${messageOf(err)}`);
+            });
+          }}
+        />
+      ) : null}
+      {activeDialog?.kind === 'password-save' ? (
+        <PasswordDialog
+          copy={copy}
+          mode="save"
+          fileName={documentName}
+          onCancel={() => setActiveDialog(undefined)}
+          onSubmit={(password) => {
+            setActiveDialog(undefined);
+            void saveEncrypted(password);
+          }}
         />
       ) : null}
     </>

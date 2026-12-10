@@ -6,6 +6,7 @@
  */
 
 import {
+  columnIndexToName,
   expandStructuredReferences,
   formatRangeA1,
   normalizeRange,
@@ -72,7 +73,15 @@ export function formatFormulaNode(node: Node): string {
     case 'name':
       return node.name;
     case 'ref': {
-      const range = formatRangeA1({ start: node.from, end: node.to });
+      const range =
+        node.wholeCol === true
+          ? `${columnIndexToName(node.from.col)}:${columnIndexToName(node.to.col)}`
+          : node.wholeRow === true
+            ? `${node.from.row + 1}:${node.to.row + 1}`
+            : formatRangeA1({ start: node.from, end: node.to });
+      if (node.sheet !== undefined && node.endSheet !== undefined) {
+        return `'${node.sheet.replace(/'/g, "''")}:${node.endSheet.replace(/'/g, "''")}'!${range}`;
+      }
       return node.sheet === undefined ? range : qualifyReference(node.sheet, range);
     }
     case 'unary':
@@ -132,18 +141,35 @@ function collectNodeRefs(
 ): void {
   switch (node.t) {
     case 'ref': {
-      const targetSheet = node.sheet === undefined ? currentSheet : sheetByName(workbook, node.sheet);
-      const sheetName = targetSheet?.name ?? node.sheet ?? currentSheet.name;
       const bounds = normalizeRange({ start: node.from, end: node.to });
-      const rangeA1 = formatRangeA1(bounds);
-      const dedupKey = `${sheetName.toLowerCase()}!${rangeA1}`;
-      if (!seen.has(dedupKey)) {
-        seen.add(dedupKey);
-        const label =
-          sheetName.toLowerCase() === currentSheet.name.toLowerCase()
-            ? rangeA1
-            : qualifyReference(sheetName, rangeA1);
-        out.push({ sheet: sheetName, from: bounds.start, to: bounds.end, rangeA1, label });
+      const rangeA1 =
+        node.wholeCol === true
+          ? `${columnIndexToName(bounds.start.col)}:${columnIndexToName(bounds.end.col)}`
+          : node.wholeRow === true
+            ? `${bounds.start.row + 1}:${bounds.end.row + 1}`
+            : formatRangeA1(bounds);
+      const targetSheets: SheetModel[] = [];
+      if (node.sheet !== undefined && node.endSheet !== undefined) {
+        const s1 = workbook.sheets.findIndex((s) => s.name.toLowerCase() === node.sheet!.toLowerCase());
+        const s2 = workbook.sheets.findIndex((s) => s.name.toLowerCase() === node.endSheet!.toLowerCase());
+        if (s1 >= 0 && s2 >= 0) {
+          targetSheets.push(...workbook.sheets.slice(Math.min(s1, s2), Math.max(s1, s2) + 1));
+        }
+      } else {
+        const targetSheet = node.sheet === undefined ? currentSheet : sheetByName(workbook, node.sheet);
+        if (targetSheet !== undefined) targetSheets.push(targetSheet);
+      }
+      const names = targetSheets.length > 0 ? targetSheets.map((s) => s.name) : [node.sheet ?? currentSheet.name];
+      for (const sheetName of names) {
+        const dedupKey = `${sheetName.toLowerCase()}!${rangeA1}`;
+        if (!seen.has(dedupKey)) {
+          seen.add(dedupKey);
+          const label =
+            sheetName.toLowerCase() === currentSheet.name.toLowerCase()
+              ? rangeA1
+              : qualifyReference(sheetName, rangeA1);
+          out.push({ sheet: sheetName, from: bounds.start, to: bounds.end, rangeA1, label });
+        }
       }
       return;
     }

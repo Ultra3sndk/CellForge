@@ -36,8 +36,11 @@ import {
   cloneQuery,
   cloneRichTextRuns,
   cloneScript,
+  cloneSheetProtection,
+  cloneSlicer,
   cloneSparkline,
   cloneStyle,
+  cloneThreadedComment,
   createStyleTable,
   forEachCellInRange,
   formatRangeA1,
@@ -675,6 +678,15 @@ function copyUnshown(source: SheetModel | undefined, target: SheetModel): void {
   }
   if (source.sparklines !== undefined) {
     target.sparklines = source.sparklines.map((sparkline) => cloneSparkline(sparkline));
+  }
+  if (source.protection !== undefined) {
+    target.protection = cloneSheetProtection(source.protection);
+  }
+  if (source.threadedComments !== undefined) {
+    target.threadedComments = source.threadedComments.map((tc) => cloneThreadedComment(tc));
+  }
+  if (source.slicers !== undefined) {
+    target.slicers = source.slicers.map((slicer) => cloneSlicer(slicer));
   }
 }
 

@@ -23,6 +23,7 @@ import {
 import { read } from 'xlsx-format';
 
 import { ArchiveLimitError, safeUnzip } from './archive.js';
+import { decryptWorkbookBytes, isEncryptedWorkbook } from './encryption.js';
 import { extractCharts } from './charts.js';
 import { extractPivots } from './pivots.js';
 import { extractTables } from './tables.js';
@@ -34,6 +35,9 @@ import { extractSheetRules } from './rules.js';
 import { extractSparklines } from './sparklines.js';
 import { extractRichText } from './rich-text.js';
 import { extractScripts } from './scripts.js';
+import { extractSheetProtection } from './protection.js';
+import { extractThreadedComments } from './threaded-comments.js';
+import { extractSlicers } from './slicers.js';
 import {
   inventoryArchive,
   inventoryWorkbook,
@@ -61,6 +65,8 @@ export interface ReadWorkbookOptions {
    * sheet protection. On by default: the report is only useful if it is complete.
    */
   deepInspection?: boolean;
+  /** Optional password used to decrypt password-protected ECMA-376 `.xlsx` workbooks. */
+  password?: string;
 }
 
 /** Result of reading a workbook. */
@@ -79,9 +85,12 @@ export interface ReadWorkbookResult {
  * @throws {Error} When the content is not a readable workbook.
  */
 export async function readWorkbook(
-  bytes: Uint8Array,
+  rawBytes: Uint8Array,
   options: ReadWorkbookOptions = {},
 ): Promise<ReadWorkbookResult> {
+  const bytes = isEncryptedWorkbook(rawBytes)
+    ? await decryptWorkbookBytes(rawBytes, options.password)
+    : rawBytes;
   // Decompress once and share across inventory, pre-read repair, and raw XML merge.
   let unzipped: Record<string, Uint8Array> | undefined;
   try {
@@ -166,6 +175,9 @@ export async function readWorkbook(
   extractSheetRules(model);
   extractSparklines(model);
   extractScripts(model);
+  extractSheetProtection(model);
+  extractThreadedComments(model);
+  extractSlicers(model);
   const richTextResult = extractRichText(unzipped, model);
   if (unzipped !== undefined) {
     findings.richText = richTextResult.hasUnmodeledRichText;

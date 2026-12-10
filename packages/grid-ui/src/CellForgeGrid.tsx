@@ -19,6 +19,7 @@ import {
   createChart,
   createEmptyWorkbook,
   defaultView3D,
+  isCellLocked,
   parseCellKey,
   supportsView3D,
   validateCellInput,
@@ -47,6 +48,7 @@ import {
   type FindResult,
 } from './search.js';
 import { SheetRulesLayer } from './SheetRulesLayer.js';
+import { SlicerLayer } from './SlicerLayer.js';
 import {
   serializeClipboardHtml,
   serializeClipboardText,
@@ -125,8 +127,12 @@ export interface CellForgeGridProps {
   onOpenHyperlink?(target: string): void;
   /** Called when a data validation rule rejects an edit. */
   onValidationRejected?(message: string): void;
+  /** Called when active worksheet protection blocks an edit on a locked cell. */
+  onProtectionRejected?(message: string): void;
   /** Called when the user clicks a comment indicator to edit it. */
   onEditComment?(cellRef: string): void;
+  /** Called when the user clicks a threaded comment indicator to open the discussion. */
+  onEditThreadedComment?(cellRef: string): void;
   /** Called when the user double-clicks an image or shape on the grid. */
   onEditDrawing?(): void;
   /** Optional formula audit arrows rendered over the active worksheet. */
@@ -364,6 +370,10 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
         const currentSheet = currentModel?.sheets.find((entry) => entry.id === worksheet?.getSheetId());
         const cellKey = range.getA1Notation().split(':')[0]?.replace(/\$/g, '').toUpperCase();
         if (currentModel !== undefined && currentSheet !== undefined && cellKey !== undefined) {
+          if (isCellLocked(currentModel, currentSheet, cellKey)) {
+            propsRef.current.onProtectionRejected?.(copyFor(propsRef.current.locale).protectionBlockedNotice);
+            return;
+          }
           const rule = validationForCell(currentSheet, cellKey);
           if (rule !== undefined) {
             const check = validateCellInput(currentModel, currentSheet, rule, text);
@@ -793,6 +803,18 @@ export function CellForgeGrid(props: CellForgeGridProps): ReactElement {
             workbook={workbook}
             sheet={sheet}
             {...(props.onEditComment === undefined ? {} : { onEditComment: props.onEditComment })}
+            {...(props.onEditThreadedComment === undefined
+              ? {}
+              : { onEditThreadedComment: props.onEditThreadedComment })}
+          />
+          <SlicerLayer
+            copy={copy}
+            workbook={workbook}
+            sheet={sheet}
+            onCommitWorkbook={(next) => {
+              mount(next, { dirty: true, publishSelection: true });
+              markDirty();
+            }}
           />
           <DrawingLayer
             copy={copy}

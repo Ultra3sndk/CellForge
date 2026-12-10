@@ -111,9 +111,12 @@ export {
 
 export {
   addPivot,
+  addPivotCalculatedField,
   aggregatePivotValues,
   clonePivot,
   createPivotTable,
+  evaluatePivotCalculatedFormula,
+  extractPivotDrillDownRows,
   nextPivotCacheId,
   nextPivotId,
   parsePivotSourceRange,
@@ -121,9 +124,46 @@ export {
   pivotFieldNames,
   refreshPivot,
   removePivot,
+  removePivotCalculatedField,
   resolvePivotSourceSheet,
   updatePivot,
+  type PivotDrillDownResult,
 } from './pivots.js';
+
+export { createPivotDrillDownSheet } from './pivot-drilldown.js';
+
+export {
+  cloneSheetProtection,
+  hashSheetPassword,
+  isCellLocked,
+  protectSheet,
+  setRangeLocked,
+  unprotectSheet,
+  verifySheetPassword,
+  type ProtectSheetOptions,
+} from './protection.js';
+
+export {
+  addSlicer,
+  cloneSlicer,
+  createSlicer,
+  findPivotById,
+  moveSlicer,
+  nextSlicerId,
+  removeSlicer,
+  updateSlicerSelection,
+} from './slicers.js';
+
+export {
+  addThreadedComment,
+  cloneThreadedComment,
+  createThreadedComment,
+  nextThreadedCommentId,
+  removeThreadedComment,
+  replyToThreadedComment,
+  setThreadedCommentResolved,
+  threadedCommentsAt,
+} from './threaded-comments.js';
 
 export {
   DEFAULT_SHAPE_EXTENT,
@@ -314,6 +354,7 @@ export {
   createConditionalFormatRule,
   createDataValidation,
   evaluateConditionalFormats,
+  iconSetCount,
   nextRuleId,
   normalizeRgbHex,
   parseSqrefRanges,
@@ -369,6 +410,7 @@ export {
   type CellModel,
   type CellProtectionModel,
   type RichTextRunModel,
+  type ConditionalFormatIconSet,
   type ConditionalFormatOperator,
   type ConditionalFormatRuleKind,
   type ConditionalFormatRuleModel,
@@ -409,11 +451,17 @@ export {
   type QueryValue,
   type ExternalSheetCacheModel,
   type PivotAggregation,
+  type PivotCalculatedFieldModel,
   type PivotDataFieldModel,
   type PivotRowGroupingModel,
   type PivotTableModel,
+  type SheetProtectionModel,
+  type SlicerAnchorModel,
+  type SlicerModel,
   type SparklineModel,
   type SparklineType,
+  type ThreadedCommentModel,
+  type ThreadedCommentReplyModel,
   type CommentModel,
   type DrawingImageFormat,
   type DrawingObjectModel,

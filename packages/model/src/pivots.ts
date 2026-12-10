@@ -20,6 +20,7 @@ import {
 import { serialToParts } from './date.js';
 import type {
   PivotAggregation,
+  PivotCalculatedFieldModel,
   PivotDataFieldModel,
   PivotRowGroupingModel,
   PivotTableModel,
@@ -104,7 +105,146 @@ export function clonePivot(pivot: PivotTableModel): PivotTableModel {
           ),
         }),
     ...(pivot.rowGrouping === undefined ? {} : { rowGrouping: { ...pivot.rowGrouping } }),
+    ...(pivot.calculatedFields === undefined
+      ? {}
+      : { calculatedFields: pivot.calculatedFields.map((cf) => ({ ...cf })) }),
   };
+}
+
+/**
+ * Evaluates a pivot calculated field arithmetic formula against aggregated field sums.
+ *
+ * Supports `[Field Name]` references, numeric constants, `+`, `-`, `*`, `/`, unary
+ * signs, and parentheses without using `eval`.
+ */
+export function evaluatePivotCalculatedFormula(
+  formula: string,
+  fieldValues: ReadonlyMap<string, number>,
+): number | undefined {
+  const normalizedValues = new Map<string, number>();
+  for (const [key, value] of fieldValues) {
+    normalizedValues.set(key.trim().toLocaleLowerCase(), value);
+  }
+  const src = formula.trim().replace(/^=/, '');
+  if (src === '') return undefined;
+
+  let pos = 0;
+  const skipWs = (): void => {
+    while (pos < src.length && /\s/.test(src[pos]!)) pos += 1;
+  };
+
+  const parseExpr = (): number | undefined => {
+    let left = parseTerm();
+    if (left === undefined) return undefined;
+    for (;;) {
+      skipWs();
+      const ch = src[pos];
+      if (ch !== '+' && ch !== '-') break;
+      pos += 1;
+      const right = parseTerm();
+      if (right === undefined) return undefined;
+      left = ch === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number | undefined => {
+    let left = parseUnary();
+    if (left === undefined) return undefined;
+    for (;;) {
+      skipWs();
+      const ch = src[pos];
+      if (ch !== '*' && ch !== '/') break;
+      pos += 1;
+      const right = parseUnary();
+      if (right === undefined) return undefined;
+      if (ch === '*') left *= right;
+      else {
+        if (right === 0) return undefined;
+        left /= right;
+      }
+    }
+    return left;
+  };
+
+  const parseUnary = (): number | undefined => {
+    skipWs();
+    if (src[pos] === '+') {
+      pos += 1;
+      return parseUnary();
+    }
+    if (src[pos] === '-') {
+      pos += 1;
+      const val = parseUnary();
+      return val === undefined ? undefined : -val;
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number | undefined => {
+    skipWs();
+    if (src[pos] === '(') {
+      pos += 1;
+      const val = parseExpr();
+      skipWs();
+      if (src[pos] !== ')') return undefined;
+      pos += 1;
+      return val;
+    }
+    if (src[pos] === '[') {
+      const close = src.indexOf(']', pos + 1);
+      if (close < 0) return undefined;
+      const fieldName = src.slice(pos + 1, close).trim().toLocaleLowerCase();
+      pos = close + 1;
+      return normalizedValues.get(fieldName) ?? 0;
+    }
+    const numMatch = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(pos));
+    if (numMatch !== null) {
+      pos += numMatch[0].length;
+      const value = Number(numMatch[0]);
+      return Number.isFinite(value) ? value : undefined;
+    }
+    const identMatch = /^[\p{L}_][\p{L}\p{N}_]*/u.exec(src.slice(pos));
+    if (identMatch !== null) {
+      pos += identMatch[0].length;
+      return normalizedValues.get(identMatch[0].toLocaleLowerCase()) ?? 0;
+    }
+    return undefined;
+  };
+
+  const result = parseExpr();
+  skipWs();
+  if (pos !== src.length || result === undefined || !Number.isFinite(result)) return undefined;
+  return result;
+}
+
+/** Adds or replaces a calculated field on `pivot` and includes it in `dataFields` when absent. */
+export function addPivotCalculatedField(pivot: PivotTableModel, field: PivotCalculatedFieldModel): void {
+  const name = field.name.trim();
+  const formula = field.formula.trim();
+  if (name === '' || formula === '') throw new Error('Calculated field requires name and formula');
+  const list = [...(pivot.calculatedFields ?? [])];
+  const idx = list.findIndex((entry) => entry.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+  const normalized: PivotCalculatedFieldModel = { name, formula };
+  if (idx >= 0) list[idx] = normalized;
+  else list.push(normalized);
+  pivot.calculatedFields = list;
+  const inData = pivot.dataFields.some((df) => df.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+  if (!inData) {
+    pivot.dataFields = [...pivot.dataFields, { name, aggregation: 'sum', caption: name }];
+  }
+}
+
+/** Removes a calculated field by name from `pivot` (and from `dataFields`). */
+export function removePivotCalculatedField(pivot: PivotTableModel, name: string): boolean {
+  const needle = name.trim().toLocaleLowerCase();
+  const list = pivot.calculatedFields ?? [];
+  const next = list.filter((entry) => entry.name.toLocaleLowerCase() !== needle);
+  if (next.length === list.length) return false;
+  pivot.calculatedFields = next.length === 0 ? undefined : next;
+  const remainingData = pivot.dataFields.filter((df) => df.name.toLocaleLowerCase() !== needle);
+  if (remainingData.length > 0) pivot.dataFields = remainingData;
+  return true;
 }
 
 /** Lists distinct display values for a source field of a pivot table (for interactive page filters). */
@@ -487,30 +627,56 @@ export function refreshPivot(
     rows.push(values);
   }
 
-  // Validate page fields exist in the source headers and filter source rows by pageFilterValues.
+  // Validate page fields exist in the source headers and filter source rows by pageFilterValues + active slicers.
   const pageSpecs = pivot.pageFields.map((name) => ({
     name,
     index: indexOf(name),
     allowed: pivot.pageFilterValues?.[name],
   }));
-  const filteredRows = rows.filter((row) =>
-    pageSpecs.every((spec) => {
-      if (spec.allowed === undefined || spec.allowed.length === 0) return true;
-      return spec.allowed.includes(labelOf(row[spec.index]));
-    }),
+  const slicerSpecs: Array<{ index: number; allowed: string[] }> = [];
+  for (const candidateSheet of workbook.sheets) {
+    for (const slicer of candidateSheet.slicers ?? []) {
+      if (slicer.pivotId !== pivot.id) continue;
+      if (slicer.selectedValues === undefined || slicer.selectedValues.length === 0) continue;
+      const fieldIdx = headers.indexOf(slicer.field);
+      if (fieldIdx >= 0) slicerSpecs.push({ index: fieldIdx, allowed: slicer.selectedValues });
+    }
+  }
+  const filteredRows = rows.filter(
+    (row) =>
+      pageSpecs.every((spec) => {
+        if (spec.allowed === undefined || spec.allowed.length === 0) return true;
+        return spec.allowed.includes(labelOf(row[spec.index]));
+      }) &&
+      slicerSpecs.every((spec) => spec.allowed.includes(labelOf(row[spec.index]))),
   );
+
+  const calcByName = new Map<string, PivotCalculatedFieldModel>();
+  for (const cf of pivot.calculatedFields ?? []) {
+    calcByName.set(cf.name.toLocaleLowerCase(), cf);
+  }
 
   const rowIndexes = pivot.rowFields.map(indexOf);
   const colIndexes = pivot.colFields.map(indexOf);
-  const dataSpecs = pivot.dataFields.map((field) => ({
-    index: indexOf(field.name),
-    aggregation: field.aggregation,
-    caption: field.caption ?? defaultDataCaption(field),
-  }));
+  type DataSpec =
+    | { kind: 'source'; index: number; aggregation: PivotAggregation; caption: string }
+    | { kind: 'calc'; calc: PivotCalculatedFieldModel; caption: string };
+  const dataSpecs: DataSpec[] = pivot.dataFields.map((field) => {
+    const calc = calcByName.get(field.name.toLocaleLowerCase());
+    if (calc !== undefined) {
+      return { kind: 'calc', calc, caption: field.caption ?? calc.name };
+    }
+    return {
+      kind: 'source',
+      index: indexOf(field.name),
+      aggregation: field.aggregation,
+      caption: field.caption ?? defaultDataCaption(field),
+    };
+  });
 
   const rowKeys = new Map<string, string[]>();
   const colKeys = new Map<string, string[]>();
-  const buckets = new Map<string, (number | string | boolean | null | undefined)[][]>();
+  const buckets = new Map<string, Row[]>();
 
   for (const row of filteredRows) {
     const rowLabels = rowIndexes.map((index, pos) =>
@@ -524,13 +690,29 @@ export function refreshPivot(
     const key = `${rowKey}\u0002${colKey}`;
     let bucket = buckets.get(key);
     if (bucket === undefined) {
-      bucket = dataSpecs.map(() => []);
+      bucket = [];
       buckets.set(key, bucket);
     }
-    dataSpecs.forEach((spec, dataIndex) => {
-      bucket![dataIndex]!.push(row[spec.index]);
-    });
+    bucket.push(row);
   }
+
+  const evaluateSpec = (spec: DataSpec, bucketRows: readonly Row[]): number | undefined => {
+    if (spec.kind === 'source') {
+      const vals = bucketRows.map((row) => row[spec.index]);
+      return aggregatePivotValues(vals, spec.aggregation);
+    }
+    if (bucketRows.length === 0) return undefined;
+    const sums = new Map<string, number>();
+    for (let h = 0; h < headers.length; h += 1) {
+      let total = 0;
+      for (const row of bucketRows) {
+        const v = row[h];
+        if (typeof v === 'number' && Number.isFinite(v)) total += v;
+      }
+      sums.set(headers[h]!, total);
+    }
+    return evaluatePivotCalculatedFormula(spec.calc.formula, sums);
+  };
 
   const sortedRows = [...rowKeys.entries()].sort((left, right) => left[0].localeCompare(right[0]));
   const sortedCols = [...colKeys.entries()].sort((left, right) => left[0].localeCompare(right[0]));
@@ -624,11 +806,10 @@ export function refreshPivot(
       write(bodyRow, startCol + index, label);
     });
     sortedCols.forEach(([colKey], colIndex) => {
-      const bucket = buckets.get(`${rowKey}\u0002${colKey}`);
+      const bucket = buckets.get(`${rowKey}\u0002${colKey}`) ?? [];
       const baseCol = startCol + rowFieldCount + colIndex * dataCount;
       dataSpecs.forEach((spec, dataIndex) => {
-        const values = bucket?.[dataIndex] ?? [];
-        const aggregate = aggregatePivotValues(values, spec.aggregation);
+        const aggregate = evaluateSpec(spec, bucket);
         if (aggregate !== undefined) write(bodyRow, baseCol + dataIndex, aggregate);
       });
     });
@@ -646,12 +827,12 @@ export function refreshPivot(
     }
     sortedRows.forEach(([rowKey], rowIndex) => {
       const bodyRow = startRow + headerRows + rowIndex;
+      const collected: Row[] = [];
+      for (const [colKey] of sortedCols) {
+        collected.push(...(buckets.get(`${rowKey}\u0002${colKey}`) ?? []));
+      }
       dataSpecs.forEach((spec, dataIndex) => {
-        const collected: (number | string | boolean | null | undefined)[] = [];
-        for (const [colKey] of sortedCols) {
-          collected.push(...(buckets.get(`${rowKey}\u0002${colKey}`)?.[dataIndex] ?? []));
-        }
-        const aggregate = aggregatePivotValues(collected, spec.aggregation);
+        const aggregate = evaluateSpec(spec, collected);
         if (aggregate !== undefined) write(bodyRow, totalCol + dataIndex, aggregate);
       });
     });
@@ -661,20 +842,20 @@ export function refreshPivot(
   write(totalRow, startCol, 'Grand Total');
   sortedCols.forEach(([colKey], colIndex) => {
     const baseCol = startCol + rowFieldCount + colIndex * dataCount;
+    const collected: Row[] = [];
+    for (const [rowKey] of sortedRows) {
+      collected.push(...(buckets.get(`${rowKey}\u0002${colKey}`) ?? []));
+    }
     dataSpecs.forEach((spec, dataIndex) => {
-      const collected: (number | string | boolean | null | undefined)[] = [];
-      for (const [rowKey] of sortedRows) {
-        collected.push(...(buckets.get(`${rowKey}\u0002${colKey}`)?.[dataIndex] ?? []));
-      }
-      const aggregate = aggregatePivotValues(collected, spec.aggregation);
+      const aggregate = evaluateSpec(spec, collected);
       if (aggregate !== undefined) write(totalRow, baseCol + dataIndex, aggregate);
     });
   });
   if (hasColTotals) {
+    const allRows: Row[] = [];
+    for (const bucket of buckets.values()) allRows.push(...bucket);
     dataSpecs.forEach((spec, dataIndex) => {
-      const collected: (number | string | boolean | null | undefined)[] = [];
-      for (const bucket of buckets.values()) collected.push(...(bucket[dataIndex] ?? []));
-      const aggregate = aggregatePivotValues(collected, spec.aggregation);
+      const aggregate = evaluateSpec(spec, allRows);
       if (aggregate !== undefined) write(totalRow, totalCol + dataIndex, aggregate);
     });
   }
@@ -686,6 +867,72 @@ export function refreshPivot(
   sheetFootprints.set(pivot.id, clampedRange);
 
   return clampedRange;
+}
+
+/** Matching source records returned by a pivot table drill-down. */
+export interface PivotDrillDownResult {
+  headers: string[];
+  rows: (string | number | boolean | null)[][];
+}
+
+/**
+ * Extracts all source rows backing a pivot table (optionally narrowed to specific
+ * row/column group labels) while honoring active page filters and slicers.
+ */
+export function extractPivotDrillDownRows(
+  workbook: WorkbookModel,
+  sheet: SheetModel,
+  pivot: PivotTableModel,
+  filter: { rowLabels?: Record<string, string>; colLabels?: Record<string, string> } = {},
+): PivotDrillDownResult {
+  const sourceSheet = resolvePivotSourceSheet(workbook, pivot, sheet);
+  const sourceRange = parsePivotSourceRange(pivot.sourceRef);
+  if (sourceSheet === undefined || sourceRange === undefined) return { headers: [], rows: [] };
+  const normalized = normalizeRange(sourceRange);
+  const headers = pivotFieldNames(sourceSheet, normalized);
+
+  const pageSpecs = pivot.pageFields
+    .map((name) => ({ index: headers.indexOf(name), allowed: pivot.pageFilterValues?.[name] }))
+    .filter((spec) => spec.index >= 0 && spec.allowed !== undefined && spec.allowed.length > 0);
+  const slicerSpecs: Array<{ index: number; allowed: string[] }> = [];
+  for (const candidateSheet of workbook.sheets) {
+    for (const slicer of candidateSheet.slicers ?? []) {
+      if (slicer.pivotId !== pivot.id) continue;
+      if (slicer.selectedValues === undefined || slicer.selectedValues.length === 0) continue;
+      const idx = headers.indexOf(slicer.field);
+      if (idx >= 0) slicerSpecs.push({ index: idx, allowed: slicer.selectedValues });
+    }
+  }
+  const rowMatchers = Object.entries(filter.rowLabels ?? {})
+    .map(([field, wanted]) => ({ field, index: headers.indexOf(field), wanted }))
+    .filter((m) => m.index >= 0);
+  const colMatchers = Object.entries(filter.colLabels ?? {})
+    .map(([field, wanted]) => ({ index: headers.indexOf(field), wanted }))
+    .filter((m) => m.index >= 0);
+
+  const matched: (string | number | boolean | null)[][] = [];
+  for (let row = normalized.start.row + 1; row <= normalized.end.row; row += 1) {
+    const record: (string | number | boolean | null)[] = [];
+    for (let col = normalized.start.col; col <= normalized.end.col; col += 1) {
+      const cell = sourceSheet.cells.get(toCellKey({ row, col }));
+      if (cell === undefined || cell.v === undefined || cell.t === 'z') record.push(null);
+      else if (cell.t === 'n' || cell.t === 'd') record.push(typeof cell.v === 'number' ? cell.v : Number(cell.v));
+      else if (cell.t === 'b') record.push(Boolean(cell.v));
+      else record.push(String(cell.v));
+    }
+    if (!pageSpecs.every((spec) => spec.allowed!.includes(labelOf(record[spec.index])))) continue;
+    if (!slicerSpecs.every((spec) => spec.allowed.includes(labelOf(record[spec.index])))) continue;
+    if (
+      !rowMatchers.every(
+        (m) => groupedLabelOf(record[m.index], m.field, pivot.rowGrouping, workbook.dateSystem) === m.wanted,
+      )
+    ) {
+      continue;
+    }
+    if (!colMatchers.every((m) => labelOf(record[m.index]) === m.wanted)) continue;
+    matched.push(record);
+  }
+  return { headers, rows: matched };
 }
 
 function formatAbsoluteRange(range: CellRange): string {

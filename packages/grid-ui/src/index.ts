@@ -42,6 +42,17 @@ export {
 } from './Palier3Dialogs.js';
 export { DrawingLayer, type DrawingLayerProps } from './DrawingLayer.js';
 export { CommentsSparklinesLayer, type CommentsSparklinesLayerProps } from './CommentsSparklinesLayer.js';
+export { SlicerLayer, type SlicerLayerProps } from './SlicerLayer.js';
+export {
+  PasswordDialog,
+  SheetProtectionDialog,
+  SlicerDialog,
+  ThreadedCommentsDialog,
+  type PasswordDialogProps,
+  type SheetProtectionDialogProps,
+  type SlicerDialogProps,
+  type ThreadedCommentsDialogProps,
+} from './Palier4Dialogs.js';
 export { PivotSidePanel, type PivotSidePanelProps } from './PivotSidePanel.js';
 export { SparklineDialog, type SparklineDialogProps } from './SparklineDialog.js';
 export { SheetRulesLayer, type SheetRulesLayerProps } from './SheetRulesLayer.js';

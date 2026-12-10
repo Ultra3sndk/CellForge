@@ -48,13 +48,13 @@ diffèrent que par leurs mots.
 | `Ctrl+R` | `Cmd+R` | Recharger la fenêtre |
 | `Ctrl+Q` | `Cmd+Q` | Quitter — sur macOS, « Fermer la fenêtre » est dans le menu Fichier |
 
-L'import et l'export CSV n'ont pas de raccourci : ce sont des commandes de menu
-(Fichier ▸ Importer un CSV… / Exporter en CSV…), également accessibles depuis la
+L'import et l'export CSV ainsi que l'enregistrement chiffré (`Fichier ▸ Enregistrer avec mot de passe…`) n'ont pas de raccourci : ce sont des commandes de menu
+(`Fichier ▸ Importer un CSV…` / `Exporter en CSV…` / `Enregistrer avec mot de passe…`), également accessibles depuis la
 palette de commandes (`Ctrl+Shift+P` / `Cmd+Shift+P`). Il en va de même pour
-`Insertion ▸ Forme ou image…`, `Insertion ▸ Graphique sparkline…`, `Édition ▸ Texte riche de la cellule…`, les commandes sans raccourci du menu `Données`
+`Insertion ▸ Forme ou image…`, `Insertion ▸ Graphique sparkline…`, `Insertion ▸ Segment de TCD…`, `Insertion ▸ Commentaires en fil…`, `Édition ▸ Texte riche de la cellule…`, les commandes sans raccourci du menu `Données`
 (`Mise en forme conditionnelle…`, `Validation des données…`,
 `Supprimer les doublons…`, `Convertir (texte en colonnes)…`,
-`Requêtes d’import…`, `Liaisons externes…`), `Outils ▸ Scripts d’automatisation…` et les actions `Affichage ▸ Figer / Libérer les volets` et `Affichage ▸ Volet Tableau croisé…`.
+`Requêtes d’import…`, `Liaisons externes…`), `Outils ▸ Protéger la feuille…`, `Outils ▸ Scripts d’automatisation…` et les actions `Affichage ▸ Figer / Libérer les volets` et `Affichage ▸ Volet Tableau croisé…`.
 
 ## Recherche
 

@@ -13,6 +13,7 @@ import {
 } from '@cellforge/engine';
 import type { WorkbookModel } from '@cellforge/model';
 import {
+  EncryptedWorkbookError,
   csvToWorkbook,
   readWorkbook,
   workbookToCsv,
@@ -21,6 +22,7 @@ import {
   type CompatibilityReport,
   type CsvDialect,
   type CsvExport,
+  type EncryptedWorkbookErrorReason,
   type PdfExport,
   type PdfExportOptions,
   type ReadCsvOptions,
@@ -30,7 +32,7 @@ import {
 
 export type IoWorkerRequest =
   | { id: number; op: 'readWorkbook'; bytes: Uint8Array; options?: ReadWorkbookOptions }
-  | { id: number; op: 'writeWorkbook'; model: WorkbookModel; report?: CompatibilityReport }
+  | { id: number; op: 'writeWorkbook'; model: WorkbookModel; report?: CompatibilityReport; password?: string }
   | { id: number; op: 'workbookToPdf'; model: WorkbookModel; options?: PdfExportOptions }
   | { id: number; op: 'csvToWorkbook'; text: string; options?: ReadCsvOptions }
   | { id: number; op: 'workbookToCsv'; model: WorkbookModel; options?: CsvDialect & { sheetIndex?: number } }
@@ -45,7 +47,13 @@ export type IoWorkerResponse =
   | { id: number; ok: true; op: 'workbookToCsv'; result: CsvExport }
   | { id: number; ok: true; op: 'goalSeek'; result: WorkbookGoalSeekResult; model: WorkbookModel }
   | { id: number; ok: true; op: 'solve'; outcome: SolverOutcome; model: WorkbookModel }
-  | { id: number; ok: false; errorName: string; errorMessage: string };
+  | {
+      id: number;
+      ok: false;
+      errorName: string;
+      errorMessage: string;
+      errorReason?: EncryptedWorkbookErrorReason;
+    };
 
 function transferableOf(bytes: Uint8Array): Transferable[] {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
@@ -66,7 +74,10 @@ self.addEventListener('message', async (event: MessageEvent<IoWorkerRequest>) =>
       }
       case 'writeWorkbook': {
         const report = req.report;
-        const bytes = await writeWorkbook(req.model, report === undefined ? {} : { report });
+        const bytes = await writeWorkbook(req.model, {
+          ...(report === undefined ? {} : { report }),
+          ...(req.password === undefined ? {} : { password: req.password }),
+        });
         const reply: IoWorkerResponse = {
           id: req.id,
           ok: true,
@@ -114,6 +125,7 @@ self.addEventListener('message', async (event: MessageEvent<IoWorkerRequest>) =>
       ok: false,
       errorName: caught instanceof Error ? caught.name : 'Error',
       errorMessage: caught instanceof Error ? caught.message : String(caught),
+      ...(caught instanceof EncryptedWorkbookError ? { errorReason: caught.reason } : {}),
     };
     self.postMessage(reply);
   }

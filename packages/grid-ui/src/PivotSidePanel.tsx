@@ -6,11 +6,14 @@
  */
 
 import {
+  addPivotCalculatedField,
   cloneWorkbook,
+  createPivotDrillDownSheet,
   parsePivotSourceRange,
   pivotDistinctFieldValues,
   pivotFieldNames,
   refreshPivot,
+  removePivotCalculatedField,
   resolvePivotSourceSheet,
   updatePivot,
   type PivotAggregation,
@@ -30,7 +33,7 @@ export interface PivotSidePanelProps {
   workbook: WorkbookModel;
   sheetIndex: number;
   onClose(): void;
-  onCommit(next: WorkbookModel): void;
+  onCommit(next: WorkbookModel, detailSheetName?: string): void;
 }
 
 /**
@@ -52,6 +55,8 @@ export function PivotSidePanel(props: PivotSidePanelProps): ReactElement {
 
   const activePivot = editablePivots.find((p) => p.id === selectedId);
   const [draft, setDraft] = useState<PivotTableModel | undefined>(activePivot);
+  const [calcName, setCalcName] = useState('');
+  const [calcFormula, setCalcFormula] = useState('');
 
   useEffect(() => {
     setDraft(
@@ -71,6 +76,9 @@ export function PivotSidePanel(props: PivotSidePanelProps): ReactElement {
                   ),
                 }),
             ...(activePivot.rowGrouping === undefined ? {} : { rowGrouping: { ...activePivot.rowGrouping } }),
+            ...(activePivot.calculatedFields === undefined
+              ? {}
+              : { calculatedFields: activePivot.calculatedFields.map((cf) => ({ ...cf })) }),
           },
     );
   }, [activePivot]);
@@ -132,6 +140,51 @@ export function PivotSidePanel(props: PivotSidePanelProps): ReactElement {
     updatePivot(targetSheet, draft);
     refreshPivot(next, targetSheet, draft);
     props.onCommit(next);
+  };
+
+  const handleAddCalculatedField = (): void => {
+    if (draft === undefined || calcName.trim() === '' || calcFormula.trim() === '') return;
+    const nextDraft: PivotTableModel = {
+      ...draft,
+      rowFields: [...draft.rowFields],
+      colFields: [...draft.colFields],
+      pageFields: [...draft.pageFields],
+      dataFields: draft.dataFields.map((d) => ({ ...d })),
+      ...(draft.calculatedFields === undefined
+        ? {}
+        : { calculatedFields: draft.calculatedFields.map((cf) => ({ ...cf })) }),
+    };
+    addPivotCalculatedField(nextDraft, { name: calcName.trim(), formula: calcFormula.trim() });
+    setDraft(nextDraft);
+    setCalcName('');
+    setCalcFormula('');
+  };
+
+  const handleRemoveCalculatedField = (name: string): void => {
+    if (draft === undefined) return;
+    const nextDraft: PivotTableModel = {
+      ...draft,
+      rowFields: [...draft.rowFields],
+      colFields: [...draft.colFields],
+      pageFields: [...draft.pageFields],
+      dataFields: draft.dataFields.map((d) => ({ ...d })),
+      ...(draft.calculatedFields === undefined
+        ? {}
+        : { calculatedFields: draft.calculatedFields.map((cf) => ({ ...cf })) }),
+    };
+    removePivotCalculatedField(nextDraft, name);
+    setDraft(nextDraft);
+  };
+
+  const handleDrillDown = (): void => {
+    if (draft === undefined || sheet === undefined) return;
+    const next = cloneWorkbook(props.workbook);
+    const targetSheet = next.sheets[props.sheetIndex] ?? next.sheets[0];
+    if (targetSheet === undefined) return;
+    updatePivot(targetSheet, draft);
+    const detailSheet = createPivotDrillDownSheet(next, targetSheet, draft);
+    next.activeSheet = next.sheets.length - 1;
+    props.onCommit(next, detailSheet.name);
   };
 
   return (
@@ -324,8 +377,40 @@ export function PivotSidePanel(props: PivotSidePanelProps): ReactElement {
               </section>
             ) : null}
 
+            <section className="cf-pivot-section">
+              <h4>{props.copy.pivotCalcFieldsTitle}</h4>
+              <label className="cf-field">
+                <span>{props.copy.pivotCalcFieldName}</span>
+                <input value={calcName} onChange={(e) => setCalcName(e.target.value)} />
+              </label>
+              <label className="cf-field">
+                <span>{props.copy.pivotCalcFieldFormula}</span>
+                <input value={calcFormula} onChange={(e) => setCalcFormula(e.target.value)} spellCheck={false} />
+              </label>
+              <button type="button" className="cf-button cf-button-sm" onClick={handleAddCalculatedField}>
+                {props.copy.pivotCalcFieldAdd}
+              </button>
+              {(draft.calculatedFields ?? []).map((cf) => (
+                <div key={cf.name} className="cf-pivot-data-row">
+                  <span>
+                    <strong>{cf.name}</strong> = {cf.formula}
+                  </span>
+                  <button
+                    type="button"
+                    className="cf-button cf-button-sm"
+                    onClick={() => handleRemoveCalculatedField(cf.name)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </section>
+
             <button type="button" className="cf-button cf-button-primary" onClick={applyAndRefresh}>
               {props.copy.pivotPanelApplyRefresh}
+            </button>
+            <button type="button" className="cf-button" onClick={handleDrillDown}>
+              {props.copy.pivotDrillDownButton}
             </button>
           </>
         )}

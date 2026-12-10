@@ -117,6 +117,53 @@ export {
   serializeScripts,
   workbookHasScripts,
 } from './scripts.js';
+export {
+  EncryptedWorkbookError,
+  decryptWorkbookBytes,
+  encryptWorkbookBytes,
+  isEncryptedWorkbook,
+  readCfbStreams,
+  writeCfbStreams,
+  type EncryptWorkbookOptions,
+  type EncryptedWorkbookErrorReason,
+} from './encryption.js';
+export {
+  hashBytes,
+  hmacBytes,
+  sha1,
+  sha256,
+  sha384,
+  sha512,
+  type HashAlgorithmName,
+} from './hash.js';
+export {
+  PROTECTION_EXT_URI,
+  applySheetProtectionArchive,
+  extractSheetProtection,
+  parseSheetProtection,
+  serializeSheetProtection,
+  workbookHasSheetProtection,
+} from './protection.js';
+export {
+  CT_PERSONS,
+  CT_THREADED_COMMENTS,
+  NS_THREADED_COMMENTS,
+  REL_PERSONS,
+  REL_THREADED_COMMENTS,
+  applyThreadedCommentsArchive,
+  extractThreadedComments,
+  parseThreadedCommentsXml,
+  serializeThreadedCommentsXml,
+  workbookHasThreadedComments,
+} from './threaded-comments.js';
+export {
+  SLICERS_NAMESPACE,
+  applySlicersArchive,
+  extractSlicers,
+  parseSlicers,
+  serializeSlicers,
+  workbookHasSlicers,
+} from './slicers.js';
 
 export {
   decorationPlan,
@@ -196,6 +243,7 @@ export {
 
 export {
   PdfExportError,
+  decodePngForPdf,
   workbookToPdf,
   type PdfExport,
   type PdfExportOptions,

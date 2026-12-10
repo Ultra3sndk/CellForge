@@ -14,7 +14,7 @@
  * for math/typographic symbols and Latin-Extended letters, and UTF-16BE metadata.
  */
 
-import { strToU8, zlibSync } from 'fflate';
+import { strToU8, unzlibSync, zlibSync } from 'fflate';
 import {
   cellDisplayText,
   cellNumericValue,
@@ -34,6 +34,7 @@ import {
   type CellModel,
   type CellRange,
   type ChartModel,
+  type ConditionalFormatIconSet,
   type PrintLayout,
   type PrintPage,
   type PrintWarning,
@@ -158,6 +159,22 @@ const UNICODE_FALLBACKS: Readonly<Record<number, string>> = {
   0x2714: 'v',
   0x2717: 'x',
   0x2718: 'x',
+  0x20b9: 'INR',
+  0x20bd: 'RUB',
+  0x20a9: 'KRW',
+  0x2191: '^',
+  0x2193: 'v',
+  0x25b2: '^',
+  0x25bc: 'v',
+  0x25b6: '>',
+  0x25c0: '<',
+  0x2605: '*',
+  0x2606: '*',
+  0x25cf: 'o',
+  0x25cb: 'o',
+  0x2261: '==',
+  0x2208: 'in',
+  0x2205: '0',
 };
 
 /**
@@ -610,13 +627,28 @@ function drawPage(
     return other !== undefined && cellDisplayText(other) !== '';
   };
   for (const { cell, column, row, width, height, merged } of cells) {
+    const cf = cfEffects?.get(toCellKey({ row: row.index, col: column.index }));
+    let iconSpace = 0;
+    if (cf?.iconSet !== undefined && cf.iconIndex !== undefined) {
+      const iconSize = Math.min(height * 0.65, 9 * scale);
+      drawCellIconSet(
+        out,
+        cf.iconSet,
+        cf.iconIndex,
+        x(column) + 2.5 * scale,
+        y(row) - height + (height - iconSize) / 2,
+        iconSize,
+      );
+      iconSpace = iconSize + 3.5 * scale;
+      if (cf.iconShowValue === false) continue;
+    }
     const { text, numeric } = textOf(cell);
     if (text === '') continue;
     const styleIdx = cell.s ?? sheet.rowStyles?.get(row.index) ?? sheet.colStyles?.get(column.index);
     const style = resolveStyle(workbook, styleIdx);
     const font = style.font;
-    const bold = font?.bold === true;
-    const italic = font?.italic === true;
+    const bold = font?.bold === true || cf?.bold === true;
+    const italic = font?.italic === true || cf?.italic === true;
     const faceIndex = (bold ? 1 : 0) + (italic ? 2 : 0);
     const size = (font?.size ?? 11) * scale;
     const pad = 2 * scale;
@@ -630,7 +662,7 @@ function drawPage(
             ? 'center'
             : 'left';
     const wrapped = alignment?.wrapText === true && !numeric;
-    const available = Math.max(0, width - 2 * pad);
+    const available = Math.max(0, width - 2 * pad - iconSpace);
 
     let lines: number[][];
     if (numeric) {
@@ -671,7 +703,7 @@ function drawPage(
       }
     }
 
-    const fontColor = rgb(font?.color) ?? '0 0 0';
+    const fontColor = (cf?.fontColor !== undefined ? rgb(cf.fontColor) : undefined) ?? rgb(font?.color) ?? '0 0 0';
     out.push('q');
     out.push(`${n(clipLeft)} ${n(topEdge - height)} ${n(clipRight - clipLeft)} ${n(height)} re W n`);
     out.push(`${fontColor} rg`);
@@ -681,10 +713,10 @@ function drawPage(
         horizontal === 'right'
           ? x(column) + width - pad - lineWidth
           : horizontal === 'center'
-            ? x(column) + (width - lineWidth) / 2
-            : x(column) + pad + (alignment?.indent ?? 0) * 3 * scale;
+            ? x(column) + iconSpace + (width - iconSpace - lineWidth) / 2
+            : x(column) + pad + iconSpace + (alignment?.indent ?? 0) * 3 * scale;
       out.push(`BT /F${faceIndex + 1} ${n(size)} Tf ${n(startX)} ${n(firstBaseline - lineIndex * lineHeight)} Td ${literal(line)} Tj ET`);
-      if (font?.underline === true) {
+      if (font?.underline === true || cf?.underline === true) {
         out.push(`${fontColor} RG ${n(size * 0.06)} w ${n(startX)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} m ${n(startX + lineWidth)} ${n(firstBaseline - lineIndex * lineHeight - size * 0.12)} l S`);
       }
     });
@@ -1416,7 +1448,237 @@ function drawPageDrawings(
   }
 }
 
-function registerJpegXObjects(
+/** Draws a vector conditional-formatting icon inside a cell. */
+function drawCellIconSet(
+  out: string[],
+  iconSet: ConditionalFormatIconSet,
+  iconIndex: number,
+  bx: number,
+  by: number,
+  size: number,
+): void {
+  const red = '0.82 0.26 0.26';
+  const amber = '0.92 0.68 0.14';
+  const green = '0.13 0.59 0.33';
+  const muted = '0.80 0.83 0.87';
+  const cx = bx + size / 2;
+  const cy = by + size / 2;
+  const r = size * 0.42;
+
+  out.push('q');
+  if (iconSet === '3TrafficLights1') {
+    const color = iconIndex === 0 ? red : iconIndex === 1 ? amber : green;
+    const k = 0.55228475;
+    out.push(
+      `${color} rg ${n(cx + r)} ${n(cy)} m ` +
+        `${n(cx + r)} ${n(cy + r * k)} ${n(cx + r * k)} ${n(cy + r)} ${n(cx)} ${n(cy + r)} c ` +
+        `${n(cx - r * k)} ${n(cy + r)} ${n(cx - r)} ${n(cy + r * k)} ${n(cx - r)} ${n(cy)} c ` +
+        `${n(cx - r)} ${n(cy - r * k)} ${n(cx - r * k)} ${n(cy - r)} ${n(cx)} ${n(cy - r)} c ` +
+        `${n(cx + r * k)} ${n(cy - r)} ${n(cx + r)} ${n(cy - r * k)} ${n(cx + r)} ${n(cy)} c f`,
+    );
+  } else if (iconSet === '3Arrows' || iconSet === '4Arrows') {
+    const isHigh = iconSet === '4Arrows' ? iconIndex >= 2 : iconIndex === 2;
+    const isLow = iconIndex === 0;
+    const color = isLow ? red : isHigh ? green : amber;
+    out.push(`${color} rg`);
+    if (isLow) {
+      out.push(`${n(cx)} ${n(by + 0.5)} m ${n(bx + size * 0.15)} ${n(by + size * 0.85)} l ${n(bx + size * 0.85)} ${n(by + size * 0.85)} l h f`);
+    } else if (isHigh) {
+      out.push(`${n(cx)} ${n(by + size - 0.5)} m ${n(bx + size * 0.15)} ${n(by + size * 0.15)} l ${n(bx + size * 0.85)} ${n(by + size * 0.15)} l h f`);
+    } else {
+      out.push(`${n(bx + size - 0.5)} ${n(cy)} m ${n(bx + size * 0.15)} ${n(by + size * 0.82)} l ${n(bx + size * 0.15)} ${n(by + size * 0.18)} l h f`);
+    }
+  } else if (iconSet === '3Flags') {
+    const color = iconIndex === 0 ? red : iconIndex === 1 ? amber : green;
+    out.push(`0.35 0.38 0.42 RG 0.7 w ${n(bx + size * 0.2)} ${n(by + 0.5)} m ${n(bx + size * 0.2)} ${n(by + size - 0.5)} l S`);
+    out.push(`${color} rg ${n(bx + size * 0.2)} ${n(by + size - 0.5)} m ${n(bx + size * 0.9)} ${n(by + size * 0.72)} l ${n(bx + size * 0.2)} ${n(by + size * 0.42)} l h f`);
+  } else if (iconSet === '3Stars') {
+    const color = iconIndex === 0 ? muted : amber;
+    out.push(`${color} rg ${n(cx)} ${n(by + size - 0.3)} m ${n(bx + size * 0.85)} ${n(by + size * 0.2)} l ${n(bx + size * 0.12)} ${n(by + size * 0.65)} l ${n(bx + size * 0.88)} ${n(by + size * 0.65)} l ${n(bx + size * 0.15)} ${n(by + size * 0.2)} l h f`);
+  } else {
+    // 5Rating signal bars.
+    const bars = 4;
+    const barW = (size / bars) * 0.72;
+    const gap = size / bars;
+    for (let b = 0; b < bars; b += 1) {
+      const filled = b < iconIndex;
+      const bh = size * ((b + 1) / bars);
+      out.push(`${filled ? green : muted} rg ${n(bx + b * gap)} ${n(by)} ${n(barW)} ${n(bh)} re f`);
+    }
+  }
+  out.push('Q');
+}
+
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const MAX_PNG_PIXELS = 16_000_000;
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+}
+
+/**
+ * Pure-TypeScript PNG decoder for PDF XObject embedding.
+ *
+ * Supports non-interlaced 8-bit and 16-bit PNGs with color types 0 (grayscale),
+ * 2 (RGB), 3 (indexed PLTE + tRNS), 4 (grayscale+alpha), and 6 (RGBA).
+ */
+export function decodePngForPdf(
+  data: Uint8Array,
+): { width: number; height: number; rgb: Uint8Array; alpha?: Uint8Array } | undefined {
+  if (data.length < 33) return undefined;
+  for (let i = 0; i < 8; i += 1) {
+    if (data[i] !== PNG_SIG[i]) return undefined;
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  let palette: Uint8Array | undefined;
+  let trns: Uint8Array | undefined;
+  const idatChunks: Uint8Array[] = [];
+  let idatTotal = 0;
+
+  let offset = 8;
+  while (offset + 12 <= data.length) {
+    const length = view.getUint32(offset, false);
+    const type = String.fromCharCode(
+      data[offset + 4]!,
+      data[offset + 5]!,
+      data[offset + 6]!,
+      data[offset + 7]!,
+    );
+    const payloadStart = offset + 8;
+    const payloadEnd = payloadStart + length;
+    if (payloadEnd + 4 > data.length) return undefined;
+
+    if (type === 'IHDR') {
+      if (length < 13) return undefined;
+      width = view.getUint32(payloadStart, false);
+      height = view.getUint32(payloadStart + 4, false);
+      bitDepth = data[payloadStart + 8]!;
+      colorType = data[payloadStart + 9]!;
+      const compression = data[payloadStart + 10]!;
+      const filter = data[payloadStart + 11]!;
+      interlace = data[payloadStart + 12]!;
+      if (compression !== 0 || filter !== 0 || interlace !== 0) return undefined;
+      if (bitDepth !== 8 && bitDepth !== 16) return undefined;
+      if (width <= 0 || height <= 0 || width * height > MAX_PNG_PIXELS) return undefined;
+    } else if (type === 'PLTE') {
+      palette = data.subarray(payloadStart, payloadEnd);
+    } else if (type === 'tRNS') {
+      trns = data.subarray(payloadStart, payloadEnd);
+    } else if (type === 'IDAT') {
+      idatChunks.push(data.subarray(payloadStart, payloadEnd));
+      idatTotal += length;
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = payloadEnd + 4;
+  }
+
+  if (width === 0 || height === 0 || idatTotal === 0) return undefined;
+  const channels =
+    colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0;
+  if (channels === 0) return undefined;
+  if (colorType === 3 && (palette === undefined || bitDepth !== 8)) return undefined;
+
+  const compressed = new Uint8Array(idatTotal);
+  let pos = 0;
+  for (const chunk of idatChunks) {
+    compressed.set(chunk, pos);
+    pos += chunk.length;
+  }
+  let inflated: Uint8Array;
+  try {
+    inflated = unzlibSync(compressed);
+  } catch {
+    return undefined;
+  }
+
+  const bytesPerSample = bitDepth === 16 ? 2 : 1;
+  const bpp = channels * bytesPerSample;
+  const stride = width * bpp;
+  if (inflated.length < height * (stride + 1)) return undefined;
+
+  const prev = new Uint8Array(stride);
+  const curr = new Uint8Array(stride);
+  const rgbOut = new Uint8Array(width * height * 3);
+  const alphaOut = new Uint8Array(width * height);
+  let hasTransparency = false;
+
+  for (let row = 0; row < height; row += 1) {
+    const rowStart = row * (stride + 1);
+    const filterType = inflated[rowStart]!;
+    for (let i = 0; i < stride; i += 1) {
+      const raw = inflated[rowStart + 1 + i]!;
+      const left = i >= bpp ? curr[i - bpp]! : 0;
+      const up = prev[i]!;
+      const upLeft = i >= bpp ? prev[i - bpp]! : 0;
+      let val: number;
+      if (filterType === 0) val = raw;
+      else if (filterType === 1) val = (raw + left) & 0xff;
+      else if (filterType === 2) val = (raw + up) & 0xff;
+      else if (filterType === 3) val = (raw + ((left + up) >> 1)) & 0xff;
+      else if (filterType === 4) val = (raw + paethPredictor(left, up, upLeft)) & 0xff;
+      else return undefined;
+      curr[i] = val;
+    }
+
+    for (let col = 0; col < width; col += 1) {
+      const pxIdx = row * width + col;
+      const dst = pxIdx * 3;
+      const src = col * bpp;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 255;
+
+      if (colorType === 0) {
+        r = g = b = curr[src]!;
+      } else if (colorType === 2) {
+        r = curr[src]!;
+        g = curr[src + bytesPerSample]!;
+        b = curr[src + 2 * bytesPerSample]!;
+      } else if (colorType === 3 && palette !== undefined) {
+        const idx = curr[src]!;
+        const pOff = idx * 3;
+        r = palette[pOff] ?? 0;
+        g = palette[pOff + 1] ?? 0;
+        b = palette[pOff + 2] ?? 0;
+        if (trns !== undefined && idx < trns.length) a = trns[idx]!;
+      } else if (colorType === 4) {
+        r = g = b = curr[src]!;
+        a = curr[src + bytesPerSample]!;
+      } else if (colorType === 6) {
+        r = curr[src]!;
+        g = curr[src + bytesPerSample]!;
+        b = curr[src + 2 * bytesPerSample]!;
+        a = curr[src + 3 * bytesPerSample]!;
+      }
+
+      rgbOut[dst] = r;
+      rgbOut[dst + 1] = g;
+      rgbOut[dst + 2] = b;
+      alphaOut[pxIdx] = a;
+      if (a < 255) hasTransparency = true;
+    }
+
+    prev.set(curr);
+  }
+
+  return hasTransparency
+    ? { width, height, rgb: rgbOut, alpha: alphaOut }
+    : { width, height, rgb: rgbOut };
+}
+
+function registerImageXObjects(
   chosen: readonly SheetModel[],
   add: (body: Uint8Array | string) => number,
   encode: (text: string) => Uint8Array,
@@ -1424,25 +1686,59 @@ function registerJpegXObjects(
   const imageNames = new Map<string, string>();
   const entries: string[] = [];
   let count = 0;
+  const wrapStream = (dict: string, payload: Uint8Array): Uint8Array => {
+    const header = encode(`${dict}\nstream\n`);
+    const footer = encode('\nendstream');
+    const stream = new Uint8Array(header.length + payload.length + footer.length);
+    stream.set(header, 0);
+    stream.set(payload, header.length);
+    stream.set(footer, header.length + payload.length);
+    return stream;
+  };
+
   for (const sheet of chosen) {
     for (const drawing of sheet.drawings ?? []) {
-      if (drawing.kind !== 'image' || drawing.image === undefined || drawing.image.format !== 'jpeg') continue;
-      const info = sniffImage(drawing.image.data);
-      if (info === undefined || info.format !== 'jpeg' || info.width <= 0 || info.height <= 0) continue;
-      count += 1;
-      const name = `Im${count}`;
-      const data = drawing.image.data;
-      const header = encode(
-        `<< /Type /XObject /Subtype /Image /Width ${info.width} /Height ${info.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n`,
-      );
-      const footer = encode('\nendstream');
-      const stream = new Uint8Array(header.length + data.length + footer.length);
-      stream.set(header, 0);
-      stream.set(data, header.length);
-      stream.set(footer, header.length + data.length);
-      const id = add(stream);
-      imageNames.set(drawing.id, name);
-      entries.push(`/${name} ${id} 0 R`);
+      if (drawing.kind !== 'image' || drawing.image === undefined) continue;
+      if (drawing.image.format === 'jpeg') {
+        const info = sniffImage(drawing.image.data);
+        if (info === undefined || info.format !== 'jpeg' || info.width <= 0 || info.height <= 0) continue;
+        count += 1;
+        const name = `Im${count}`;
+        const data = drawing.image.data;
+        const id = add(
+          wrapStream(
+            `<< /Type /XObject /Subtype /Image /Width ${info.width} /Height ${info.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>`,
+            data,
+          ),
+        );
+        imageNames.set(drawing.id, name);
+        entries.push(`/${name} ${id} 0 R`);
+      } else if (drawing.image.format === 'png') {
+        const decoded = decodePngForPdf(drawing.image.data);
+        if (decoded === undefined) continue;
+        count += 1;
+        const name = `Im${count}`;
+        let smaskRef = '';
+        if (decoded.alpha !== undefined) {
+          const alphaZip = zlibSync(decoded.alpha);
+          const smaskId = add(
+            wrapStream(
+              `<< /Type /XObject /Subtype /Image /Width ${decoded.width} /Height ${decoded.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${alphaZip.length} >>`,
+              alphaZip,
+            ),
+          );
+          smaskRef = ` /SMask ${smaskId} 0 R`;
+        }
+        const rgbZip = zlibSync(decoded.rgb);
+        const id = add(
+          wrapStream(
+            `<< /Type /XObject /Subtype /Image /Width ${decoded.width} /Height ${decoded.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode${smaskRef} /Length ${rgbZip.length} >>`,
+            rgbZip,
+          ),
+        );
+        imageNames.set(drawing.id, name);
+        entries.push(`/${name} ${id} 0 R`);
+      }
     }
   }
   return {
@@ -1539,7 +1835,7 @@ export function workbookToPdf(model: WorkbookModel, options: PdfExportOptions = 
   const pagesRoot = add('');
   const info = add('');
   const fontIds = FONT_NAMES.map((name) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`));
-  const { imageNames, xObjectDict } = registerJpegXObjects(chosen, add, (text) => encoder.encode(text));
+  const { imageNames, xObjectDict } = registerImageXObjects(chosen, add, (text) => encoder.encode(text));
   const resources = add(`<< /Font << ${fontIds.map((id, index) => `/F${index + 1} ${id} 0 R`).join(' ')} >>${xObjectDict} >>`);
 
   const pageIds: number[] = [];

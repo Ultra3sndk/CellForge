@@ -1,13 +1,13 @@
 # Format des données — CellForge
 
-> Mis à jour le 09/12/2026. Contrat des formats de fichiers, des structures internes du modèle,
+> Mis à jour le 10/12/2026. Contrat des formats de fichiers, des structures internes du modèle,
 > du stockage local et des protocoles IPC/moteur. Voir [ARCHITECTURE](ARCHITECTURE.md),
 > [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md),
 > [UTILISATION](UTILISATION.md) et [TESTS](TESTS.md).
 
 ## Résumé
 
-CellForge lit et écrit des classeurs **OOXML `.xlsx`** (avec lecture `.xlsm` enregistrée en copie `.xlsx`) au travers d'un modèle documentaire interne sans dépendance (`WorkbookModel`), importe et exporte du **CSV**, échange via le **presse-papiers** (TSV + HTML Excel), génère des **PDF 1.4** (`workbookToPdf`), et persiste localement deux fichiers JSON dans le répertoire utilisateur Electron (`preferences.json` et `recovery/recovery.json`). L'application n'expose aucune API HTTP réseau et n'utilise aucune base de données externe.
+CellForge lit et écrit des classeurs **OOXML `.xlsx`** (y compris les classeurs **chiffrés par mot de passe ECMA-376** sur conteneur OLE2/CFB : lecture et écriture **Agile Encryption AES-256-CBC + SHA-512 + HMAC-SHA512** à 100 000 itérations, et lecture **Standard Encryption AES-128-ECB + SHA-1**, ainsi que la lecture `.xlsm` enregistrée en copie `.xlsx`) au travers d'un modèle documentaire interne sans dépendance (`WorkbookModel`), importe et exporte du **CSV**, échange via le **presse-papiers** (TSV + HTML Excel), génère des **PDF 1.4** (`workbookToPdf`), et persiste localement deux fichiers JSON dans le répertoire utilisateur Electron (`preferences.json` et `recovery/recovery.json`). L'application n'expose aucune API HTTP réseau et n'utilise aucune base de données externe.
 
 ## 1. Format externe principal : classeur OOXML (`.xlsx`)
 
@@ -29,7 +29,8 @@ Pour éviter de dégrader des objets créés par Excel ou LibreOffice, `packages
 | --- | --- |
 | URI d'extension (`CELLFORGE_EXT_URI`) | `{43656C6C-466F-7267-6500-000000000001}` |
 | Espace de noms (`CELLFORGE_NS`) | `urn:cellforge:stamp:1` |
-| Élément SpreadsheetML (`tables`, `comments`, `rules`, `sparklines`) | `<extLst><ext uri="{43656C6C-466F-7267-6500-000000000001}" xmlns:cf="urn:cellforge:stamp:1"><cf:stamp/></ext></extLst>` |
+| Élément SpreadsheetML (`tables`, `comments`, `threadedComments`, `rules`, `sparklines`) | `<extLst><ext uri="{43656C6C-466F-7267-6500-000000000001}" xmlns:cf="urn:cellforge:stamp:1"><cf:stamp/></ext></extLst>` |
+| Extension protection de feuille (`PROTECTION_EXT_URI`) | `<ext uri="{43656C6C-466F-7267-6500-000000000005}" xmlns:cf="urn:cellforge:protection:1"><cf:sheetProtectionStamped/></ext>` |
 | Élément DrawingML (`cNvPr` des images et formes) | `<a:extLst><a:ext uri="{43656C6C-466F-7267-6500-000000000001}"><cf:stamp xmlns:cf="urn:cellforge:stamp:1"/></a:ext></a:extLst>` |
 
 Une partie n'est remontée dans `WorkbookModel` que si elle porte cette estampille **et** se resérialise à l'octet près ; toute autre partie reste dans `preservedParts` et repart inchangée avec ses relations (`cfpN` / `cfwN`) et types de contenu.
@@ -40,6 +41,10 @@ Les requêtes d'import (`packages/xlsx-io/src/queries.ts`) et les scripts d'auto
 
 - **Requêtes (`urn:cellforge:queries:1`, `ds:itemID="{43656C6C-466F-7267-6500-000000000002}"`, relation `cfqN`)** : `<cellforgeQueries xmlns="urn:cellforge:queries:1" version="1">...</cellforgeQueries>` contenant le JSON échappé XML de `QueryModel[]` (formats `csv`, `json`, `html` ; étapes incluant `addColumn`, `groupBy`, `mergeQuery`, `appendQuery`).
 - **Scripts d'automatisation (`urn:cellforge:scripts:1`, `ds:itemID="{43656C6C-466F-7267-6500-000000000003}"`, relation `cfsN`)** : `<cellforgeScripts xmlns="urn:cellforge:scripts:1" version="1">...</cellforgeScripts>` contenant le JSON échappé XML de `AutomationScriptModel[]`.
+- **Segments de TCD / Slicers (`urn:cellforge:slicers:1`, `ds:itemID="{43656C6C-466F-7267-6500-000000000004}"`, `packages/xlsx-io/src/slicers.ts`)** : stockage JSON typé par feuille + nom de TCD cible (re-liaison automatique sur le `pivotId` frais à la relecture), sans interférer avec les `customXml` tiers.
+- **Commentaires en fil modernes (`packages/xlsx-io/src/threaded-comments.ts`)** : `xl/threadedComments/threadedCommentN.xml` + `xl/persons/person.xml` (espace de noms `http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments`, relations `threadedComment` et `person`) avec estampille CellForge ; les fils Excel tiers sans estampille restent recopiés à l'octet près.
+- **Champs calculés de TCD (`packages/xlsx-io/src/pivots.ts`)** : éléments `<cacheField name="..." formula="..." databaseField="0"/>` dans `xl/pivotCache/pivotCacheDefinitionN.xml` et champs de valeurs associés.
+- **Chiffrement ECMA-376 (`packages/xlsx-io/src/encryption.ts` & `hash.ts`)** : détection d'en-tête OLE2/CFB (`D0 CF 11 E0 A1 B1 1A E1`), flux `EncryptionInfo` + `EncryptedPackage`, chiffrement Agile AES-256-CBC + SHA-512 + HMAC-SHA512 (100 000 tours) via WebCrypto + SHA pur TypeScript (zéro `node:*`), et déchiffrement Agile & Standard AES-128-ECB.
 - **Sparklines (`packages/xlsx-io/src/sparklines.ts`)** : `<x14:sparklineGroups>` dans `<extLst>` de la feuille (URI `{05C60535-1F16-4fd2-B633-F4F36F0B64E0}`) accompagné de l'estampille CellForge.
 - **Texte riche en cellule (`packages/xlsx-io/src/rich-text.ts`)** : segments `<si><r><rPr>...</rPr><t>...</t></r></si>` dans `xl/sharedStrings.xml` (relecture également des chaînes en ligne `<is><r>`).
 - **Modèles Solveur (`packages/engine/src/solver/workbook-solver.ts`)** : noms définis masqués de portée feuille compatibles Excel (`solver_opt`, `solver_adj`, `solver_typ`, `solver_val`, `solver_neg`, `solver_eng`, `solver_num`, `solver_lhsN`, `solver_relN`, `solver_rhsN`).
@@ -127,7 +132,7 @@ Défini dans `packages/model/src/types.ts` (sans dépendance DOM ni Node).
 - **Stockage creux** : `SheetModel.cells` est une `Map<CellKey, CellModel>` indexée par adresse A1 en majuscules (`A1`, `BC42`).
 - **Types de cellule (`CellType`)** : `n` (nombre), `s` (chaîne), `b` (booléen), `e` (erreur Excel), `d` (numéro de série de date), `z` (cellule vide mise en forme).
 - **Attributs d'une cellule** : `t`, `v` (valeur), `f` (formule sans `=`), `F` (plage matricielle ou de débordement), `D` (drapeau de tableau dynamique), `z` (format numérique propre à la cellule), `s` (indice dans `styles.cellXfs`), `w` (texte affiché en cache), `l` (lien hypertexte `{ target, tooltip }`), `richText` (`RichTextRunModel[]`).
-- **Structure et objets d'une feuille** : `visibility` (`visible` / `hidden` / `veryHidden`), `merges`, `panes` (volets figés), `splitPanes` (volets fractionnés), `colWidths` (caractères Excel), `rowHeights` (points), `hiddenCols`, `hiddenRows`, `rowLevels`, `colLevels`, `autoFilter`, `tabColor`, réglages de vue (`showGridLines`, `zoomScale`, `rightToLeft`, `showZeros`, `showFormulas`, `showRowColHeaders`, `viewMode`, `zoomScaleNormal`, `preservedViewAttributes`), `selections`, `charts`, `pivots`, `tables`, `comments`, `drawings`, `conditionalFormats`, `dataValidations`, `sparklines`, `pageSetup`, `preservedElements`, `preservedSheetNamespaces`, `preservedRelationships`.
+- **Structure et objets d'une feuille** : `visibility` (`visible` / `hidden` / `veryHidden`), `merges`, `panes` (volets figés), `splitPanes` (volets fractionnés), `colWidths` (caractères Excel), `rowHeights` (points), `hiddenCols`, `hiddenRows`, `rowLevels`, `colLevels`, `autoFilter`, `tabColor`, réglages de vue (`showGridLines`, `zoomScale`, `rightToLeft`, `showZeros`, `showFormulas`, `showRowColHeaders`, `viewMode`, `zoomScaleNormal`, `preservedViewAttributes`), `selections`, `charts`, `pivots` (incluant `calculatedFields`), `slicers` (`SlicerModel[]`), `tables`, `comments`, `threadedComments` (`ThreadedCommentModel[]`), `protection` (`SheetProtectionModel`), `drawings`, `conditionalFormats` (dont `iconSet` / `iconReverse` / `iconShowValue`), `dataValidations`, `sparklines`, `pageSetup`, `preservedElements`, `preservedSheetNamespaces`, `preservedRelationships`.
 
 ## 3. Rapport de compatibilité (`CompatibilityReport`)
 
@@ -173,7 +178,7 @@ Produit par `inventoryWorkbook`, `readWorkbook` et `writeWorkbook` (`packages/xl
 - **Presse-papiers** (`packages/grid-ui/src/clipboard.ts`) :
   - **Copie** : écrit à la fois `text/plain` (TSV séparé par `\t` et `\r\n`) et `text/html` (`<table><tr><td x:num="1250.5">1250,5</td></tr></table>`).
   - **Collage** : privilégie `text/html` (lit `x:fmla` pour les formules et `x:num` pour les nombres indépendants de la locale), avec repli sur `text/plain` (TSV).
-- **Export PDF** (`packages/xlsx-io/src/pdf.ts`) : PDF 1.4 compressé Flate (`zlibSync`), métriques Helvetica (translittération Unicode étendue), texte, remplissages unis, mises en forme conditionnelles et barres de données, sparklines vectoriels, bordures sur les 4 côtés, graphiques vectoriels ancrés, formes vectorielles, images JPEG (`/Subtype /Image /Filter /DCTDecode`), quadrillage, en-têtes/pieds de page, cellules fusionnées et indicateur `####`.
+- **Export PDF** (`packages/xlsx-io/src/pdf.ts`) : PDF 1.4 compressé Flate (`zlibSync`), métriques Helvetica (translittération Unicode étendue), texte, remplissages unis, mises en forme conditionnelles, barres de données et **jeux d'icônes vectoriels**, sparklines vectoriels, bordures sur les 4 côtés, graphiques vectoriels ancrés, formes vectorielles, images **JPEG** (`/Subtype /Image /Filter /DCTDecode`) et **PNG natif** (types couleur 0/2/3/4/6, profondeurs 8/16 bits, `PLTE`+`tRNS`, 5 filtres de ligne, `/Filter /FlateDecode` + canal alpha `/SMask`), quadrillage, en-têtes/pieds de page, cellules fusionnées et indicateur `####`.
 
 ## 5. Stockage local (`<userData>`)
 
@@ -226,10 +231,10 @@ Tous les fichiers persistés par Electron vivent sous `app.getPath('userData')` 
 
 ## 6. Contrat IPC et protocole du moteur
 
-- **Pont preload `window.cellforge`** (`apps/desktop/src/shared/ipc.cts`) : 21 canaux nommés `cellforge:*` :
-  - Appels `invoke` (renderer → main) : `open-file`, `open-path`, `save-file`, `import-csv`, `export-csv`, `export-pdf`, `print-page`, `pick-image`, `pick-data-file`, `read-data-file`, `pick-workbook-bytes`, `fetch-query-url`, `recent-files`, `autosave`, `recover-document`, `discard-recovery`, `confirm-discard`, `update-get-state`, `update-check`, `update-install`.
+- **Pont preload `window.cellforge`** (`apps/desktop/src/shared/ipc.cts`) : 25 canaux nommés `cellforge:*` :
+  - Appels `invoke` (renderer → main) : `open-file`, `open-path`, `save-file`, `import-csv`, `export-csv`, `export-pdf`, `print-page`, `pick-image`, `pick-data-file`, `read-data-file`, `pick-workbook-bytes`, `fetch-query-url`, `recent-files`, `autosave`, `recover-document`, `discard-recovery`, `confirm-discard`, `get-update-status`, `check-updates`, `install-update`.
   - Notifications `send` (renderer → main) : `set-document-state`, `close-window`.
-  - Événements poussés (main → renderer) : `command` (`MenuCommand`, 42 commandes utilisateur dont `check-updates` `Cmd/Ctrl+U`), `open-request` (chemin `.xlsx`/`.xlsm` transmis par l'OS ou une seconde instance), `update-state` (état en direct de l'auto-updater).
+  - Événements poussés (main → renderer) : `command` (`MenuCommand`, 48 commandes utilisateur dont `save-encrypted`, `insert-slicer`, `threaded-comments`, `protect-sheet` et `check-updates` `Cmd/Ctrl+U`), `open-request` (chemin `.xlsx`/`.xlsm` transmis par l'OS ou une seconde instance), `update-state` (`update-status`, état en direct de l'auto-updater).
 - **Protocole worker moteur** (`packages/engine/src/worker-protocol.ts`) : messages structurés `EngineRequest` (`load`, `recalc`, `evaluate`, `dispose`) et `EngineResponse` (`loaded`, `recalculated`, `evaluated`, `failed`), types de sortie autorisés `ENGINE_OUTPUT_TYPES = ['n', 's', 'b', 'e']`.
 
 ## 7. Règles de validation, versionnage et sécurité
@@ -253,7 +258,7 @@ Tous les fichiers persistés par Electron vivent sous `app.getPath('userData')` 
 ### Versionnage et compatibilité ascendante
 
 - **Format applicatif** : version `1.0.0` (build `1`, `package.json`), injectée à la construction dans `__CELLFORGE_VERSION__`.
-- **Schémas internes OOXML** : estampille `urn:cellforge:stamp:1`, requêtes `urn:cellforge:queries:1` (`version="1"`) et scripts `urn:cellforge:scripts:1` (`version="1"`). Une partie portant un espace de noms ou une version inconnue (ou une définition invalide) n'est pas interprétée et reste conservée telle quelle dans `preservedParts`.
+- **Schémas internes OOXML** : estampille `urn:cellforge:stamp:1`, protection `urn:cellforge:protection:1`, requêtes `urn:cellforge:queries:1` (`version="1"`), scripts `urn:cellforge:scripts:1` (`version="1"`) et segments `urn:cellforge:slicers:1` (`version="1"`). Une partie portant un espace de noms ou une version inconnue (ou une définition invalide) n'est pas interprétée et reste conservée telle quelle dans `preservedParts`.
 - **Fichiers locaux** : un fichier `preferences.json` absent ou illisible revient aux valeurs par défaut sans bloquer le démarrage ; un `recovery.json` mal formé ou pointant hors dossier est ignoré.
 
 ## 8. Vecteurs de test

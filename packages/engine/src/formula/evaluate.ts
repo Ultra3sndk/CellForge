@@ -8,10 +8,15 @@
  * lives in `functions.ts`.
  */
 
-import type { CellRef } from '@cellforge/model';
+import {
+  MAX_COLUMN_INDEX,
+  MAX_ROW_INDEX,
+  columnIndexToName,
+  type CellRef,
+} from '@cellforge/model';
 
 import { getFunction, type FunctionContext } from './functions.js';
-import type { BinaryOperator, Node } from './parser.js';
+import { FormulaSyntaxError, parseFormula, type BinaryOperator, type Node } from './parser.js';
 import {
   MAX_ARRAY_CELLS,
   arrayOf,
@@ -70,6 +75,20 @@ export interface Host {
    * @returns Evaluated value of the defined name, or `undefined` when not defined.
    */
   resolveName?(sheetId: string, name: string, at?: CellRef): Value | undefined;
+  /**
+   * Resolves a contiguous 3D worksheet range (`Sheet1:Sheet3`) in workbook tab order.
+   */
+  sheetRange?(startName: string, endName: string): string[] | undefined;
+  /**
+   * Returns the highest populated row/column of a worksheet to clamp whole-column (`A:A`)
+   * and whole-row (`1:1`) references cleanly.
+   */
+  usedBounds?(sheetId: string): { maxRow: number; maxCol: number };
+  /**
+   * Returns the raw formula text (without leading `=`) stored in a cell, for
+   * `FORMULATEXT` and `ISFORMULA`.
+   */
+  cellFormula?(sheetId: string, ref: CellRef): string | undefined;
 }
 
 /** Where a formula is being evaluated. */
@@ -115,13 +134,8 @@ export function evaluate(node: Node, context: EvalContext): Value {
         return node.v;
       case 'err':
         return error(node.v);
-      case 'ref': {
-        const sheetId = node.sheet === undefined ? context.sheetId : context.host.sheetId(node.sheet);
-        if (sheetId === undefined) return error('#REF!');
-        const cells = (node.to.row - node.from.row + 1) * (node.to.col - node.from.col + 1);
-        if (cells > MAX_ARRAY_CELLS) return error('#NUM!');
-        return context.host.range(sheetId, node.from, node.to);
-      }
+      case 'ref':
+        return evaluateRef(node, context);
       case 'name': {
         const bound = context.scope.get(node.name);
         if (bound !== undefined) return bound;
@@ -260,6 +274,22 @@ function call(name: string, args: readonly (Node | null)[], context: EvalContext
     case 'IFERROR':
     case 'IFNA':
       return recover(name, args, context);
+    case 'ROW':
+      return rowForm(args, context);
+    case 'COLUMN':
+      return columnForm(args, context);
+    case 'AREAS':
+      return areasForm(args);
+    case 'ISREF':
+      return isRefForm(args, context);
+    case 'FORMULATEXT':
+      return formulaTextForm(args, context);
+    case 'ISFORMULA':
+      return isFormulaForm(args, context);
+    case 'INDIRECT':
+      return indirectForm(args, context);
+    case 'OFFSET':
+      return offsetForm(args, context);
     default:
       break;
   }
@@ -492,6 +522,222 @@ function scalarOf(value: Value): Item {
   if (isLambda(value)) return error('#CALC!');
   if (isArray(value)) return value.rows[0]?.[0] ?? null;
   return value;
+}
+
+function clampRefBounds(
+  node: Extract<Node, { readonly t: 'ref' }>,
+  sheetId: string,
+  host: Host,
+): { from: CellRef; to: CellRef } {
+  if (node.wholeCol !== true && node.wholeRow !== true) {
+    return { from: node.from, to: node.to };
+  }
+  const used = host.usedBounds?.(sheetId) ?? { maxRow: 999, maxCol: 25 };
+  if (node.wholeCol === true) {
+    return {
+      from: { row: 0, col: node.from.col },
+      to: { row: Math.max(0, Math.min(node.to.row, used.maxRow)), col: node.to.col },
+    };
+  }
+  return {
+    from: { row: node.from.row, col: 0 },
+    to: { row: node.to.row, col: Math.max(0, Math.min(node.to.col, used.maxCol)) },
+  };
+}
+
+function evaluateRef(node: Extract<Node, { readonly t: 'ref' }>, context: EvalContext): Value {
+  if (node.endSheet !== undefined && node.sheet !== undefined) {
+    const sheetIds = context.host.sheetRange?.(node.sheet, node.endSheet);
+    if (sheetIds === undefined || sheetIds.length === 0) return error('#REF!');
+    const stacked: Item[][] = [];
+    let totalCells = 0;
+    for (const sheetId of sheetIds) {
+      const { from, to } = clampRefBounds(node, sheetId, context.host);
+      const count = (to.row - from.row + 1) * (to.col - from.col + 1);
+      totalCells += count;
+      if (totalCells > MAX_ARRAY_CELLS) return error('#NUM!');
+      const val = context.host.range(sheetId, from, to);
+      const rows = toRows(val);
+      for (const r of rows) stacked.push(r);
+    }
+    return arrayOf(stacked);
+  }
+  const sheetId = node.sheet === undefined ? context.sheetId : context.host.sheetId(node.sheet);
+  if (sheetId === undefined) return error('#REF!');
+  const { from, to } = clampRefBounds(node, sheetId, context.host);
+  const cells = (to.row - from.row + 1) * (to.col - from.col + 1);
+  if (cells > MAX_ARRAY_CELLS) return error('#NUM!');
+  return context.host.range(sheetId, from, to);
+}
+
+function rowForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length > 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === undefined || arg === null) return (context.at?.row ?? 0) + 1;
+  if (arg.t !== 'ref') return error('#VALUE!');
+  const sheetId = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+  if (sheetId === undefined) return error('#REF!');
+  const { from, to } = clampRefBounds(arg, sheetId, context.host);
+  if (from.row === to.row) return from.row + 1;
+  const rows: Item[][] = [];
+  for (let r = from.row; r <= to.row; r += 1) rows.push([r + 1]);
+  return arrayOf(rows);
+}
+
+function columnForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length > 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === undefined || arg === null) return (context.at?.col ?? 0) + 1;
+  if (arg.t !== 'ref') return error('#VALUE!');
+  const sheetId = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+  if (sheetId === undefined) return error('#REF!');
+  const { from, to } = clampRefBounds(arg, sheetId, context.host);
+  if (from.col === to.col) return from.col + 1;
+  const line: Item[] = [];
+  for (let c = from.col; c <= to.col; c += 1) line.push(c + 1);
+  return arrayOf([line]);
+}
+
+function areasForm(args: readonly (Node | null)[]): Value {
+  if (args.length !== 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === null || arg === undefined) return error('#VALUE!');
+  return arg.t === 'ref' ? 1 : error('#VALUE!');
+}
+
+function isRefForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length !== 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === null || arg === undefined) return false;
+  if (arg.t === 'ref') {
+    const sid = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+    return sid !== undefined;
+  }
+  if (arg.t === 'call' && (arg.name === 'INDIRECT' || arg.name === 'OFFSET' || arg.name === 'INDEX')) {
+    const val = evaluate(arg, context);
+    return !isError(val);
+  }
+  return false;
+}
+
+function formulaTextForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length !== 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === null || arg === undefined || arg.t !== 'ref') return error('#N/A');
+  const sheetId = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+  if (sheetId === undefined) return error('#REF!');
+  const formula = context.host.cellFormula?.(sheetId, arg.from);
+  return formula === undefined ? error('#N/A') : `=${formula}`;
+}
+
+function isFormulaForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length !== 1) return error('#VALUE!');
+  const arg = args[0];
+  if (arg === null || arg === undefined || arg.t !== 'ref') return error('#VALUE!');
+  const sheetId = arg.sheet === undefined ? context.sheetId : context.host.sheetId(arg.sheet);
+  if (sheetId === undefined) return error('#REF!');
+  return context.host.cellFormula?.(sheetId, arg.from) !== undefined;
+}
+
+function convertR1C1Cell(token: string, at: CellRef): string | undefined {
+  const m = /^R(?:\[(-?\d+)\]|(\d+))?C(?:\[(-?\d+)\]|(\d+))?$/i.exec(token.trim());
+  if (m === null) return undefined;
+  const row =
+    m[1] !== undefined ? at.row + Number(m[1]) : m[2] !== undefined ? Number(m[2]) - 1 : at.row;
+  const col =
+    m[3] !== undefined ? at.col + Number(m[3]) : m[4] !== undefined ? Number(m[4]) - 1 : at.col;
+  if (row < 0 || row > MAX_ROW_INDEX || col < 0 || col > MAX_COLUMN_INDEX) return undefined;
+  return `${columnIndexToName(col)}${row + 1}`;
+}
+
+function r1c1ToA1(raw: string, at: CellRef): string | undefined {
+  const bang = raw.lastIndexOf('!');
+  const prefix = bang >= 0 ? raw.slice(0, bang + 1) : '';
+  const body = bang >= 0 ? raw.slice(bang + 1) : raw;
+  const parts = body.split(':');
+  if (parts.length === 1) {
+    const a1 = convertR1C1Cell(parts[0]!, at);
+    return a1 === undefined ? undefined : `${prefix}${a1}`;
+  }
+  if (parts.length === 2) {
+    const left = convertR1C1Cell(parts[0]!, at);
+    const right = convertR1C1Cell(parts[1]!, at);
+    return left === undefined || right === undefined ? undefined : `${prefix}${left}:${right}`;
+  }
+  return undefined;
+}
+
+function indirectForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 1 || args.length > 2) return error('#VALUE!');
+  const rawNode = args[0];
+  if (rawNode === null || rawNode === undefined) return error('#REF!');
+  const rawVal = scalarOf(evaluate(rawNode, context));
+  if (isError(rawVal)) return rawVal;
+  const text = toText(rawVal);
+  if (isError(text)) return text;
+  const trimmed = text.trim();
+  if (trimmed === '') return error('#REF!');
+
+  let a1Style = true;
+  if (args[1] !== undefined && args[1] !== null) {
+    const flagVal = scalarOf(evaluate(args[1], context));
+    if (isError(flagVal)) return flagVal;
+    const b = toBoolean(flagVal);
+    if (isError(b)) return b;
+    a1Style = b;
+  }
+
+  const refText = a1Style ? trimmed : r1c1ToA1(trimmed, context.at ?? { row: 0, col: 0 });
+  if (refText === undefined) return error('#REF!');
+  let parsed: Node;
+  try {
+    parsed = parseFormula(refText);
+  } catch (err) {
+    if (err instanceof FormulaSyntaxError) return error('#REF!');
+    throw err;
+  }
+  if (parsed.t !== 'ref' && parsed.t !== 'name') return error('#REF!');
+  return evaluate(parsed, context);
+}
+
+function offsetForm(args: readonly (Node | null)[], context: EvalContext): Value {
+  if (args.length < 3 || args.length > 5) return error('#VALUE!');
+  const refNode = args[0];
+  if (refNode === null || refNode === undefined || refNode.t !== 'ref') return error('#VALUE!');
+  const sheetId = refNode.sheet === undefined ? context.sheetId : context.host.sheetId(refNode.sheet);
+  if (sheetId === undefined) return error('#REF!');
+
+  const readInt = (node: Node | null | undefined, fallback?: number): number | ReturnType<typeof error> => {
+    if (node === null || node === undefined) {
+      return fallback === undefined ? error('#VALUE!') : fallback;
+    }
+    const val = scalarOf(evaluate(node, context));
+    if (isError(val)) return val;
+    const num = toNumber(val);
+    return isError(num) ? num : Math.trunc(num);
+  };
+
+  const rowOff = readInt(args[1]);
+  if (isError(rowOff)) return rowOff;
+  const colOff = readInt(args[2]);
+  if (isError(colOff)) return colOff;
+  const baseH = refNode.to.row - refNode.from.row + 1;
+  const baseW = refNode.to.col - refNode.from.col + 1;
+  const height = readInt(args[3], baseH);
+  if (isError(height)) return height;
+  const width = readInt(args[4], baseW);
+  if (isError(width)) return width;
+
+  if (height <= 0 || width <= 0) return error('#REF!');
+  const startRow = refNode.from.row + rowOff;
+  const startCol = refNode.from.col + colOff;
+  const endRow = startRow + height - 1;
+  const endCol = startCol + width - 1;
+  if (startRow < 0 || startCol < 0 || endRow > MAX_ROW_INDEX || endCol > MAX_COLUMN_INDEX) {
+    return error('#REF!');
+  }
+  if (height * width > MAX_ARRAY_CELLS) return error('#NUM!');
+  return context.host.range(sheetId, { row: startRow, col: startCol }, { row: endRow, col: endCol });
 }
 
 function finiteOrNum(value: number): Item {

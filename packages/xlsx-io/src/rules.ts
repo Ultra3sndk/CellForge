@@ -12,8 +12,10 @@
 
 import { strFromU8, strToU8 } from 'fflate';
 import {
+  iconSetCount,
   nextRuleId,
   normalizeRgbHex,
+  type ConditionalFormatIconSet,
   type ConditionalFormatOperator,
   type ConditionalFormatRuleKind,
   type ConditionalFormatRuleModel,
@@ -58,7 +60,17 @@ const CF_KINDS = new Set<string>([
   'aboveAverage',
   'dataBar',
   'colorScale',
+  'iconSet',
   'expression',
+]);
+
+const CF_ICON_SETS = new Set<string>([
+  '3TrafficLights1',
+  '3Arrows',
+  '3Flags',
+  '3Stars',
+  '4Arrows',
+  '5Rating',
 ]);
 
 const CF_OPERATORS = new Set<string>([
@@ -202,6 +214,16 @@ function serializeConditionalFormatXml(rule: ConditionalFormatRuleModel, dxfId: 
         : '<cfvo type="min"/><cfvo type="max"/>';
     const colorEls = colors.map((c) => `<color rgb="FF${normalizeRgbHex(c) ?? '63BE7B'}"/>`).join('');
     body = `<colorScale>${cfvos}${colorEls}</colorScale>`;
+  } else if (rule.kind === 'iconSet') {
+    const preset: ConditionalFormatIconSet = rule.iconSet ?? '3TrafficLights1';
+    const count = iconSetCount(preset);
+    const iconAttrs = [`iconSet="${escapeAttr(preset)}"`];
+    if (rule.iconShowValue === false) iconAttrs.push('showValue="0"');
+    if (rule.iconReverse === true) iconAttrs.push('reverse="1"');
+    const thresholds =
+      count === 5 ? [0, 20, 40, 60, 80] : count === 4 ? [0, 25, 50, 75] : [0, 33, 67];
+    const cfvos = thresholds.map((v) => `<cfvo type="percent" val="${v}"/>`).join('');
+    body = `<iconSet ${iconAttrs.join(' ')}>${cfvos}</iconSet>`;
   } else {
     if (rule.formula1 !== undefined && rule.formula1 !== '') {
       body += `<formula>${escapeBody(rule.formula1)}</formula>`;
@@ -279,6 +301,17 @@ function parseConditionalFormattingFragment(
         .map((el) => normalizeRgbHex(attributeOf(el, 'rgb')))
         .filter((c): c is string => c !== undefined);
       if (colors.length >= 2) rule.colorScaleColors = colors.slice(0, 3);
+    }
+
+    const iconSetEl = childElement(cfRuleXml, 'iconSet');
+    if (iconSetEl !== undefined) {
+      const preset = attributeOf(iconSetEl, 'iconSet');
+      rule.iconSet =
+        preset !== undefined && CF_ICON_SETS.has(preset)
+          ? (preset as ConditionalFormatIconSet)
+          : '3TrafficLights1';
+      if (attributeOf(iconSetEl, 'reverse') === '1') rule.iconReverse = true;
+      if (attributeOf(iconSetEl, 'showValue') === '0') rule.iconShowValue = false;
     }
 
     rules.push(rule);

@@ -249,6 +249,33 @@ const BREAK_SHEET: Record<Exclude<keyof SheetModel, (typeof NOT_COMPARED_SHEET)[
       },
     ];
   },
+  protection: (sheet) => {
+    sheet.protection = { sheet: true, passwordHash: 'FFFF', allowSort: false };
+  },
+  threadedComments: (sheet) => {
+    sheet.threadedComments = [
+      {
+        id: 'tc-broken',
+        cell: 'D4',
+        author: 'Bob',
+        text: 'Modif',
+        timestamp: '2026-12-10T11:00:00Z',
+        replies: [],
+      },
+    ];
+  },
+  slicers: (sheet) => {
+    sheet.slicers = [
+      {
+        id: 'sl-broken',
+        name: 'Segment',
+        pivotId: 'pivot-fixture',
+        field: 'texte',
+        selectedValues: ['autre'],
+        anchor: { col: 8, row: 2, widthPx: 200, heightPx: 180 },
+      },
+    ];
+  },
 };
 
 /** Workbook fields that have to be compared, and how to make one differ. */
@@ -444,6 +471,26 @@ function completeWorkbook(): WorkbookModel {
       dataRange: 'B2:B3',
       type: 'line',
       color: '0B6E4F',
+    },
+  ];
+  first.protection = { sheet: true, passwordHash: 'ABCD', allowSort: true };
+  first.threadedComments = [
+    {
+      id: 'tc-fixture',
+      cell: 'B2',
+      author: 'Alice',
+      text: 'Commentaire fil',
+      timestamp: '2026-12-10T10:00:00Z',
+      replies: [{ id: 'tcr-1', author: 'Bob', text: 'Reponse', timestamp: '2026-12-10T10:05:00Z' }],
+    },
+  ];
+  first.slicers = [
+    {
+      id: 'sl-fixture',
+      name: 'Filtre texte',
+      pivotId: 'pivot-fixture',
+      field: 'texte',
+      anchor: { col: 7, row: 1, widthPx: 190, heightPx: 200 },
     },
   ];
 

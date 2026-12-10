@@ -30,6 +30,7 @@ export interface MenuCopy {
   noRecentFile: string;
   save: string;
   saveAs: string;
+  saveEncrypted: string;
   importCsv: string;
   exportCsv: string;
   pageSetupPdf: string;
@@ -52,8 +53,10 @@ export interface MenuCopy {
   insertSparkline: string;
   insertTable: string;
   insertPivot: string;
+  insertSlicer: string;
   pivotPanel: string;
   insertComment: string;
+  threadedComments: string;
   insertDrawing: string;
   insertHyperlink: string;
   data: string;
@@ -71,6 +74,7 @@ export interface MenuCopy {
   solver: string;
   formulaAudit: string;
   automationScripts: string;
+  protectSheet: string;
   view: string;
   toggleFormulas: string;
   freezePanes: string;
@@ -99,6 +103,7 @@ const FRENCH: MenuCopy = {
   noRecentFile: 'Aucun fichier récent',
   save: 'Enregistrer',
   saveAs: 'Enregistrer sous…',
+  saveEncrypted: 'Enregistrer avec mot de passe…',
   importCsv: 'Importer un CSV…',
   exportCsv: 'Exporter en CSV…',
   pageSetupPdf: 'Mise en page et PDF…',
@@ -121,8 +126,10 @@ const FRENCH: MenuCopy = {
   insertSparkline: 'Graphique sparkline…',
   insertTable: 'Tableau structuré…',
   insertPivot: 'Tableau croisé dynamique…',
+  insertSlicer: 'Segment de TCD…',
   pivotPanel: 'Volet Tableau croisé…',
   insertComment: 'Note de cellule…',
+  threadedComments: 'Commentaires en fil…',
   insertDrawing: 'Forme ou image…',
   insertHyperlink: 'Lien hypertexte…',
   data: 'Données',
@@ -140,6 +147,7 @@ const FRENCH: MenuCopy = {
   solver: 'Solveur…',
   formulaAudit: 'Audit de formules…',
   automationScripts: 'Scripts d’automatisation…',
+  protectSheet: 'Protéger la feuille…',
   view: 'Affichage',
   toggleFormulas: 'Afficher les formules',
   freezePanes: 'Figer les volets (cellule active)',
@@ -168,6 +176,7 @@ const ENGLISH: MenuCopy = {
   noRecentFile: 'No recent file',
   save: 'Save',
   saveAs: 'Save as…',
+  saveEncrypted: 'Save with password…',
   importCsv: 'Import a CSV…',
   exportCsv: 'Export as CSV…',
   pageSetupPdf: 'Page setup & PDF…',
@@ -190,8 +199,10 @@ const ENGLISH: MenuCopy = {
   insertSparkline: 'Sparkline…',
   insertTable: 'Structured table…',
   insertPivot: 'Pivot table…',
+  insertSlicer: 'Pivot slicer…',
   pivotPanel: 'Pivot table panel',
   insertComment: 'Cell note…',
+  threadedComments: 'Threaded comments…',
   insertDrawing: 'Shape or image…',
   insertHyperlink: 'Hyperlink…',
   data: 'Data',
@@ -209,6 +220,7 @@ const ENGLISH: MenuCopy = {
   solver: 'Solver…',
   formulaAudit: 'Formula audit…',
   automationScripts: 'Automation scripts…',
+  protectSheet: 'Protect sheet…',
   view: 'View',
   toggleFormulas: 'Show formulas',
   freezePanes: 'Freeze panes (active cell)',
@@ -314,6 +326,7 @@ export function applicationMenu(
         { type: 'separator' },
         { label: copy.save, accelerator: 'CmdOrCtrl+S', click: () => send({ command: 'save' }) },
         { label: copy.saveAs, accelerator: 'CmdOrCtrl+Shift+S', click: () => send({ command: 'save-as' }) },
+        { label: copy.saveEncrypted, click: () => send({ command: 'save-encrypted' }) },
         { type: 'separator' },
         { label: copy.importCsv, click: () => send({ command: 'import-csv' }) },
         { label: copy.exportCsv, click: () => send({ command: 'export-csv' }) },
@@ -349,8 +362,10 @@ export function applicationMenu(
         { label: copy.insertSparkline, click: () => send({ command: 'insert-sparkline' }) },
         { label: copy.insertTable, accelerator: 'CmdOrCtrl+T', click: () => send({ command: 'insert-table' }) },
         { label: copy.insertPivot, accelerator: 'CmdOrCtrl+Shift+D', click: () => send({ command: 'insert-pivot' }) },
+        { label: copy.insertSlicer, click: () => send({ command: 'insert-slicer' }) },
         { type: 'separator' },
         { label: copy.insertComment, accelerator: 'CmdOrCtrl+Shift+M', click: () => send({ command: 'insert-comment' }) },
+        { label: copy.threadedComments, click: () => send({ command: 'threaded-comments' }) },
         { label: copy.insertDrawing, click: () => send({ command: 'insert-drawing' }) },
         { label: copy.insertHyperlink, accelerator: 'CmdOrCtrl+K', click: () => send({ command: 'insert-hyperlink' }) },
       ],
@@ -379,6 +394,8 @@ export function applicationMenu(
         { type: 'separator' },
         { label: copy.formulaAudit, accelerator: 'CmdOrCtrl+Shift+A', click: () => send({ command: 'formula-audit' }) },
         { label: copy.automationScripts, click: () => send({ command: 'automation-scripts' }) },
+        { type: 'separator' },
+        { label: copy.protectSheet, click: () => send({ command: 'protect-sheet' }) },
       ],
     },
     {

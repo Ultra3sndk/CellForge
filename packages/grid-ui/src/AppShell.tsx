@@ -121,8 +121,12 @@ export interface AppShellProps {
   onOpenHyperlink?(target: string): void;
   /** Called when data validation rejects a cell edit. */
   onValidationRejected?(message: string): void;
+  /** Called when active worksheet protection blocks a cell edit. */
+  onProtectionRejected?(message: string): void;
   /** Called when the user clicks a comment indicator on the grid. */
   onEditComment?(cellRef: string): void;
+  /** Called when the user clicks a threaded comment indicator on the grid. */
+  onEditThreadedComment?(cellRef: string): void;
   /** Called when the user double-clicks a drawing/image on the grid. */
   onEditDrawing?(): void;
   /** Optional docked right-hand side panel (e.g. Pivot Table Field List). */
@@ -832,7 +836,11 @@ export function AppShell(props: AppShellProps): ReactElement {
             {...(props.onDocumentEdit === undefined ? {} : { onDocumentEdit: props.onDocumentEdit })}
             {...(props.onOpenHyperlink === undefined ? {} : { onOpenHyperlink: props.onOpenHyperlink })}
             {...(props.onValidationRejected === undefined ? {} : { onValidationRejected: props.onValidationRejected })}
+            {...(props.onProtectionRejected === undefined ? {} : { onProtectionRejected: props.onProtectionRejected })}
             {...(props.onEditComment === undefined ? {} : { onEditComment: props.onEditComment })}
+            {...(props.onEditThreadedComment === undefined
+              ? {}
+              : { onEditThreadedComment: props.onEditThreadedComment })}
             {...(props.onEditDrawing === undefined ? {} : { onEditDrawing: props.onEditDrawing })}
             {...(props.auditArrows === undefined ? {} : { auditArrows: props.auditArrows })}
           />

@@ -153,7 +153,6 @@ describe('what it refuses', () => {
     ['SUM(1,2', 'Expected'],
     ['"open', 'Unterminated'],
     ['1 2', 'after the formula'],
-    ['A:A', 'Whole row and column'],
     ['1 ? 2', 'Unexpected'],
     ["'sheet'", 'must be a sheet'],
     ['$A$0', 'Invalid cell reference'],

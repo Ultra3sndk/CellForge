@@ -1,6 +1,6 @@
 # Notes pour les agents IA — CellForge
 
-> Mis à jour le 09/12/2026. Lire d'abord [`README.md`](README.md),
+> Mis à jour le 10/12/2026. Lire d'abord [`README.md`](README.md),
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/EXPLOITATION.md`](docs/EXPLOITATION.md),
 > [`docs/UTILISATION.md`](docs/UTILISATION.md), [`docs/FORMAT-DONNEES.md`](docs/FORMAT-DONNEES.md)
 > et [`docs/TESTS.md`](docs/TESTS.md).
@@ -42,7 +42,7 @@ pnpm vitest run tools/corpus/test              # matrice N1, fuzzing (80 graines
 
 # Vérifications indépendantes
 pnpm setup:verify                              # crée .cache/venv avec openpyxl + pillow
-pnpm verify:xlsx                               # 13 suites openpyxl + audit paquet
+pnpm verify:xlsx                               # 17 suites openpyxl + audit paquet
 pnpm verify:libreoffice                        # différentiel LibreOffice headless
 
 # Contrôles de fumée Electron (préfixer `xvfb-run -a` sous Linux sans écran)
@@ -70,10 +70,10 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 - `apps/desktop/src/preload/preload.cts` et `apps/desktop/src/shared/ipc.cts` : pont sandboxé CJS et contrat IPC partagé.
 - `apps/desktop/src/renderer/` : interface React (`App.tsx`, `app-copy.ts`, `save-path.ts`, `io-worker.ts`, `io-worker-client.ts`, `index.html`, `main.tsx`).
 - `apps/desktop/scripts/` : `dev.mjs`, `build.mjs`, `generate-notices.mjs`, `package.mjs` (avec audit `app.asar` + `THIRD-PARTY-NOTICES.txt`), `print-pdf.mjs` (HTML → PDF pour docs), `application.mjs` et les 7 scripts `*-smoke.mjs`.
-- `packages/model/src/` : modèle pur sans dépendance (`types.ts`, `workbook.ts`, `address.ts`, `date.ts`, `styles.ts`, `theme-colors.ts`, `values.ts`, `charts.ts`, `pivots.ts`, `tables.ts`, `comments.ts`, `drawings.ts`, `external-links.ts`, `queries.ts`, `print.ts`, `print-layout.ts`).
-- `packages/xlsx-io/src/` : `read.ts`, `write.ts`, `ooxml.ts`, `ooxml-{shared,props,styles,structure,preserved}.ts`, `package-parts.ts`, `archive.ts`, `xml-text.ts`, `library-repairs.ts`, `report.ts`, `errors.ts`, `formula-names.ts`, `csv.ts`, `pdf.ts`, `page-setup.ts`, `charts.ts`, `drawings.ts`, `pivots.ts`, `tables.ts`, `comments.ts`, `external-links.ts`, `external-refresh.ts`, `queries.ts`, `query-source.ts`.
-- `packages/grid-ui/src/` : `AppShell.tsx`, `CellForgeGrid.tsx`, `univer-adapter.ts`, `ChartLayer.tsx`, `ChartDialog.tsx`, `PageSetupPdfDialog.tsx`, `AnalysisDialogs.tsx`, `SheetObjectsDialogs.tsx`, `DataDialogs.tsx`, `chart-{data,geometry,layout,svg}.ts*`, `clipboard.ts`, `search.ts`, `commands.ts`, `model-digest.ts`, `sizes.ts`, `i18n.ts`, `styles.css`.
-- `packages/engine/src/` : `ports.ts`, `worker-protocol.ts`, `worker-bridge.ts`, `null-engine.ts`, `cached-engine.ts`, `formula-engine.ts`, `formula/*`, `solver/*` (`goal-seek.ts`, `simplex.ts`, `nonlinear.ts`, `workbook-solver.ts`).
+- `packages/model/src/` : modèle pur sans dépendance (`types.ts`, `workbook.ts`, `address.ts`, `date.ts`, `styles.ts`, `theme-colors.ts`, `values.ts`, `rules.ts`, `data-ops.ts`, `sparklines.ts`, `rich-text.ts`, `flash-fill.ts`, `scripts.ts`, `protection.ts`, `threaded-comments.ts`, `slicers.ts`, `pivot-drilldown.ts`, `charts.ts`, `pivots.ts`, `tables.ts`, `comments.ts`, `drawings.ts`, `external-links.ts`, `queries.ts`, `print.ts`, `print-layout.ts`).
+- `packages/xlsx-io/src/` : `read.ts`, `write.ts`, `hash.ts`, `encryption.ts`, `ooxml.ts`, `ooxml-{shared,props,styles,structure,preserved}.ts`, `package-parts.ts`, `archive.ts`, `xml-text.ts`, `library-repairs.ts`, `report.ts`, `errors.ts`, `formula-names.ts`, `csv.ts`, `pdf.ts`, `page-setup.ts`, `rules.ts`, `sparklines.ts`, `rich-text.ts`, `scripts.ts`, `protection.ts`, `threaded-comments.ts`, `slicers.ts`, `charts.ts`, `drawings.ts`, `pivots.ts`, `tables.ts`, `comments.ts`, `external-links.ts`, `external-refresh.ts`, `queries.ts`, `query-source.ts`.
+- `packages/grid-ui/src/` : `AppShell.tsx`, `CellForgeGrid.tsx`, `univer-adapter.ts`, `ChartLayer.tsx`, `ChartDialog.tsx`, `DrawingLayer.tsx`, `CommentsSparklinesLayer.tsx`, `SheetRulesLayer.tsx`, `SlicerLayer.tsx`, `AuditLayer.tsx`, `PivotSidePanel.tsx`, `PageSetupPdfDialog.tsx`, `AnalysisDialogs.tsx`, `SheetObjectsDialogs.tsx`, `DataDialogs.tsx`, `Palier1Dialogs.tsx`, `Palier3Dialogs.tsx`, `Palier4Dialogs.tsx`, `SparklineDialog.tsx`, `CommandPalette.tsx`, `chart-{data,geometry,layout,svg}.ts*`, `clipboard.ts`, `search.ts`, `commands.ts`, `model-digest.ts`, `sizes.ts`, `i18n.ts`, `styles.css`.
+- `packages/engine/src/` : `ports.ts`, `worker-protocol.ts`, `worker-bridge.ts`, `null-engine.ts`, `cached-engine.ts`, `formula-engine.ts`, `formula/*` (dont `functions-extra.ts`, `functions-palier4.ts`, `audit.ts` — 275 fonctions natives), `scripts/runner.ts`, `solver/*` (`goal-seek.ts`, `simplex.ts`, `nonlinear.ts`, `workbook-solver.ts`).
 - `tools/` : `corpus/` (matrice, fuzz, échelle, comparateur), `xlsx-verify/` (Python openpyxl), `libreoffice/` (`soffice` headless), `excel/` (PowerShell COM / AppleScript).
 - `scripts/` : `lint.mjs`, `checksum-release.mjs`, `distribute.sh` (signature `@electron/osx-sign` par empreinte SHA-1 + notarisation/agrafage Apple + DMG + `latest.json`), `publish.sh` (publication GitHub).
 - `docs/` : les 5 documents obligatoires de `docs/` + `COMPATIBILITY.md`, `DISTRIBUTION.md`, `LICENSING.md`, `ROADMAP.md`, `SHORTCUTS.md`, `CAPACITES.html`, `CellForge-capacites.pdf`.
@@ -114,14 +114,14 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 - Pas de `git push` vers GitHub (`git@github.com:Ultra3sndk/CellForge.git`) sans demande explicite ou `./scripts/publish.sh` (le miroir local est `/Volumes/X/repos/cellforge.git`). Ne jamais committer `build/notary.env` ni aucune clé `.p8`.
 - Ne pas fermer Microsoft Excel globalement dans les scripts ou tests (fermer uniquement les documents ouverts par le test).
 
-## État au 09/12/2026
+## État au 10/12/2026
 
-- **Version** : `1.0.0` (build `1`, branche `master`, phases 2 à 5 + Paliers 1, 2 et 3 de parité Excel + icône émeraude/or + auto-updater 1-clic style SwissNews + signature Developer ID & notarisation Apple livrés).
-- **Vérifications exécutées le 09/12/2026** :
+- **Version** : `1.0.0` (build `1`, branche `master`, phases 2 à 5 + **Paliers 1, 2, 3 et 4 de parité Excel** + icône émeraude/or + auto-updater 1-clic style SwissNews + scripts Developer ID & notarisation Apple livrés).
+- **Vérifications exécutées le 10/12/2026** :
   - `pnpm audit` : **0 vulnérabilité** (override transitif `glob@<=14.0.5` dans `pnpm-workspace.yaml`) ;
   - `pnpm lint` : OK (`cellforge lint ok`) ;
   - `pnpm typecheck` : OK (5 paquets + `tools/`, TypeScript `7.0.2` avec `noUnusedLocals` & `noUnusedParameters`) ;
-  - Vitest (`apps/desktop/test/` + `packages/`) : **98 fichiers / 1 229 tests réussis** (dont `auto-update.test.ts` 4/4, `copy.test.ts`, `menu.test.ts`, `package.test.ts`, `App.dom.test.tsx`) ; inventaire complet avec corpus & harnais : **128 fichiers / 1 420 tests** ;
-  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : **`smoke:packaged` 5/5 réussis** directement contre le binaire signé et notarisé `CellForge.app` v1.0.0 (`smoke`, `find`, `roundtrip`, `model` **79 champs**, `recovery`).
-- **Distribution macOS signée & notarisée (`./scripts/distribute.sh`)** : `apps/desktop/release/CellForge-1.0.0-universal.dmg` (**238 Mo**, x64 + arm64, `CellForge.app` et DMG acceptés par Gatekeeper `spctl -a -vvv` : `source=Notarized Developer ID`, `TeamIdentifier=27UVP5RX47`, `CFBundleShortVersionString=1.0.0`, `CFBundleVersion=1`, `latest.json` et `SHA256SUMS.txt` à jour, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
+  - Vitest complet avec couverture V8 (`pnpm test:coverage`) : **133 fichiers / 1 447 tests réussis** (20 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; tous les seuils bloquants V8 passés : `91,16 %` lignes modèle, `89,17 %` lignes `xlsx-io`, `93,65–100 %` lignes moteur, `82,12 %` global ; `verify_palier4.py` avec cas négatif obligatoire inclus) ;
+  - Smokes Electron (`45.6.0` + Univer `1.6.2`) : **6/6 smokes sources passés** (`smoke`, `find`, `roundtrip`, `model` **85 champs**, `recovery`, `corpus` **21/21 fichiers réels** en 21,3 s) et **`smoke:packaged` 5/5 réussis** contre le binaire `CellForge.app` universel fraîchement empaqueté.
+- **Distribution macOS** : `apps/desktop/release/CellForge-1.0.0-universal.dmg` (x64 + arm64, `SHA256SUMS.txt` à jour, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app` ; exécuter `./scripts/distribute.sh` pour signer Developer ID `27UVP5RX47` + notariser Apple + régénérer `latest.json`).
 - **Documentation** : `README.md`, `docs/*`, `docs/CAPACITES.html` + `docs/CellForge-capacites.pdf` à jour, `docs/apercu.png` en place, et `check_docs.py --strict` renvoie `[OK]` (0 erreur).

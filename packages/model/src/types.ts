@@ -481,6 +481,98 @@ export interface SheetModel {
    * Foreign Excel sparklines stay byte-for-byte in {@link SheetModel.preservedElements}.
    */
   sparklines?: SparklineModel[];
+  /**
+   * Interactive worksheet protection (`<sheetProtection>`) authored in CellForge.
+   * Foreign unstamped `<sheetProtection>` stays byte-for-byte in {@link SheetModel.preservedElements}.
+   */
+  protection?: SheetProtectionModel;
+  /**
+   * Modern threaded comments (`xl/threadedComments/`) authored in CellForge.
+   * Foreign threaded comments stay byte-for-byte in carried archive parts.
+   */
+  threadedComments?: ThreadedCommentModel[];
+  /**
+   * Interactive pivot slicers placed on this worksheet.
+   */
+  slicers?: SlicerModel[];
+}
+
+/** Interactive worksheet protection settings (`<sheetProtection>`). */
+export interface SheetProtectionModel {
+  /** Whether sheet protection is active. */
+  sheet: boolean;
+  /** Optional Excel legacy 16-bit XOR password hash (4 uppercase hex chars). */
+  passwordHash?: string;
+  /** Allow formatting cells while protected. */
+  allowFormatCells?: boolean;
+  /** Allow formatting columns while protected. */
+  allowFormatColumns?: boolean;
+  /** Allow formatting rows while protected. */
+  allowFormatRows?: boolean;
+  /** Allow inserting columns while protected. */
+  allowInsertColumns?: boolean;
+  /** Allow inserting rows while protected. */
+  allowInsertRows?: boolean;
+  /** Allow deleting columns while protected. */
+  allowDeleteColumns?: boolean;
+  /** Allow deleting rows while protected. */
+  allowDeleteRows?: boolean;
+  /** Allow sorting while protected. */
+  allowSort?: boolean;
+  /** Allow using AutoFilter while protected. */
+  allowAutoFilter?: boolean;
+  /** Allow using PivotTables while protected. */
+  allowPivotTables?: boolean;
+  /** Allow editing objects (charts, drawings) while protected. */
+  allowObjects?: boolean;
+  /** Allow editing scenarios while protected. */
+  allowScenarios?: boolean;
+}
+
+/** One reply inside a modern threaded comment discussion. */
+export interface ThreadedCommentReplyModel {
+  id: string;
+  author: string;
+  text: string;
+  /** ISO-8601 UTC timestamp. */
+  timestamp: string;
+}
+
+/** Modern threaded comment conversation attached to a cell. */
+export interface ThreadedCommentModel {
+  id: string;
+  /** Cell reference in A1 notation (e.g. `B2`). */
+  cell: CellKey;
+  author: string;
+  text: string;
+  /** ISO-8601 UTC timestamp. */
+  timestamp: string;
+  /** Whether the conversation thread is marked resolved. */
+  resolved?: boolean;
+  replies: ThreadedCommentReplyModel[];
+}
+
+/** Placement of an interactive slicer card on a worksheet. */
+export interface SlicerAnchorModel {
+  col: number;
+  row: number;
+  widthPx: number;
+  heightPx: number;
+}
+
+/** Interactive visual filter card linked to a pivot table field. */
+export interface SlicerModel {
+  id: string;
+  name: string;
+  /** Target pivot table identifier (`PivotTableModel.id`). */
+  pivotId: string;
+  /** Source field name filtered by this slicer. */
+  field: string;
+  /** Allowed display values; absent or empty means all values are active. */
+  selectedValues?: string[];
+  anchor: SlicerAnchorModel;
+  /** Number of button columns inside the slicer card (default `1`). */
+  columns?: number;
 }
 
 /** Visual kind of an in-cell sparkline. */
@@ -506,6 +598,15 @@ export interface SparklineModel {
   showMarkers?: boolean;
 }
 
+/** Icon set presets supported for conditional formatting `iconSet` rules. */
+export type ConditionalFormatIconSet =
+  | '3TrafficLights1'
+  | '3Arrows'
+  | '3Flags'
+  | '3Stars'
+  | '4Arrows'
+  | '5Rating';
+
 /** Rule kinds supported by CellForge conditional formatting. */
 export type ConditionalFormatRuleKind =
   | 'cellIs'
@@ -519,6 +620,7 @@ export type ConditionalFormatRuleKind =
   | 'aboveAverage'
   | 'dataBar'
   | 'colorScale'
+  | 'iconSet'
   | 'expression';
 
 /** Comparison operator for `cellIs` conditional formatting rules. */
@@ -568,6 +670,12 @@ export interface ConditionalFormatRuleModel {
   dataBarColor?: string;
   /** Two or three RGB/ARGB hex colours `[min, mid?, max]` for `colorScale` rules. */
   colorScaleColors?: string[];
+  /** Icon set preset for `iconSet` rules. */
+  iconSet?: ConditionalFormatIconSet;
+  /** Reverse icon order for `iconSet` rules. */
+  iconReverse?: boolean;
+  /** Show cell value alongside icon for `iconSet` rules (default `true`). */
+  iconShowValue?: boolean;
 }
 
 /** Validation rule kinds Excel supports. */
@@ -921,6 +1029,13 @@ export interface PivotRowGroupingModel {
   step?: number;
 }
 
+/** Calculated field evaluated per pivot group (e.g. `[Sales] - [Cost]`). */
+export interface PivotCalculatedFieldModel {
+  name: string;
+  /** Arithmetic expression referencing source fields in brackets (`[FieldA] / [FieldB]`). */
+  formula: string;
+}
+
 /** One pivot table on a worksheet. */
 export interface PivotTableModel {
   /** Stable identity inside the open document. */
@@ -945,6 +1060,8 @@ export interface PivotTableModel {
   pageFilterValues?: Record<string, string[]>;
   /** Optional grouping on a row field (numeric bucket or serial date year/month). */
   rowGrouping?: PivotRowGroupingModel;
+  /** Optional calculated fields defined on this pivot table. */
+  calculatedFields?: PivotCalculatedFieldModel[];
   /**
    * Whether the layout is one this application edits.
    *

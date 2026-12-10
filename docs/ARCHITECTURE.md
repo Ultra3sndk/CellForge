@@ -1,6 +1,6 @@
 # Architecture — CellForge
 
-> Mis à jour le 09/12/2026. Voir [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [COMPATIBILITY](COMPATIBILITY.md).
+> Mis à jour le 10/12/2026. Voir [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [COMPATIBILITY](COMPATIBILITY.md).
 
 ## Couches
 
@@ -13,10 +13,10 @@ WorkbookModel ──writeWorkbook──▶ .xlsx
 
 | Couche | Paquet | Responsabilité | Interdits |
 | --- | --- | --- | --- |
-| Modèle | `@cellforge/model` | Adresses A1, cellules creuses, texte riche, feuilles, styles internés, dates sérialisées, règles MFC/validation, sparklines, graphiques, TCD, tableaux, notes, dessins, liaisons externes, requêtes, Flash Fill, scripts, mise en page | DOM, Node, dépendance externe |
-| Fichiers | `@cellforge/xlsx-io` | Lire, écrire, mesurer la compatibilité, CSV, PDF 1.4, couche OOXML hybride (`rules`, `sparklines`, `rich-text`, `scripts`, `queries`) | Accès disque, `node:*` (vérifié par `portability.test.ts`) |
-| Vue | `@cellforge/grid-ui` | Rendre, éditer, calques interactifs (`SheetRulesLayer`, `CommentsSparklinesLayer`, `DrawingLayer`, `ChartLayer`, `AuditLayer`), volet TCD, dialogues Paliers 1–3, recherche/remplacer, thème système/clair/sombre, i18n `fr`/`en`, presse-papiers | Connaître le disque ou Electron |
-| Calcul | `@cellforge/engine` | `IEnginePort`, protocole worker, `NullEngine`, `CachedEngine`, `FormulaEngine` (115+ fonctions & tableaux dynamiques), audit de formules (`audit.ts`), valeur cible, solveur + persistance `solver_*` + rapport, runner de scripts isolé (`scripts/runner.ts`) | Connaître la vue |
+| Modèle | `@cellforge/model` | Adresses A1, cellules creuses, texte riche, feuilles, styles internés, dates sérialisées, règles MFC (dont jeux d'icônes)/validation, protection de feuille (`protection.ts`), commentaires en fil (`threaded-comments.ts`), sparklines, graphiques, TCD (champs calculés, segments `slicers.ts`, drill-down `pivot-drilldown.ts`), tableaux, notes, dessins, liaisons externes, requêtes, Flash Fill, scripts, mise en page | DOM, Node, dépendance externe |
+| Fichiers | `@cellforge/xlsx-io` | Lire, écrire, chiffrement/déchiffrement ECMA-376 Agile AES-256 / Standard AES-128 (`hash.ts`, `encryption.ts`), mesurer la compatibilité, CSV, PDF 1.4 (JPEG + PNG `/SMask` + icônes MFC), couche OOXML hybride (`rules`, `sparklines`, `rich-text`, `scripts`, `queries`, `protection`, `threaded-comments`, `slicers`) | Accès disque, `node:*` (vérifié par `portability.test.ts`) |
+| Vue | `@cellforge/grid-ui` | Rendre, éditer, calques interactifs (`SheetRulesLayer`, `CommentsSparklinesLayer`, `DrawingLayer`, `ChartLayer`, `SlicerLayer`, `AuditLayer`), verrouillage cellules protégées, volet TCD (champs calculés & drill-down), dialogues Paliers 1–4 (`Palier1/3/4Dialogs`), recherche/remplacer, thème système/clair/sombre, i18n `fr`/`en`, presse-papiers | Connaître le disque ou Electron |
+| Calcul | `@cellforge/engine` | `IEnginePort`, protocole worker, `NullEngine`, `CachedEngine`, `FormulaEngine` (275 fonctions natives, tableaux dynamiques, références 3D, colonnes/lignes entières, formes dynamiques `INDIRECT`/`OFFSET`), audit de formules (`audit.ts`), valeur cible, solveur + persistance `solver_*` + rapport, runner de scripts isolé (`scripts/runner.ts`) | Connaître la vue |
 | Coque | `@cellforge/desktop` | Fenêtre Electron, menus natifs, dialogues, écriture atomique, récupération, IPC sécurisé | Décider du contenu du classeur |
 
 ## Flux principal
@@ -99,14 +99,15 @@ découpage a commencé :
 | `xlsx-io/src/ooxml.ts` | Façade et orchestrateur du patch hybride (`patchWorkbookArchive`, `mergeRawParts`) |
 | `xlsx-io/src/ooxml-{shared,props,styles,structure,preserved}.ts` | Modules découpés : utilitaires XML/relations, propriétés `core.xml`, styles étendus + protection + internage d'archive, vues/dimensions/regroupements/`colStyles`/`rowStyles`, éléments/parties/relations préservés |
 | `xlsx-io/src/package-parts.ts` | Plomberie de paquet partagée et estampille CellForge (`urn:cellforge:stamp:1`) |
-| `xlsx-io/src/{charts,drawings,pivots,tables,comments,external-links,queries,page-setup,rules,sparklines,rich-text,scripts}.ts` | Extraction sélective et réécriture des parties OOXML modélisées (y compris MFC/validation, sparklines `x14`, texte riche `<si><r>` et scripts `customXml`) |
-| `xlsx-io/src/{external-refresh,query-source,formula-names,csv,pdf}.ts` | Actualisation de liens, requêtes d'import (CSV/JSON/HTML + fusion/ajout), préfixes `_xlfn.`, CSV, export PDF 1.4 vectoriel (bordures, MFC, sparklines, formes, images JPEG `/DCTDecode`, graphiques, translittération Unicode) |
+| `xlsx-io/src/{hash,encryption}.ts` | Hachage FIPS 180-4 (SHA-1/256/384/512, HMAC) pur TS et chiffrement/déchiffrement ECMA-376 Agile AES-256-CBC / Standard AES-128-ECB sur conteneur OLE2/CFB via WebCrypto (zéro `node:*`) |
+| `xlsx-io/src/{charts,drawings,pivots,tables,comments,external-links,queries,page-setup,rules,sparklines,rich-text,scripts,protection,threaded-comments,slicers}.ts` | Extraction sélective et réécriture des parties OOXML modélisées (y compris MFC/jeux d'icônes/validation, sparklines `x14`, texte riche `<si><r>`, scripts/slicers `customXml`, protection estampillée et commentaires en fil `xl/threadedComments/`) |
+| `xlsx-io/src/{external-refresh,query-source,formula-names,csv,pdf}.ts` | Actualisation de liens, requêtes d'import (CSV/JSON/HTML + fusion/ajout), préfixes `_xlfn.`, CSV, export PDF 1.4 vectoriel (bordures, MFC + jeux d'icônes, sparklines, formes, images JPEG `/DCTDecode` et PNG `/FlateDecode` + `/SMask`, graphiques, translittération Unicode) |
 
 La surface publique de `@cellforge/xlsx-io` reste centralisée dans `packages/xlsx-io/src/index.ts`.
 
 Côté renderer (`apps/desktop/src/renderer/`), les opérations lourdes (`readWorkbook`, `writeWorkbook`, `workbookToPdf`, `csvToWorkbook`, `workbookToCsv`, `goalSeekWorkbook`, `solveWorkbook`) sont déportées hors thread UI dans un Web Worker inline (`io-worker.ts` / `io-worker-client.ts`, compatible `http://` dev et `file://` empaqueté grâce à `worker-src 'self' blob:`), avec repli transparent en processus pour les tests Node/jsdom. Le build Vite (`apps/desktop/vite.config.ts`) élague les 73 tables de césure TeX inutilisées d'Univer (ne conservant que `fr`, `en-us`, `en-gb`), découpe le bundle en chunks (`univer-render`, `univer-formula`, `univer-ui`, `univer-core`, `xlsx-io`, `io-worker`) et génère automatiquement `dist/THIRD-PARTY-NOTICES.txt` (`generate-notices.mjs`, audité dans `app.asar`). Le processus principal (`apps/desktop/src/main/safe-fetch.ts`) implémente un client HTTP/HTTPS pur Node (zéro `node_modules` dans `app.asar`) avec contrôle SSRF IP/DNS et validation de chaque redirection pour les requêtes web.
 
-`@cellforge/engine` expose `NullEngine`, `CachedEngine`, `dispatchEngineRequest`, `FormulaEngine` (`packages/engine/src/formula/`, 115+ fonctions natives dont tableaux dynamiques, formes paresseuses `IFS`/`SWITCH`/`CHOOSE`, agrégats `*IF`/`*IFS`, stats, recherches, remodelage de tableaux, texte, dates sérielles et finance), `IncrementalWorkbookCalculator`, l'audit de formules (`packages/engine/src/formula/audit.ts` : antécédents, dépendants, évaluation pas à pas), la valeur cible et le solveur (`packages/engine/src/solver/`, avec persistance `solver_*` et génération de feuille de rapport), ainsi que l'exécuteur isolé de scripts d'automatisation (`packages/engine/src/scripts/runner.ts`). Le calcul interactif de l'application desktop reste Univer dans le renderer.
+`@cellforge/engine` expose `NullEngine`, `CachedEngine`, `dispatchEngineRequest`, `FormulaEngine` (`packages/engine/src/formula/`, **275 fonctions Excel natives** dont tableaux dynamiques, références 3D multi-feuilles `Jan:Mar!A1`, plages de colonnes/lignes entières `A:A`/`1:1`, formes dynamiques `INDIRECT`/`OFFSET`/`ROW`/`COLUMN`/`AREAS`/`ISREF`/`FORMULATEXT`/`ISFORMULA`, formes paresseuses `IFS`/`SWITCH`/`CHOOSE`, agrégats `*IF`/`*IFS`, probabilités & statistiques avancées, recherches, remodelage de tableaux, `GROUPBY`/`PIVOTBY`, texte/regex, ingénierie/bitwise, dates sérielles et finance avancée `XIRR`/`XNPV`/`RATE`/`MIRR`), `IncrementalWorkbookCalculator`, l'audit de formules (`packages/engine/src/formula/audit.ts` : antécédents, dépendants, évaluation pas à pas), la valeur cible et le solveur (`packages/engine/src/solver/`, avec persistance `solver_*` et génération de feuille de rapport), ainsi que l'exécuteur isolé de scripts d'automatisation (`packages/engine/src/scripts/runner.ts`). Le calcul interactif de l'application desktop reste Univer dans le renderer.
 
 ## Vérification
 
@@ -266,7 +267,6 @@ se bloque pas sur un gros fichier.
   - Macros VBA (`xl/vbaProject.bin`) non conservées (un `.xlsx` ne porte pas de macros ; la sauvegarde d'un `.xlsm` écrit une copie `.xlsx`).
   - L'édition collaborative temps réel est hors périmètre.
   - Les parties XML sont encore parcourues par scanners dédiés bornés (`xml-text.ts`) plutôt que par un parseur DOM complet.
-  - Plusieurs modules déjà complets dans `@cellforge/model`, `@cellforge/xlsx-io` et `@cellforge/engine` (valeur cible/solveur, requêtes d'import, export PDF de classeur, édition de TCD, tableaux, notes et formes) n'ont pas encore de commande dans l'interface graphique.
 
 ## Points d'extension
 

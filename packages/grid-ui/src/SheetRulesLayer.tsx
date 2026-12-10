@@ -18,6 +18,7 @@ import {
   resolveValidationList,
   sortSheetRange,
   validationForCell,
+  type ConditionalFormatIconSet,
   type SheetModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -56,6 +57,66 @@ function cellRect(sheet: SheetModel, row: number, col: number): CellRect | undef
   return { left, top, width, height };
 }
 
+function IconSetBadge(props: { iconSet: ConditionalFormatIconSet; index: number }): ReactElement {
+  const { iconSet, index } = props;
+  const red = '#D14343';
+  const amber = '#EAB308';
+  const green = '#1F9D55';
+  const muted = '#CBD5E1';
+
+  if (iconSet === '3TrafficLights1') {
+    const fill = index === 0 ? red : index === 1 ? amber : green;
+    return (
+      <svg className="cf-cf-icon" width={12} height={12} viewBox="0 0 12 12" aria-hidden="true">
+        <circle cx={6} cy={6} r={4.5} fill={fill} />
+      </svg>
+    );
+  }
+  if (iconSet === '3Arrows' || iconSet === '4Arrows') {
+    const isHigh = iconSet === '4Arrows' ? index >= 2 : index === 2;
+    const isLow = index === 0;
+    const fill = isLow ? red : isHigh ? green : amber;
+    const points = isLow ? '6,10.5 1.5,2.5 10.5,2.5' : isHigh ? '6,1.5 1.5,9.5 10.5,9.5' : '10.5,6 2.5,2 2.5,10';
+    return (
+      <svg className="cf-cf-icon" width={12} height={12} viewBox="0 0 12 12" aria-hidden="true">
+        <polygon points={points} fill={fill} />
+      </svg>
+    );
+  }
+  if (iconSet === '3Flags') {
+    const fill = index === 0 ? red : index === 1 ? amber : green;
+    return (
+      <svg className="cf-cf-icon" width={12} height={12} viewBox="0 0 12 12" aria-hidden="true">
+        <line x1={2.5} y1={1.5} x2={2.5} y2={10.5} stroke="#475569" strokeWidth={1.2} />
+        <polygon points="2.5,1.5 10.5,4.2 2.5,7" fill={fill} />
+      </svg>
+    );
+  }
+  if (iconSet === '3Stars') {
+    const fill = index === 0 ? muted : amber;
+    return (
+      <svg className="cf-cf-icon" width={12} height={12} viewBox="0 0 12 12" aria-hidden="true">
+        <polygon points="6,1 7.4,4.3 11,4.6 8.2,6.9 9.1,10.5 6,8.6 2.9,10.5 3.8,6.9 1,4.6 4.6,4.3" fill={fill} />
+      </svg>
+    );
+  }
+  return (
+    <svg className="cf-cf-icon" width={14} height={12} viewBox="0 0 14 12" aria-hidden="true">
+      {[0, 1, 2, 3].map((b) => (
+        <rect
+          key={b}
+          x={b * 3.5}
+          y={10 - (b + 1) * 2.2}
+          width={2.5}
+          height={(b + 1) * 2.2}
+          fill={b < index ? green : muted}
+          rx={0.5}
+        />
+      ))}
+    </svg>
+  );
+}
+
 /**
  * Renders live conditional formatting visuals, AutoFilter popovers, validation dropdowns,
  * and active-cell hyperlink launchers above the Univer canvas.
@@ -77,7 +138,17 @@ export function SheetRulesLayer(props: SheetRulesLayerProps): ReactElement | nul
   const cfEntries = useMemo(() => {
     if ((sheet.conditionalFormats?.length ?? 0) === 0) return [];
     const evaluated = evaluateConditionalFormats(sheet);
-    const items: { key: string; rect: CellRect; fill?: string; barColor?: string; barRatio?: number; textColor?: string; bold?: boolean }[] = [];
+    const items: {
+      key: string;
+      rect: CellRect;
+      fill?: string;
+      barColor?: string;
+      barRatio?: number;
+      textColor?: string;
+      bold?: boolean;
+      iconSet?: ConditionalFormatIconSet;
+      iconIndex?: number;
+    }[] = [];
     for (const [key, fmt] of evaluated) {
       if (items.length >= MAX_CF_OVERLAY_CELLS) break;
       const ref = parseCellKey(key);
@@ -92,6 +163,8 @@ export function SheetRulesLayer(props: SheetRulesLayerProps): ReactElement | nul
         ...(fmt.dataBarRatio === undefined ? {} : { barRatio: fmt.dataBarRatio }),
         ...(fmt.fontColor === undefined ? {} : { textColor: fmt.fontColor }),
         ...(fmt.bold === true ? { bold: true } : {}),
+        ...(fmt.iconSet === undefined ? {} : { iconSet: fmt.iconSet }),
+        ...(fmt.iconIndex === undefined ? {} : { iconIndex: fmt.iconIndex }),
       });
     }
     return items;
@@ -222,6 +295,9 @@ export function SheetRulesLayer(props: SheetRulesLayerProps): ReactElement | nul
                 borderRight: `2px solid #${item.barColor ?? '638EC6'}`,
               }}
             />
+          ) : null}
+          {item.iconSet !== undefined && item.iconIndex !== undefined ? (
+            <IconSetBadge iconSet={item.iconSet} index={item.iconIndex} />
           ) : null}
         </div>
       ))}

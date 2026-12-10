@@ -12,7 +12,14 @@
  * references, and defined names that refer to ranges.
  */
 
-import { EXCEL_ERROR_VALUES, columnNameToIndex, type CellRef, type ErrorValue } from '@cellforge/model';
+import {
+  EXCEL_ERROR_VALUES,
+  MAX_COLUMN_INDEX,
+  MAX_ROW_INDEX,
+  columnNameToIndex,
+  type CellRef,
+  type ErrorValue,
+} from '@cellforge/model';
 
 /** A node of a parsed formula. */
 export type Node =
@@ -20,7 +27,15 @@ export type Node =
   | { readonly t: 'str'; readonly v: string }
   | { readonly t: 'bool'; readonly v: boolean }
   | { readonly t: 'err'; readonly v: ErrorValue }
-  | { readonly t: 'ref'; readonly sheet?: string; readonly from: CellRef; readonly to: CellRef }
+  | {
+      readonly t: 'ref';
+      readonly sheet?: string;
+      readonly endSheet?: string;
+      readonly from: CellRef;
+      readonly to: CellRef;
+      readonly wholeCol?: boolean;
+      readonly wholeRow?: boolean;
+    }
   | { readonly t: 'name'; readonly name: string }
   | { readonly t: 'call'; readonly name: string; readonly args: readonly (Node | null)[] }
   | { readonly t: 'invoke'; readonly callee: Node; readonly args: readonly (Node | null)[] }
@@ -54,7 +69,9 @@ type Token =
   | { readonly type: 'err'; readonly value: ErrorValue; readonly pos: number }
   | { readonly type: 'ident'; readonly value: string; readonly pos: number; readonly call: boolean }
   | { readonly type: 'ref'; readonly value: CellRef; readonly pos: number }
-  | { readonly type: 'sheet'; readonly value: string; readonly pos: number }
+  | { readonly type: 'colRange'; readonly fromCol: number; readonly toCol: number; readonly pos: number }
+  | { readonly type: 'rowRange'; readonly fromRow: number; readonly toRow: number; readonly pos: number }
+  | { readonly type: 'sheet'; readonly value: string; readonly endSheet?: string; readonly pos: number }
   | { readonly type: 'op'; readonly value: string; readonly pos: number }
   | { readonly type: 'eof'; readonly pos: number };
 
@@ -72,6 +89,9 @@ const IDENT_START = /[\p{L}_]/u;
 const IDENT_AT = /[\p{L}_][\p{L}\p{N}_.]*/yu;
 const REF_AT = /\$?[A-Za-z]{1,3}\$?\d+/y;
 const CELL_REF = /^\$?([A-Za-z]{1,3})\$?([1-9]\d*)$/;
+const WHOLE_COL_AT = /\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})(?![\p{L}\p{N}_.!])/yu;
+const WHOLE_ROW_AT = /\$?([1-9]\d*):\$?([1-9]\d*)(?![\d.])/y;
+const SHEET_3D_AT = /([\p{L}_][\p{L}\p{N}_.]*):([\p{L}_][\p{L}\p{N}_.]*)!/yu;
 
 /**
  * Reads a cell reference from a word, when the word is one.
@@ -140,7 +160,17 @@ function tokenize(text: string): Token[] {
         end += 1;
       }
       if (text[end + 1] !== '!') throw new FormulaSyntaxError('A quoted name must be a sheet', at);
-      tokens.push({ type: 'sheet', value: name, pos: at });
+      const colon = name.indexOf(':');
+      if (colon > 0 && colon < name.length - 1 && name.indexOf(':', colon + 1) < 0) {
+        tokens.push({
+          type: 'sheet',
+          value: name.slice(0, colon),
+          endSheet: name.slice(colon + 1),
+          pos: at,
+        });
+      } else {
+        tokens.push({ type: 'sheet', value: name, pos: at });
+      }
       at = end + 2;
       continue;
     }
@@ -158,7 +188,34 @@ function tokenize(text: string): Token[] {
       continue;
     }
 
+    if (char === '$' && /\d/.test(text[at + 1] ?? '')) {
+      WHOLE_ROW_AT.lastIndex = at;
+      const rowMatch = WHOLE_ROW_AT.exec(text);
+      if (rowMatch !== null) {
+        const r1 = Number(rowMatch[1]) - 1;
+        const r2 = Number(rowMatch[2]) - 1;
+        if (r1 >= 0 && r1 <= MAX_ROW_INDEX && r2 >= 0 && r2 <= MAX_ROW_INDEX) {
+          tokens.push({ type: 'rowRange', fromRow: Math.min(r1, r2), toRow: Math.max(r1, r2), pos: at });
+          at += rowMatch[0].length;
+          continue;
+        }
+      }
+    }
+
     if ((char >= '0' && char <= '9') || (char === '.' && /\d/.test(text[at + 1] ?? ''))) {
+      if (char >= '1' && char <= '9') {
+        WHOLE_ROW_AT.lastIndex = at;
+        const rowMatch = WHOLE_ROW_AT.exec(text);
+        if (rowMatch !== null) {
+          const r1 = Number(rowMatch[1]) - 1;
+          const r2 = Number(rowMatch[2]) - 1;
+          if (r1 >= 0 && r1 <= MAX_ROW_INDEX && r2 >= 0 && r2 <= MAX_ROW_INDEX) {
+            tokens.push({ type: 'rowRange', fromRow: Math.min(r1, r2), toRow: Math.max(r1, r2), pos: at });
+            at += rowMatch[0].length;
+            continue;
+          }
+        }
+      }
       NUMBER_AT.lastIndex = at;
       const number = NUMBER_AT.exec(text);
       if (number !== null) {
@@ -169,6 +226,26 @@ function tokenize(text: string): Token[] {
     }
 
     if (char === '$' || IDENT_START.test(char)) {
+      if (char !== '$' && tokens[tokens.length - 1]?.type !== 'sheet') {
+        SHEET_3D_AT.lastIndex = at;
+        const sheet3d = SHEET_3D_AT.exec(text);
+        if (sheet3d !== null && cellOf(sheet3d[1]!) === undefined && cellOf(sheet3d[2]!) === undefined) {
+          tokens.push({ type: 'sheet', value: sheet3d[1]!, endSheet: sheet3d[2]!, pos: at });
+          at += sheet3d[0].length;
+          continue;
+        }
+      }
+      WHOLE_COL_AT.lastIndex = at;
+      const colMatch = WHOLE_COL_AT.exec(text);
+      if (colMatch !== null) {
+        const c1 = columnNameToIndex(colMatch[1]!.toUpperCase());
+        const c2 = columnNameToIndex(colMatch[2]!.toUpperCase());
+        if (c1 !== undefined && c2 !== undefined) {
+          tokens.push({ type: 'colRange', fromCol: Math.min(c1, c2), toCol: Math.max(c1, c2), pos: at });
+          at += colMatch[0].length;
+          continue;
+        }
+      }
       REF_AT.lastIndex = at;
       const reference = REF_AT.exec(text);
       IDENT_AT.lastIndex = at;
@@ -367,10 +444,32 @@ class Parser {
 
   #reference(): Node {
     let sheet: string | undefined;
+    let endSheet: string | undefined;
     let token = this.#next();
     if (token.type === 'sheet') {
       sheet = token.value;
+      endSheet = token.endSheet;
       token = this.#next();
+    }
+    if (token.type === 'colRange') {
+      return {
+        t: 'ref',
+        ...(sheet === undefined ? {} : { sheet }),
+        ...(endSheet === undefined ? {} : { endSheet }),
+        from: { row: 0, col: token.fromCol },
+        to: { row: MAX_ROW_INDEX, col: token.toCol },
+        wholeCol: true,
+      };
+    }
+    if (token.type === 'rowRange') {
+      return {
+        t: 'ref',
+        ...(sheet === undefined ? {} : { sheet }),
+        ...(endSheet === undefined ? {} : { endSheet }),
+        from: { row: token.fromRow, col: 0 },
+        to: { row: token.toRow, col: MAX_COLUMN_INDEX },
+        wholeRow: true,
+      };
     }
     if (token.type !== 'ref') throw new FormulaSyntaxError('Expected a cell reference', token.pos);
     const from = token.value;
@@ -379,7 +478,7 @@ class Parser {
       this.#next();
       const end = this.#next();
       if (end.type === 'sheet') {
-        if (sheet === undefined || end.value.toLowerCase() !== sheet.toLowerCase()) {
+        if (sheet === undefined || endSheet !== undefined || end.value.toLowerCase() !== sheet.toLowerCase()) {
           throw new FormulaSyntaxError('3D sheet ranges are not supported', end.pos);
         }
         const after = this.#next();
@@ -391,6 +490,7 @@ class Parser {
     return {
       t: 'ref',
       ...(sheet === undefined ? {} : { sheet }),
+      ...(endSheet === undefined ? {} : { endSheet }),
       from: { row: Math.min(from.row, to.row), col: Math.min(from.col, to.col) },
       to: { row: Math.max(from.row, to.row), col: Math.max(from.col, to.col) },
     };
@@ -410,6 +510,8 @@ class Parser {
         return { t: 'err', v: token.value };
       case 'sheet':
       case 'ref':
+      case 'colRange':
+      case 'rowRange':
         return this.#reference();
       case 'ident': {
         this.#next();

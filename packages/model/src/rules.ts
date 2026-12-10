@@ -18,6 +18,7 @@ import {
 } from './address.js';
 import type {
   CellModel,
+  ConditionalFormatIconSet,
   ConditionalFormatOperator,
   ConditionalFormatRuleKind,
   ConditionalFormatRuleModel,
@@ -106,6 +107,16 @@ export interface CreateConditionalFormatInput {
   style?: ConditionalFormatStyleModel;
   dataBarColor?: string;
   colorScaleColors?: string[];
+  iconSet?: ConditionalFormatIconSet;
+  iconReverse?: boolean;
+  iconShowValue?: boolean;
+}
+
+/** Returns the number of icon buckets for an icon set preset. */
+export function iconSetCount(iconSet: ConditionalFormatIconSet): number {
+  if (iconSet === '4Arrows') return 4;
+  if (iconSet === '5Rating') return 5;
+  return 3;
 }
 
 /** Builds a normalized conditional formatting rule. */
@@ -141,6 +152,11 @@ export function createConditionalFormatRule(
       .map((c) => normalizeRgbHex(c))
       .filter((c): c is string => c !== undefined);
     if (cleaned.length >= 2) rule.colorScaleColors = cleaned.slice(0, 3);
+  }
+  if (input.kind === 'iconSet') {
+    rule.iconSet = input.iconSet ?? '3TrafficLights1';
+    if (input.iconReverse === true) rule.iconReverse = true;
+    if (input.iconShowValue === false) rule.iconShowValue = false;
   }
   return rule;
 }
@@ -185,6 +201,12 @@ export interface EvaluatedCellFormat {
   /** Data bar fill fraction in `0..1`, when a `dataBar` rule applies. */
   dataBarRatio?: number;
   dataBarColor?: string;
+  /** Icon set preset when an `iconSet` rule applies. */
+  iconSet?: ConditionalFormatIconSet;
+  /** Zero-based icon index (`0` = lowest, `count - 1` = highest). */
+  iconIndex?: number;
+  /** Whether to show cell text alongside the icon (`true` by default). */
+  iconShowValue?: boolean;
 }
 
 /**
@@ -264,6 +286,33 @@ export function evaluateConditionalFormats(
         const fill = interpolateColorScale(colors, t);
         const current = effects.get(entry.key) ?? {};
         effects.set(entry.key, { ...current, fillColor: fill });
+      }
+      continue;
+    }
+
+    if (rule.kind === 'iconSet') {
+      if (numericEntries.length === 0) continue;
+      const preset: ConditionalFormatIconSet = rule.iconSet ?? '3TrafficLights1';
+      const count = iconSetCount(preset);
+      let min = Infinity;
+      let max = -Infinity;
+      for (const entry of numericEntries) {
+        if (entry.value < min) min = entry.value;
+        if (entry.value > max) max = entry.value;
+      }
+      const span = max - min;
+      for (const entry of numericEntries) {
+        if (stopped.has(entry.key)) continue;
+        const t = span === 0 ? 1 : (entry.value - min) / span;
+        let idx = Math.min(count - 1, Math.max(0, Math.floor(t * count)));
+        if (rule.iconReverse === true) idx = count - 1 - idx;
+        const current = effects.get(entry.key) ?? {};
+        effects.set(entry.key, {
+          ...current,
+          iconSet: preset,
+          iconIndex: idx,
+          iconShowValue: rule.iconShowValue !== false,
+        });
       }
       continue;
     }
@@ -380,6 +429,7 @@ function matchesConditionalRule(
     case 'expression':
     case 'dataBar':
     case 'colorScale':
+    case 'iconSet':
       return false;
   }
 }

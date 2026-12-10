@@ -25,12 +25,15 @@ import { clonePivot, copyPivotFootprints } from './pivots.js';
 import { cloneTable } from './tables.js';
 import { cloneExternalLink } from './external-links.js';
 import { clonePageSetup, retargetPrintNames } from './print.js';
+import { cloneSheetProtection } from './protection.js';
 import { cloneComment } from './comments.js';
 import { cloneDrawing } from './drawings.js';
 import { cloneRichTextRuns } from './rich-text.js';
 import { cloneConditionalFormat, cloneDataValidation } from './rules.js';
 import { cloneScript } from './scripts.js';
+import { cloneSlicer } from './slicers.js';
 import { cloneSparkline } from './sparklines.js';
+import { cloneThreadedComment } from './threaded-comments.js';
 import type {
   CellModel,
   CellStyleModel,
@@ -804,6 +807,15 @@ export function cloneWorkbook(workbook: WorkbookModel): WorkbookModel {
     }
     if (sheet.sparklines !== undefined) {
       copy.sparklines = sheet.sparklines.map((sparkline) => cloneSparkline(sparkline));
+    }
+    if (sheet.protection !== undefined) {
+      copy.protection = cloneSheetProtection(sheet.protection);
+    }
+    if (sheet.threadedComments !== undefined) {
+      copy.threadedComments = sheet.threadedComments.map((tc) => cloneThreadedComment(tc));
+    }
+    if (sheet.slicers !== undefined) {
+      copy.slicers = sheet.slicers.map((slicer) => cloneSlicer(slicer));
     }
     for (const [key, cell] of sheet.cells) {
       const cellCopy: CellModel = { ...cell };

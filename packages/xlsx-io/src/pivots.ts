@@ -16,6 +16,7 @@ import {
   resolvePivotSourceSheet,
   toCellKey,
   type PivotAggregation,
+  type PivotCalculatedFieldModel,
   type PivotDataFieldModel,
   type PivotTableModel,
   type SheetModel,
@@ -475,7 +476,11 @@ function parsePivotDefinition(
   const locationEl = childElement(root?.body ?? '', 'location');
   const location = attributeOf(locationEl ?? '', 'ref')?.split(':')[0] ?? 'A1';
 
-  const fieldNames = readCacheFieldNames(cache?.definition ?? '');
+  const cacheFieldsInfo = readCacheFields(cache?.definition ?? '');
+  const fieldNames = cacheFieldsInfo.map((f) => f.name);
+  const calculatedFields: PivotCalculatedFieldModel[] = cacheFieldsInfo
+    .filter((f): f is { name: string; formula: string } => f.formula !== undefined)
+    .map((f) => ({ name: f.name, formula: f.formula }));
   const pivotFields = childElements(root?.body ?? '', 'pivotField');
   const rowFields: string[] = [];
   const colFields: string[] = [];
@@ -528,6 +533,7 @@ function parsePivotDefinition(
     colFields,
     pageFields,
     dataFields: dataFields.length > 0 ? dataFields : [{ name: fieldNames[0] ?? 'Field1', aggregation: 'sum' }],
+    ...(calculatedFields.length > 0 ? { calculatedFields } : {}),
     editable,
     ...(!editable ? { rawXml: xml } : {}),
     ...(!editable && cache?.definition !== undefined ? { rawCacheDefinitionXml: cache.definition } : {}),
@@ -535,11 +541,13 @@ function parsePivotDefinition(
   };
 }
 
-function readCacheFieldNames(definition: string): string[] {
+function readCacheFields(definition: string): Array<{ name: string; formula?: string }> {
   const fields = childElements(childElement(definition, 'cacheFields') ?? definition, 'cacheField');
   return fields.map((field, index) => {
     const raw = attributeOf(field, 'name');
-    return raw === undefined ? `Field${index + 1}` : decodeText(raw);
+    const name = raw === undefined ? `Field${index + 1}` : decodeText(raw);
+    const rawFormula = attributeOf(field, 'formula');
+    return rawFormula === undefined ? { name } : { name, formula: decodeText(rawFormula) };
   });
 }
 
@@ -597,16 +605,19 @@ function buildCacheParts(
 
   const sheetName = sourceSheet.name;
   const a1 = absoluteA1(range);
-  const cacheFields = headers
-    .map((name, index) => {
-      const items = shared[index] ?? [];
-      const sharedItems =
-        items.length === 0
-          ? '<sharedItems/>'
-          : `<sharedItems count="${items.length}">${items.map((item) => `<s v="${escapeAttr(item)}"/>`).join('')}</sharedItems>`;
-      return `<cacheField name="${escapeAttr(name)}" numFmtId="0">${sharedItems}</cacheField>`;
-    })
-    .join('');
+  const sourceCacheFields = headers.map((name, index) => {
+    const items = shared[index] ?? [];
+    const sharedItems =
+      items.length === 0
+        ? '<sharedItems/>'
+        : `<sharedItems count="${items.length}">${items.map((item) => `<s v="${escapeAttr(item)}"/>`).join('')}</sharedItems>`;
+    return `<cacheField name="${escapeAttr(name)}" numFmtId="0">${sharedItems}</cacheField>`;
+  });
+  const calcCacheFields = (pivot.calculatedFields ?? []).map(
+    (cf) =>
+      `<cacheField name="${escapeAttr(cf.name)}" formula="${escapeAttr(cf.formula)}" databaseField="0" numFmtId="0"/>`,
+  );
+  const allCacheFields = [...sourceCacheFields, ...calcCacheFields];
 
   const definition =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -614,7 +625,7 @@ function buildCacheParts(
     `refreshOnLoad="1" refreshedBy="CellForge" createdVersion="8" refreshedVersion="8" ` +
     `minRefreshableVersion="3" recordCount="${recordRows.length}">` +
     `<cacheSource type="worksheet"><worksheetSource ref="${a1}" sheet="${escapeAttr(sheetName)}"/></cacheSource>` +
-    `<cacheFields count="${headers.length}">${cacheFields}</cacheFields>` +
+    `<cacheFields count="${allCacheFields.length}">${allCacheFields.join('')}</cacheFields>` +
     `</pivotCacheDefinition>`;
 
   const records =
@@ -634,10 +645,14 @@ function serializePivotTable(
 ): string {
   const sourceSheet = resolvePivotSourceSheet(workbook, pivot, sheet) ?? sheet;
   const range = parsePivotSourceRange(pivot.sourceRef);
-  const headers = range === undefined ? pivot.rowFields : pivotFieldNames(sourceSheet, range);
+  const sourceHeaders = range === undefined ? pivot.rowFields : pivotFieldNames(sourceSheet, range);
+  const headers = [...sourceHeaders, ...(pivot.calculatedFields ?? []).map((cf) => cf.name)];
   const indexOf = (name: string): number => {
-    const index = headers.indexOf(name);
-    return index < 0 ? 0 : index;
+    const exact = headers.indexOf(name);
+    if (exact >= 0) return exact;
+    const lower = name.toLocaleLowerCase();
+    const ci = headers.findIndex((h) => h.toLocaleLowerCase() === lower);
+    return ci < 0 ? 0 : ci;
   };
 
   const pivotFields = headers

@@ -454,6 +454,70 @@ export interface GridCopy {
   solverSaveModel: string;
   solverLoadModel: string;
   solverCreateReport: string;
+  /** Palier 4 — Icon Sets, Sheet Protection, Encryption, Slicers, Pivot Calculated Fields/Drill-Down, Threaded Comments. */
+  cfKindIconSet: string;
+  cfIconSetPreset: string;
+  cfIconSetTraffic: string;
+  cfIconSetArrows3: string;
+  cfIconSetFlags3: string;
+  cfIconSetStars3: string;
+  cfIconSetArrows4: string;
+  cfIconSetRating5: string;
+  cfIconReverse: string;
+  cfIconShowValue: string;
+  protectionTitle: string;
+  protectionActiveBadge: string;
+  protectionPassword: string;
+  protectionPasswordHint: string;
+  protectionAllowSort: string;
+  protectionAllowAutoFilter: string;
+  protectionAllowFormatCells: string;
+  protectionAllowInsertRows: string;
+  protectionAllowDeleteRows: string;
+  protectionAllowPivot: string;
+  protectionEnable: string;
+  protectionDisable: string;
+  protectionUnlockCells: string;
+  protectionLockCells: string;
+  protectionWrongPassword: string;
+  protectionBlockedNotice: string;
+  passwordOpenTitle: string;
+  passwordOpenPrompt: string;
+  passwordSaveTitle: string;
+  passwordSavePrompt: string;
+  passwordFieldLabel: string;
+  passwordConfirmLabel: string;
+  passwordMismatch: string;
+  passwordSubmitOpen: string;
+  passwordSubmitSave: string;
+  passwordInvalidNotice: string;
+  slicerDialogTitle: string;
+  slicerPivotSelect: string;
+  slicerFieldSelect: string;
+  slicerNameLabel: string;
+  slicerColumnsLabel: string;
+  slicerAdd: string;
+  slicerExisting: string;
+  slicerClearFilter: string;
+  slicerAllValues: string;
+  slicerNoPivot: string;
+  pivotCalcFieldsTitle: string;
+  pivotCalcFieldName: string;
+  pivotCalcFieldFormula: string;
+  pivotCalcFieldAdd: string;
+  pivotDrillDownButton: string;
+  threadedDialogTitle: string;
+  threadedCellLabel: string;
+  threadedAuthorLabel: string;
+  threadedMessageLabel: string;
+  threadedStartButton: string;
+  threadedReplyPlaceholder: string;
+  threadedReplyButton: string;
+  threadedResolve: string;
+  threadedReopen: string;
+  threadedResolvedBadge: string;
+  threadedEmpty: string;
+  threadedEditHint: string;
 }
 
 const FRENCH: GridCopy = {
@@ -883,6 +947,69 @@ const FRENCH: GridCopy = {
   solverSaveModel: 'Enregistrer le modèle',
   solverLoadModel: 'Charger le modèle',
   solverCreateReport: 'Générer le rapport',
+  cfKindIconSet: 'Jeux d’icônes',
+  cfIconSetPreset: 'Style d’icônes',
+  cfIconSetTraffic: 'Feux tricolores (3)',
+  cfIconSetArrows3: 'Flèches (3)',
+  cfIconSetFlags3: 'Drapeaux (3)',
+  cfIconSetStars3: 'Étoiles (3)',
+  cfIconSetArrows4: 'Flèches (4)',
+  cfIconSetRating5: 'Barres de niveau (5)',
+  cfIconReverse: 'Inverser l’ordre des icônes',
+  cfIconShowValue: 'Afficher la valeur à côté de l’icône',
+  protectionTitle: 'Protection de la feuille',
+  protectionActiveBadge: 'Feuille protégée',
+  protectionPassword: 'Mot de passe (optionnel)',
+  protectionPasswordHint: 'Utilisé pour déverrouiller la feuille dans CellForge et Excel.',
+  protectionAllowSort: 'Autoriser le tri',
+  protectionAllowAutoFilter: 'Autoriser le filtre automatique',
+  protectionAllowFormatCells: 'Autoriser la mise en forme des cellules',
+  protectionAllowInsertRows: 'Autoriser l’insertion de lignes',
+  protectionAllowDeleteRows: 'Autoriser la suppression de lignes',
+  protectionAllowPivot: 'Autoriser les tableaux croisés dynamiques',
+  protectionEnable: 'Protéger la feuille',
+  protectionDisable: 'Ôter la protection',
+  protectionUnlockCells: 'Déverrouiller la sélection',
+  protectionLockCells: 'Verrouiller la sélection',
+  protectionWrongPassword: 'Mot de passe incorrect pour cette feuille.',
+  protectionBlockedNotice: 'Cellule verrouillée : ôtez la protection de la feuille ou déverrouillez la cellule pour modifier.',
+  passwordOpenTitle: 'Classeur protégé par mot de passe',
+  passwordOpenPrompt: 'Saisissez le mot de passe pour déchiffrer ce fichier Excel (.xlsx).',
+  passwordSaveTitle: 'Enregistrer avec mot de passe',
+  passwordSavePrompt: 'Le fichier sera chiffré en AES-256 (ECMA-376 Agile), compatible Excel et LibreOffice.',
+  passwordFieldLabel: 'Mot de passe',
+  passwordConfirmLabel: 'Confirmer le mot de passe',
+  passwordMismatch: 'Les deux mots de passe ne correspondent pas.',
+  passwordSubmitOpen: 'Déverrouiller',
+  passwordSubmitSave: 'Chiffrer et enregistrer',
+  passwordInvalidNotice: 'Mot de passe invalide pour ce classeur.',
+  slicerDialogTitle: 'Segments de tableau croisé (Slicers)',
+  slicerPivotSelect: 'Tableau croisé cible',
+  slicerFieldSelect: 'Champ à filtrer',
+  slicerNameLabel: 'Titre du segment',
+  slicerColumnsLabel: 'Colonnes de boutons',
+  slicerAdd: 'Insérer le segment',
+  slicerExisting: 'Segments sur cette feuille',
+  slicerClearFilter: 'Effacer le filtre',
+  slicerAllValues: 'Tout afficher',
+  slicerNoPivot: 'Créez d’abord un tableau croisé dynamique sur le classeur.',
+  pivotCalcFieldsTitle: 'Champs calculés',
+  pivotCalcFieldName: 'Nom du champ',
+  pivotCalcFieldFormula: 'Formule (ex. [Ventes] - [Coût])',
+  pivotCalcFieldAdd: 'Ajouter le champ',
+  pivotDrillDownButton: 'Voir les lignes détaillées (Drill-down)',
+  threadedDialogTitle: 'Commentaires en fil',
+  threadedCellLabel: 'Cellule',
+  threadedAuthorLabel: 'Auteur',
+  threadedMessageLabel: 'Nouveau message',
+  threadedStartButton: 'Démarrer le fil',
+  threadedReplyPlaceholder: 'Écrire une réponse…',
+  threadedReplyButton: 'Répondre',
+  threadedResolve: 'Résoudre',
+  threadedReopen: 'Rouvrir',
+  threadedResolvedBadge: 'Résolu',
+  threadedEmpty: 'Aucun fil de discussion sur cette feuille.',
+  threadedEditHint: 'Cliquer pour ouvrir le fil de discussion',
 };
 
 const ENGLISH: GridCopy = {
@@ -1311,6 +1438,69 @@ const ENGLISH: GridCopy = {
   solverSaveModel: 'Save model',
   solverLoadModel: 'Load model',
   solverCreateReport: 'Generate report',
+  cfKindIconSet: 'Icon sets',
+  cfIconSetPreset: 'Icon style',
+  cfIconSetTraffic: 'Traffic lights (3)',
+  cfIconSetArrows3: 'Arrows (3)',
+  cfIconSetFlags3: 'Flags (3)',
+  cfIconSetStars3: 'Stars (3)',
+  cfIconSetArrows4: 'Arrows (4)',
+  cfIconSetRating5: 'Rating bars (5)',
+  cfIconReverse: 'Reverse icon order',
+  cfIconShowValue: 'Show cell value beside icon',
+  protectionTitle: 'Sheet protection',
+  protectionActiveBadge: 'Sheet protected',
+  protectionPassword: 'Password (optional)',
+  protectionPasswordHint: 'Used to unprotect this worksheet in CellForge and Excel.',
+  protectionAllowSort: 'Allow sorting',
+  protectionAllowAutoFilter: 'Allow AutoFilter',
+  protectionAllowFormatCells: 'Allow formatting cells',
+  protectionAllowInsertRows: 'Allow inserting rows',
+  protectionAllowDeleteRows: 'Allow deleting rows',
+  protectionAllowPivot: 'Allow PivotTables',
+  protectionEnable: 'Protect sheet',
+  protectionDisable: 'Unprotect sheet',
+  protectionUnlockCells: 'Unlock selection',
+  protectionLockCells: 'Lock selection',
+  protectionWrongPassword: 'Incorrect password for this worksheet.',
+  protectionBlockedNotice: 'Cell is locked: unprotect the sheet or unlock the cell before editing.',
+  passwordOpenTitle: 'Password-protected workbook',
+  passwordOpenPrompt: 'Enter the password to decrypt this Excel (.xlsx) workbook.',
+  passwordSaveTitle: 'Save with password',
+  passwordSavePrompt: 'The workbook will be encrypted with AES-256 (ECMA-376 Agile), compatible with Excel and LibreOffice.',
+  passwordFieldLabel: 'Password',
+  passwordConfirmLabel: 'Confirm password',
+  passwordMismatch: 'Passwords do not match.',
+  passwordSubmitOpen: 'Unlock',
+  passwordSubmitSave: 'Encrypt and save',
+  passwordInvalidNotice: 'Invalid password for this workbook.',
+  slicerDialogTitle: 'Pivot table slicers',
+  slicerPivotSelect: 'Target pivot table',
+  slicerFieldSelect: 'Field to filter',
+  slicerNameLabel: 'Slicer caption',
+  slicerColumnsLabel: 'Button columns',
+  slicerAdd: 'Insert slicer',
+  slicerExisting: 'Slicers on this sheet',
+  slicerClearFilter: 'Clear filter',
+  slicerAllValues: 'Show all',
+  slicerNoPivot: 'Create an editable pivot table in the workbook first.',
+  pivotCalcFieldsTitle: 'Calculated fields',
+  pivotCalcFieldName: 'Field name',
+  pivotCalcFieldFormula: 'Formula (e.g. [Sales] - [Cost])',
+  pivotCalcFieldAdd: 'Add field',
+  pivotDrillDownButton: 'Show detail rows (Drill-down)',
+  threadedDialogTitle: 'Threaded comments',
+  threadedCellLabel: 'Cell',
+  threadedAuthorLabel: 'Author',
+  threadedMessageLabel: 'New comment',
+  threadedStartButton: 'Start thread',
+  threadedReplyPlaceholder: 'Write a reply…',
+  threadedReplyButton: 'Reply',
+  threadedResolve: 'Resolve',
+  threadedReopen: 'Reopen',
+  threadedResolvedBadge: 'Resolved',
+  threadedEmpty: 'No threaded discussions on this sheet.',
+  threadedEditHint: 'Click to open threaded discussion',
 };
 
 const DICTIONARIES: Record<GridLocale, GridCopy> = { fr: FRENCH, en: ENGLISH };

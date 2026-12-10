@@ -36,6 +36,7 @@ import {
   toCellKey,
   upsertDefinedName,
   formatRangeA1,
+  type ConditionalFormatIconSet,
   type ConditionalFormatOperator,
   type ConditionalFormatRuleKind,
   type DataValidationOperator,
@@ -74,6 +75,7 @@ const CF_KINDS: readonly ConditionalFormatRuleKind[] = [
   'aboveAverage',
   'dataBar',
   'colorScale',
+  'iconSet',
 ];
 
 const CF_OPERATORS: readonly ConditionalFormatOperator[] = [
@@ -124,6 +126,8 @@ function cfKindLabel(copy: GridCopy, kind: ConditionalFormatRuleKind): string {
       return copy.cfKindDataBar;
     case 'colorScale':
       return copy.cfKindColorScale;
+    case 'iconSet':
+      return copy.cfKindIconSet;
     case 'expression':
       return copy.cfKindCellIs;
   }
@@ -423,6 +427,9 @@ export function ConditionalFormatDialog(props: ConditionalFormatDialogProps): Re
   const [bold, setBold] = useState(true);
   const [dataBarColor, setDataBarColor] = useState('#638EC6');
   const [scalePreset, setScalePreset] = useState<'ryg' | 'gyr' | 'wb'>('ryg');
+  const [iconSet, setIconSet] = useState<ConditionalFormatIconSet>('3TrafficLights1');
+  const [iconReverse, setIconReverse] = useState(false);
+  const [iconShowValue, setIconShowValue] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const rules = sheet?.conditionalFormats ?? [];
@@ -462,7 +469,9 @@ export function ConditionalFormatDialog(props: ConditionalFormatDialogProps): Re
           ? { dataBarColor }
           : kind === 'colorScale'
             ? { colorScaleColors: scaleColors }
-            : { style: { fillColor, fontColor: textColor, bold } }),
+            : kind === 'iconSet'
+              ? { iconSet, iconReverse, iconShowValue }
+              : { style: { fillColor, fontColor: textColor, bold } }),
       });
       addConditionalFormat(target, rule);
       props.onCommit(next);
@@ -555,6 +564,28 @@ export function ConditionalFormatDialog(props: ConditionalFormatDialogProps): Re
                 <option value="wb">{props.copy.cfScaleWhiteBlue}</option>
               </select>
             </label>
+          ) : kind === 'iconSet' ? (
+            <div className="cf-dialog-grid">
+              <label className="cf-field">
+                <span>{props.copy.cfIconSetPreset}</span>
+                <select value={iconSet} onChange={(e) => setIconSet(e.target.value as ConditionalFormatIconSet)}>
+                  <option value="3TrafficLights1">{props.copy.cfIconSetTraffic}</option>
+                  <option value="3Arrows">{props.copy.cfIconSetArrows3}</option>
+                  <option value="3Flags">{props.copy.cfIconSetFlags3}</option>
+                  <option value="3Stars">{props.copy.cfIconSetStars3}</option>
+                  <option value="4Arrows">{props.copy.cfIconSetArrows4}</option>
+                  <option value="5Rating">{props.copy.cfIconSetRating5}</option>
+                </select>
+              </label>
+              <label className="cf-field cf-field-inline">
+                <input type="checkbox" checked={iconReverse} onChange={(e) => setIconReverse(e.target.checked)} />
+                <span>{props.copy.cfIconReverse}</span>
+              </label>
+              <label className="cf-field cf-field-inline">
+                <input type="checkbox" checked={iconShowValue} onChange={(e) => setIconShowValue(e.target.checked)} />
+                <span>{props.copy.cfIconShowValue}</span>
+              </label>
+            </div>
           ) : (
             <div className="cf-dialog-grid">
               <label className="cf-field">

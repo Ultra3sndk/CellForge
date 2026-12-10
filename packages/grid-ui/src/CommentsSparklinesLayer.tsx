@@ -9,6 +9,7 @@ import {
   type CommentModel,
   type SheetModel,
   type SparklineModel,
+  type ThreadedCommentModel,
   type WorkbookModel,
 } from '@cellforge/model';
 import { useMemo, useState, type ReactElement } from 'react';
@@ -23,6 +24,7 @@ export interface CommentsSparklinesLayerProps {
   workbook: WorkbookModel;
   sheet: SheetModel;
   onEditComment?(cellRef: string): void;
+  onEditThreadedComment?(cellRef: string): void;
 }
 
 interface CellRect {
@@ -147,6 +149,18 @@ export function CommentsSparklinesLayer(props: CommentsSparklinesLayerProps): Re
     return out;
   }, [sheet]);
 
+  const threaded = useMemo(() => {
+    const out: { thread: ThreadedCommentModel; rect: CellRect }[] = [];
+    const seenCells = new Set<string>();
+    for (const thread of sheet.threadedComments ?? []) {
+      if (seenCells.has(thread.cell)) continue;
+      seenCells.add(thread.cell);
+      const rect = rectFor(sheet, thread.cell);
+      if (rect !== undefined) out.push({ thread, rect });
+    }
+    return out;
+  }, [sheet]);
+
   const sparklines = useMemo(() => {
     const out: { sparkline: SparklineModel; rect: CellRect; values: (number | null)[] }[] = [];
     for (const sparkline of sheet.sparklines ?? []) {
@@ -157,7 +171,7 @@ export function CommentsSparklinesLayer(props: CommentsSparklinesLayerProps): Re
     return out;
   }, [sheet, workbook]);
 
-  if (comments.length === 0 && sparklines.length === 0) return null;
+  if (comments.length === 0 && threaded.length === 0 && sparklines.length === 0) return null;
 
   return (
     <div className="cf-annotations-layer">
@@ -195,6 +209,39 @@ export function CommentsSparklinesLayer(props: CommentsSparklinesLayerProps): Re
               <div className="cf-comment-tooltip" role="note">
                 {comment.author ? <strong className="cf-comment-author">{comment.author}</strong> : null}
                 <span className="cf-comment-body">{comment.text}</span>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+
+      {threaded.map(({ thread, rect }) => {
+        const showBox = hoveredId === `tc-${thread.id}`;
+        return (
+          <div
+            key={`tc-${thread.id}`}
+            className="cf-comment-anchor"
+            style={{ left: rect.left + Math.max(0, rect.width - 9), top: rect.top }}
+            onMouseEnter={() => setHoveredId(`tc-${thread.id}`)}
+            onMouseLeave={() => setHoveredId((curr) => (curr === `tc-${thread.id}` ? undefined : curr))}
+          >
+            <button
+              type="button"
+              className="cf-threaded-triangle"
+              aria-label={`${copy.threadedEditHint} (${thread.cell})`}
+              title={copy.threadedEditHint}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onEditThreadedComment?.(thread.cell);
+              }}
+            />
+            {showBox ? (
+              <div className="cf-comment-tooltip" role="note">
+                <strong className="cf-comment-author">
+                  {thread.author}
+                  {thread.replies.length > 0 ? ` (+${thread.replies.length})` : ''}
+                </strong>
+                <span className="cf-comment-body">{thread.text}</span>
               </div>
             ) : null}
           </div>

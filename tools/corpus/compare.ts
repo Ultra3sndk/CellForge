@@ -374,6 +374,7 @@ function compareStructure(
         dataFields: pivot.dataFields,
         pageFilterValues: pivot.pageFilterValues,
         rowGrouping: pivot.rowGrouping,
+        calculatedFields: pivot.calculatedFields,
         editable: pivot.editable,
         rawXml: pivot.rawXml,
         rawCacheDefinitionXml: pivot.rawCacheDefinitionXml,
@@ -477,6 +478,9 @@ function compareStructure(
         style: rule.style ?? null,
         dataBarColor: rule.dataBarColor ?? null,
         colorScaleColors: rule.colorScaleColors ?? null,
+        iconSet: rule.iconSet ?? null,
+        iconReverse: rule.iconReverse === true,
+        iconShowValue: rule.iconShowValue !== false,
       })),
     );
   if (conditionalFormatsOf(left) !== conditionalFormatsOf(right)) {
@@ -527,6 +531,79 @@ function compareStructure(
     into.push({
       where: where('sparklines'),
       detail: `${sparklinesOf(left)} became ${sparklinesOf(right)}`,
+    });
+  }
+
+  const protectionOf = (sheet: SheetModel): string =>
+    sheet.protection === undefined
+      ? 'null'
+      : JSON.stringify({
+          sheet: sheet.protection.sheet,
+          passwordHash: sheet.protection.passwordHash ?? null,
+          allowFormatCells: sheet.protection.allowFormatCells === true,
+          allowFormatColumns: sheet.protection.allowFormatColumns === true,
+          allowFormatRows: sheet.protection.allowFormatRows === true,
+          allowInsertColumns: sheet.protection.allowInsertColumns === true,
+          allowInsertRows: sheet.protection.allowInsertRows === true,
+          allowDeleteColumns: sheet.protection.allowDeleteColumns === true,
+          allowDeleteRows: sheet.protection.allowDeleteRows === true,
+          allowSort: sheet.protection.allowSort === true,
+          allowAutoFilter: sheet.protection.allowAutoFilter === true,
+          allowPivotTables: sheet.protection.allowPivotTables === true,
+          allowObjects: sheet.protection.allowObjects === true,
+          allowScenarios: sheet.protection.allowScenarios === true,
+        });
+  if (protectionOf(left) !== protectionOf(right)) {
+    into.push({
+      where: where('protection'),
+      detail: `${protectionOf(left)} became ${protectionOf(right)}`,
+    });
+  }
+
+  const threadedCommentsOf = (sheet: SheetModel): string =>
+    JSON.stringify(
+      [...(sheet.threadedComments ?? [])]
+        .map((tc) => ({
+          cell: tc.cell,
+          author: tc.author,
+          text: tc.text,
+          timestamp: tc.timestamp,
+          resolved: tc.resolved === true,
+          replies: tc.replies.map((r) => ({ author: r.author, text: r.text, timestamp: r.timestamp })),
+        }))
+        .sort((a, b) => a.cell.localeCompare(b.cell) || a.timestamp.localeCompare(b.timestamp)),
+    );
+  if (threadedCommentsOf(left) !== threadedCommentsOf(right)) {
+    into.push({
+      where: where('threadedComments'),
+      detail: `${threadedCommentsOf(left)} became ${threadedCommentsOf(right)}`,
+    });
+  }
+
+  const pivotNameById = (model: WorkbookModel): Map<string, string> => {
+    const map = new Map<string, string>();
+    for (const s of model.sheets) {
+      for (const p of s.pivots ?? []) map.set(p.id, p.name);
+    }
+    return map;
+  };
+  const leftPivots = pivotNameById(leftModel);
+  const rightPivots = pivotNameById(rightModel);
+  const slicersOf = (sheet: SheetModel, lookup: Map<string, string>): string =>
+    JSON.stringify(
+      (sheet.slicers ?? []).map((s) => ({
+        name: s.name,
+        pivot: lookup.get(s.pivotId) ?? s.pivotId,
+        field: s.field,
+        selectedValues: s.selectedValues ?? null,
+        anchor: s.anchor,
+        columns: s.columns ?? 1,
+      })),
+    );
+  if (slicersOf(left, leftPivots) !== slicersOf(right, rightPivots)) {
+    into.push({
+      where: where('slicers'),
+      detail: `${slicersOf(left, leftPivots)} became ${slicersOf(right, rightPivots)}`,
     });
   }
 

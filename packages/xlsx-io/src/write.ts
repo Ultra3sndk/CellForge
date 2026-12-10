@@ -21,6 +21,7 @@ import {
 import { write } from 'xlsx-format';
 
 import { ArchiveLimitError, safeUnzip } from './archive.js';
+import { encryptWorkbookBytes } from './encryption.js';
 import { applyChartsArchive, workbookHasCharts } from './charts.js';
 import { applyPivotsArchive, workbookHasPivots } from './pivots.js';
 import { applyTablesArchive, workbookHasTables } from './tables.js';
@@ -32,6 +33,9 @@ import { applySheetRulesArchive, workbookHasSheetRules } from './rules.js';
 import { applySparklinesArchive, workbookHasSparklines } from './sparklines.js';
 import { applyRichTextArchive, workbookHasRichText } from './rich-text.js';
 import { applyScriptsArchive, workbookHasScripts } from './scripts.js';
+import { applySheetProtectionArchive, workbookHasSheetProtection } from './protection.js';
+import { applyThreadedCommentsArchive, workbookHasThreadedComments } from './threaded-comments.js';
+import { applySlicersArchive, workbookHasSlicers } from './slicers.js';
 import { reportDegradation, type CompatibilityReport } from './report.js';
 import { errorCodeOf } from './errors.js';
 import { toFileFormula } from './formula-names.js';
@@ -66,6 +70,8 @@ import type {
 export interface WriteWorkbookOptions {
   /** Report receiving the degradations encountered while writing. */
   report?: CompatibilityReport;
+  /** Optional password to encrypt the resulting `.xlsx` with ECMA-376 Agile Encryption (AES-256). */
+  password?: string;
 }
 
 /** Border line styles the writer supports. */
@@ -194,7 +200,16 @@ export async function writeWorkbook(model: WorkbookModel, options: WriteWorkbook
   if (workbookHasSparklines(model)) archiveChanged = applySparklinesArchive(archive, model) || archiveChanged;
   if (workbookHasRichText(model)) archiveChanged = applyRichTextArchive(archive, model) || archiveChanged;
   if (workbookHasScripts(model)) archiveChanged = applyScriptsArchive(archive, model) || archiveChanged;
-  return archiveChanged ? zipSync(archive, { level: 6 }) : written;
+  if (workbookHasSheetProtection(model)) archiveChanged = applySheetProtectionArchive(archive, model) || archiveChanged;
+  if (workbookHasThreadedComments(model)) {
+    archiveChanged = applyThreadedCommentsArchive(archive, model) || archiveChanged;
+  }
+  if (workbookHasSlicers(model)) archiveChanged = applySlicersArchive(archive, model) || archiveChanged;
+  const output = archiveChanged ? zipSync(archive, { level: 6 }) : written;
+  if (options.password !== undefined && options.password.length > 0) {
+    return encryptWorkbookBytes(output, options.password);
+  }
+  return output;
 }
 
 /**

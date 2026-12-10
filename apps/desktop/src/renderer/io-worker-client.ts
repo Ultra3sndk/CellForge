@@ -19,6 +19,7 @@ import {
 import type { WorkbookModel } from '@cellforge/model';
 import {
   ArchiveLimitError,
+  EncryptedWorkbookError,
   PdfExportError,
   csvToWorkbook,
   readWorkbook,
@@ -28,6 +29,7 @@ import {
   type CompatibilityReport,
   type CsvDialect,
   type CsvExport,
+  type EncryptedWorkbookErrorReason,
   type PdfExport,
   type PdfExportOptions,
   type ReadCsvOptions,
@@ -43,9 +45,12 @@ interface PendingCall {
   reject: (error: Error) => void;
 }
 
-function reviveError(name: string, message: string): Error {
+function reviveError(name: string, message: string, reason?: EncryptedWorkbookErrorReason): Error {
   if (name === 'ArchiveLimitError') return new ArchiveLimitError(message);
   if (name === 'PdfExportError') return new PdfExportError(message);
+  if (name === 'EncryptedWorkbookError') {
+    return new EncryptedWorkbookError(reason ?? 'passwordRequired', message);
+  }
   const error = new Error(message);
   error.name = name;
   return error;
@@ -80,7 +85,7 @@ async function getWorker(): Promise<Worker | undefined> {
         if (call === undefined) return;
         pending.delete(reply.id);
         if (!reply.ok) {
-          call.reject(reviveError(reply.errorName, reply.errorMessage));
+          call.reject(reviveError(reply.errorName, reply.errorMessage, reply.errorReason));
         } else {
           call.resolve(reply);
         }
@@ -169,6 +174,7 @@ export async function writeWorkbookOffThread(
     op: 'writeWorkbook',
     model,
     ...(options.report === undefined ? {} : { report: options.report }),
+    ...(options.password === undefined ? {} : { password: options.password }),
   });
   if (reply !== undefined) {
     syncReport(options.report, reply.report);

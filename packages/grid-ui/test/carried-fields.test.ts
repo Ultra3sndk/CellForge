@@ -21,8 +21,11 @@ import {
   createConditionalFormatRule,
   createDataValidation,
   createEmptyWorkbook,
+  createSlicer,
   createSparkline,
+  createThreadedComment,
   createComment,
+  protectSheet,
   addExternalLink,
   addQuery,
   createExternalLink,
@@ -102,6 +105,9 @@ const SHEET_FIELDS = [
   'conditionalFormats',
   'dataValidations',
   'sparklines',
+  'protection',
+  'threadedComments',
+  'slicers',
 ] as const;
 
 /** Every field of a workbook. */
@@ -238,6 +244,22 @@ function completeWorkbook(): WorkbookModel {
       dataRange: 'B2:B3',
       type: 'line',
       color: '0B6E4F',
+    }),
+  ];
+  protectSheet(first, { password: 'secret', allowSort: true, allowAutoFilter: true });
+  first.threadedComments = [
+    createThreadedComment({
+      cell: 'B2',
+      author: 'Alice',
+      text: 'Fil de discussion',
+      timestamp: '2026-12-10T10:00:00Z',
+    }),
+  ];
+  first.slicers = [
+    createSlicer(workbook, first, {
+      pivotId: first.pivots[0]!.id,
+      field: 'texte',
+      name: 'Filtre texte',
     }),
   ];
 

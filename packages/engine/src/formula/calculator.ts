@@ -153,6 +153,9 @@ class Pass {
       range: (sheetId, from, to) => this.#range(sheetId, from, to),
       spill: (sheetId, anchor) => this.#spillOf(sheetId, anchor),
       resolveName: (sheetId, name, at) => this.#resolveName(sheetId, name, at),
+      sheetRange: (startName, endName) => this.#calculator.sheetRangeIds(startName, endName),
+      usedBounds: (sheetId) => this.#calculator.usedBounds(sheetId),
+      cellFormula: (sheetId, ref) => this.#calculator.cellFormula(sheetId, ref),
     };
   }
 
@@ -447,6 +450,40 @@ export class WorkbookCalculator {
    */
   sheetByName(name: string): SheetModel | undefined {
     return this.#byName.get(name.toLowerCase());
+  }
+
+  /** Resolves a contiguous 3D sheet span (`Sheet1:Sheet3`) to worksheet IDs in tab order. */
+  sheetRangeIds(startName: string, endName: string): string[] | undefined {
+    const startIdx = this.#workbook.sheets.findIndex(
+      (s) => s.name.toLowerCase() === startName.toLowerCase(),
+    );
+    const endIdx = this.#workbook.sheets.findIndex(
+      (s) => s.name.toLowerCase() === endName.toLowerCase(),
+    );
+    if (startIdx < 0 || endIdx < 0) return undefined;
+    const lo = Math.min(startIdx, endIdx);
+    const hi = Math.max(startIdx, endIdx);
+    return this.#workbook.sheets.slice(lo, hi + 1).map((s) => s.id);
+  }
+
+  /** Computes the highest populated row/column of a worksheet for clamping `A:A` / `1:1`. */
+  usedBounds(sheetId: string): { maxRow: number; maxCol: number } {
+    const sheet = this.#byId.get(sheetId);
+    if (sheet === undefined || sheet.cells.size === 0) return { maxRow: 0, maxCol: 0 };
+    let maxRow = 0;
+    let maxCol = 0;
+    for (const key of sheet.cells.keys()) {
+      const ref = parseCellKey(key);
+      if (ref === undefined) continue;
+      if (ref.row > maxRow) maxRow = ref.row;
+      if (ref.col > maxCol) maxCol = ref.col;
+    }
+    return { maxRow, maxCol };
+  }
+
+  /** Returns the raw formula string stored in `(sheetId, ref)`, when present. */
+  cellFormula(sheetId: string, ref: CellRef): string | undefined {
+    return this.#byId.get(sheetId)?.cells.get(toCellKey(ref))?.f;
   }
 
   /** Which anchor filled which cell last time, as the model records it. */
@@ -802,6 +839,9 @@ export class IncrementalWorkbookCalculator {
         return error('#REF!');
       },
       resolveName,
+      sheetRange: (startName, endName) => calculator.sheetRangeIds(startName, endName),
+      usedBounds: (sheetId) => calculator.usedBounds(sheetId),
+      cellFormula: (sheetId, ref) => calculator.cellFormula(sheetId, ref),
     };
 
     const settleDirty = (id: string): Item => {
@@ -1003,6 +1043,9 @@ export class IncrementalWorkbookCalculator {
       case 'err':
         return true;
       case 'ref': {
+        if (node.endSheet !== undefined || node.wholeCol === true || node.wholeRow === true) {
+          return false;
+        }
         const targetSheetId = node.sheet === undefined ? sheetId : calculator.sheetByName(node.sheet)?.id;
         if (targetSheetId === undefined) return true;
         const count = (node.to.row - node.from.row + 1) * (node.to.col - node.from.col + 1);
@@ -1056,7 +1099,17 @@ export class IncrementalWorkbookCalculator {
         }
         return true;
       case 'call': {
-        if (node.name === 'ANCHORARRAY') return false;
+        if (
+          node.name === 'ANCHORARRAY' ||
+          node.name === 'INDIRECT' ||
+          node.name === 'OFFSET' ||
+          node.name === 'TODAY' ||
+          node.name === 'NOW' ||
+          node.name === 'RAND' ||
+          node.name === 'RANDBETWEEN'
+        ) {
+          return false;
+        }
         if (node.name === 'LET') {
           const nextShadowed = new Set(shadowed);
           for (let i = 0; i < node.args.length - 1; i += 2) {

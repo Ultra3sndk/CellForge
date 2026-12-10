@@ -85,6 +85,14 @@ export interface AppCopy {
   updateFailedTitle(detail: string): string;
   /** Default tooltip on the version badge. */
   updateIdleTitle(version: string): string;
+  /** Shown after enabling or disabling worksheet protection. */
+  sheetProtectedNotice(protectedNow: boolean): string;
+  /** Shown after saving an AES-256 password-encrypted `.xlsx`. */
+  encryptedSavedNotice(name: string): string;
+  /** Shown after creating a pivot drill-down details worksheet. */
+  pivotDrillDownNotice(sheetName: string): string;
+  /** Shown after inserting a pivot slicer card. */
+  slicerAddedNotice(name: string): string;
 }
 
 const FRENCH: AppCopy = {
@@ -110,7 +118,8 @@ const FRENCH: AppCopy = {
       'Les règles de mise en forme conditionnelle créées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
     dataValidation:
       'Les listes déroulantes et règles de validation créées ici sont lues et réécrites ; celles d’un autre outil sont conservées à l’identique.',
-    sheetProtection: 'La protection de feuille est conservée telle quelle, non éditable ici.',
+    sheetProtection:
+      'La protection de feuille créée ici est éditable et réécrite ; celle d’un autre outil est conservée à l’identique.',
     cells: 'Valeurs, textes, booléens et erreurs.',
     formulas: 'Formules et formules matricielles.',
     numberFormats: 'Formats numériques standards et personnalisés.',
@@ -179,6 +188,11 @@ const FRENCH: AppCopy = {
   updateUpToDateTitle: (version) => `CellForge ${version} est à jour — cliquer pour revérifier`,
   updateFailedTitle: (detail) => `Vérification indisponible (${detail}) — cliquer pour réessayer`,
   updateIdleTitle: (version) => `CellForge ${version} — cliquer pour vérifier les mises à jour`,
+  sheetProtectedNotice: (protectedNow) =>
+    protectedNow ? 'Protection de la feuille activée.' : 'Protection de la feuille désactivée.',
+  encryptedSavedNotice: (name) => `Classeur chiffré (AES-256) enregistré sous ${name}.`,
+  pivotDrillDownNotice: (sheetName) => `Lignes détaillées extraites dans la feuille « ${sheetName} ».`,
+  slicerAddedNotice: (name) => `Segment « ${name} » ajouté à la feuille.`,
 };
 
 const ENGLISH: AppCopy = {
@@ -203,7 +217,8 @@ const ENGLISH: AppCopy = {
       'Conditional formatting rules created here are read and rewritten; rules written by another tool are kept byte for byte.',
     dataValidation:
       'Drop-down lists and validation rules created here are read and rewritten; rules written by another tool are kept byte for byte.',
-    sheetProtection: 'Sheet protection is kept as it is, and cannot be edited here.',
+    sheetProtection:
+      'Sheet protection created here is editable and rewritten; protection from another tool is kept byte for byte.',
     cells: 'Values, text, booleans, and errors.',
     formulas: 'Formulas and array formulas.',
     numberFormats: 'Standard and custom number formats.',
@@ -270,6 +285,11 @@ const ENGLISH: AppCopy = {
   updateUpToDateTitle: (version) => `CellForge ${version} is up to date — click to check again`,
   updateFailedTitle: (detail) => `Update check unavailable (${detail}) — click to retry`,
   updateIdleTitle: (version) => `CellForge ${version} — click to check for updates`,
+  sheetProtectedNotice: (protectedNow) =>
+    protectedNow ? 'Worksheet protection enabled.' : 'Worksheet protection removed.',
+  encryptedSavedNotice: (name) => `Encrypted workbook (AES-256) saved to ${name}.`,
+  pivotDrillDownNotice: (sheetName) => `Detail rows extracted to sheet "${sheetName}".`,
+  slicerAddedNotice: (name) => `Slicer "${name}" added to worksheet.`,
 };
 
 const DICTIONARIES: Record<AppLocale, AppCopy> = { fr: FRENCH, en: ENGLISH };
