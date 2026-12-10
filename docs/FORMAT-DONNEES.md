@@ -257,7 +257,7 @@ Tous les fichiers persistés par Electron vivent sous `app.getPath('userData')` 
 
 ### Versionnage et compatibilité ascendante
 
-- **Format applicatif** : version `1.0.0` (build `1`, `package.json`), injectée à la construction dans `__CELLFORGE_VERSION__`.
+- **Format applicatif** : version `1.1.0` (build `2`, `package.json`), injectée à la construction dans `__CELLFORGE_VERSION__`.
 - **Schémas internes OOXML** : estampille `urn:cellforge:stamp:1`, protection `urn:cellforge:protection:1`, requêtes `urn:cellforge:queries:1` (`version="1"`), scripts `urn:cellforge:scripts:1` (`version="1"`) et segments `urn:cellforge:slicers:1` (`version="1"`). Une partie portant un espace de noms ou une version inconnue (ou une définition invalide) n'est pas interprétée et reste conservée telle quelle dans `preservedParts`.
 - **Fichiers locaux** : un fichier `preferences.json` absent ou illisible revient aux valeurs par défaut sans bloquer le démarrage ; un `recovery.json` mal formé ou pointant hors dossier est ignoré.
 

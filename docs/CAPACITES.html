@@ -127,7 +127,7 @@
       <h1>CellForge — Capacités, compatibilité et limites mesurées</h1>
       <p class="subtitle">Tableur desktop multi-OS centré sur l'aller-retour <code>.xlsx</code> fidèle et transparent (Paliers 1, 2, 3 et 4 livrés).</p>
       <p class="meta">
-        Version 1.0.0 · Electron 45.6.0 + Univer 1.6.2 OSS · Vérifié sur macOS le 10 décembre 2026<br />
+        Version 1.1.0 (build 2) · Electron 45.6.0 + Univer 1.6.2 OSS · Vérifié sur macOS le 10 décembre 2026<br />
         Ce document décrit uniquement ce qui est <strong>implémenté et mesuré</strong> par les suites automatisées du dépôt.
       </p>
     </header>
@@ -197,7 +197,7 @@
       <tr><td>Vérification indépendante <code>openpyxl</code></td><td><strong>17 suites Python/openpyxl</strong> (avec cas négatifs obligatoires), incluant <code>verify_matrix.py</code> (184 attentes), <code>verify_rules.py</code>, <code>verify_sparklines.py</code>, <code>verify_palier3.py</code>, <code>verify_palier4.py</code> (protection + XOR, jeux d'icônes, commentaires en fil, segments, champs calculés), écrivain étranger et audit paquet des 21 fichiers réels.</td></tr>
       <tr><td>Différentiel LibreOffice headless</td><td><strong>7 suites</strong> exécutées avec LibreOffice 26.8.1.1 (matrice + 21 classeurs privés, 190 812 cellules comparées, 0 erreur).</td></tr>
       <tr><td>Contrôles de fumée Electron</td><td><strong>6/6 sur sources</strong> (<code>smoke</code>, <code>smoke:find</code>, <code>smoke:roundtrip</code>, <code>smoke:model</code> <strong>85 champs</strong>, <code>smoke:recovery</code>, <code>smoke:corpus</code> 21/21 fichiers réels en 21,3 s) et <strong>5/5 sur le binaire empaqueté</strong> (<code>smoke:packaged</code>).</td></tr>
-      <tr><td>Paquet macOS universel</td><td><code>CellForge-1.0.0-universal.dmg</code> (x64 + arm64, <code>SHA256SUMS.txt</code> à jour, <code>app.asar</code> audité sans <code>node_modules</code> ni <code>.map</code>, <code>THIRD-PARTY-NOTICES.txt</code> inclus ; signature Developer ID &amp; notarisation Apple disponibles via <code>./scripts/distribute.sh</code>).</td></tr>
+      <tr><td>Paquet macOS universel</td><td><code>CellForge-1.1.0-universal.dmg</code> (<strong>239 Mo</strong>, x64 + arm64, signé <strong>Developer ID <code>27UVP5RX47</code> + Hardened Runtime</strong>, <strong>notarisé et agrafé par Apple</strong>, <code>spctl</code> accepté, <code>SHA256SUMS.txt</code> &amp; <code>latest.json</code> à jour, <code>app.asar</code> audité sans <code>node_modules</code> ni <code>.map</code>, <code>THIRD-PARTY-NOTICES.txt</code> inclus).</td></tr>
     </table>
 
     <div class="note">
@@ -216,7 +216,7 @@ pnpm --filter @cellforge/desktop smoke:packaged
 python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cellforge" --strict</pre>
 
     <footer>
-      CellForge 1.0.0 — généré depuis <code>docs/CAPACITES.html</code> via <code>apps/desktop/scripts/print-pdf.mjs</code> le 10 décembre 2026.
+      CellForge 1.1.0 — généré depuis <code>docs/CAPACITES.html</code> via <code>apps/desktop/scripts/print-pdf.mjs</code> le 10 décembre 2026.
       Détails complets dans <code>docs/COMPATIBILITY.md</code>, <code>docs/ARCHITECTURE.md</code>, <code>docs/FORMAT-DONNEES.md</code>, <code>docs/SHORTCUTS.md</code> et <code>docs/TESTS.md</code>.
     </footer>
   </body>

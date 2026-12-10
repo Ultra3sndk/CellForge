@@ -23,12 +23,12 @@ La stratégie de test de CellForge repose sur une pyramide à cinq niveaux et su
 | --- | --- |
 | Date | `10/12/2026` |
 | Système | macOS `27.2.1` (build `26B131`), architecture `arm64` |
-| Version du projet | `cellforge` `1.0.0` (build `1`, branche `master`, remotes `origin` `/Volumes/X/repos/cellforge.git` et `github` `Ultra3sndk/CellForge`) |
+| Version du projet | `cellforge` `1.1.0` (build `2`, branche `master`, remotes `origin` `/Volumes/X/repos/cellforge.git` et `github` `Ultra3sndk/CellForge`) |
 | Runtime et gestionnaire | Node.js `v22.23.4` (requis `>= 22.19`), `pnpm 11.7.0` (`packageManager: pnpm@11.7.0`) |
 | Outils de test | TypeScript `7.0.2`, Vitest `5.1.2`, `@vitest/coverage-v8 5.1.2`, `jsdom 31.0.1`, `@testing-library/react 16.3.3`, Electron `45.6.0`, Univer `1.6.2` |
 | Environnement Python vérificateur | Python `3.9.6`, `.cache/venv` avec `openpyxl 3.1.5` et `Pillow 11.3.0` |
 | LibreOffice local | `LibreOffice 26.8.1.1` (`~/Applications/LibreOffice.app`) |
-| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-1.0.0-universal.dmg` (`238 Mo`, signé Developer ID `27UVP5RX47` et notarisé Apple, `spctl` accepté) |
+| Corpus privé et artefacts locaux | `fixtures/private/` (`21` classeurs `.xlsx`), `.cache/e2e/source.xlsx`, `apps/desktop/release/CellForge-1.1.0-universal.dmg` (`239 Mo`, signé Developer ID `27UVP5RX47` et notarisé Apple, `spctl` accepté) |
 
 ## Commandes
 
