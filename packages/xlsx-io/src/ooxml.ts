@@ -17,6 +17,7 @@ import {
   cloneStyle,
   internStyle,
   resolveStyle,
+  toCellKey,
   type DocumentPropsModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -485,7 +486,8 @@ export function mergeRawParts(
       }
 
       const pane = childElement(view, 'pane');
-      if (pane !== undefined && attributeOf(pane, 'state') === 'split') {
+      const paneState = pane === undefined ? undefined : attributeOf(pane, 'state');
+      if (pane !== undefined && paneState === 'split') {
         const xSplit = Number(attributeOf(pane, 'xSplit'));
         const ySplit = Number(attributeOf(pane, 'ySplit'));
         const topLeftCell = attributeOf(pane, 'topLeftCell');
@@ -496,6 +498,35 @@ export function mergeRawParts(
           ...(topLeftCell === undefined ? {} : { topLeftCell: decodeText(topLeftCell) }),
           ...(activePane === undefined ? {} : { activePane: decodeText(activePane) }),
         };
+      } else if (pane !== undefined && (paneState === 'frozen' || paneState === 'frozenSplit')) {
+        const rawX = Number(attributeOf(pane, 'xSplit'));
+        const rawY = Number(attributeOf(pane, 'ySplit'));
+        const frozenCols = Number.isFinite(rawX) && rawX > 0 ? Math.trunc(rawX) : 0;
+        const frozenRows = Number.isFinite(rawY) && rawY > 0 ? Math.trunc(rawY) : 0;
+        if (frozenCols > 0 || frozenRows > 0) {
+          const topLeftCellAttr = attributeOf(pane, 'topLeftCell');
+          const topLeftCell = topLeftCellAttr === undefined ? undefined : decodeText(topLeftCellAttr).toUpperCase();
+          const activePaneAttr = attributeOf(pane, 'activePane');
+          const activePane = activePaneAttr === undefined ? undefined : decodeText(activePaneAttr);
+          const defaultTopLeft = toCellKey({ row: frozenRows, col: frozenCols });
+          const defaultActivePane =
+            frozenCols > 0 && frozenRows > 0
+              ? 'bottomRight'
+              : frozenCols > 0
+                ? 'topRight'
+                : 'bottomLeft';
+          const needsExtra =
+            paneState === 'frozenSplit' ||
+            (topLeftCell !== undefined && topLeftCell !== defaultTopLeft) ||
+            (activePane !== undefined && activePane !== defaultActivePane);
+          sheet.panes = {
+            frozenRows,
+            frozenCols,
+            ...(needsExtra && topLeftCell !== undefined ? { topLeftCell } : {}),
+            ...(needsExtra && activePane !== undefined ? { activePane } : {}),
+            ...(paneState === 'frozenSplit' ? { state: 'frozenSplit' as const } : {}),
+          };
+        }
       }
 
       const selections = childElements(view, 'selection')

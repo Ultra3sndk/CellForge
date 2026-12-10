@@ -113,7 +113,35 @@ function stripCharsetFromRPr(xml: string): string {
 }
 
 /**
- * Repairs the two constructs the library cannot read and Excel tolerates.
+ * Strips attributes (such as `xml:space="preserve"`) from non-self-closing `<v ...>`
+ * opening tags in worksheet XML.
+ *
+ * `xlsx-format` extracts cell values with a regex expecting bare `<v>...</v>` and
+ * silently drops cached formula string values whenever Excel emits
+ * `<v xml:space="preserve">...</v>`.
+ *
+ * @param xml Worksheet XML.
+ * @returns The repaired XML.
+ */
+function stripAttributesFromValueTags(xml: string): string {
+  if (!xml.includes('<v ') && !xml.includes(':v ')) return xml;
+  const tag = /<((?:\w+:)?v)\s+/g;
+  let output = '';
+  let lastIndex = 0;
+  for (let match = tag.exec(xml); match !== null; match = tag.exec(xml)) {
+    const close = findTagClose(xml, tag.lastIndex);
+    if (close < 0) break;
+    tag.lastIndex = close + 1;
+    // Skip self-closing `<v .../>`.
+    if (xml.charCodeAt(close - 1) === 47) continue;
+    output += `${xml.slice(lastIndex, match.index)}<${match[1]!}>`;
+    lastIndex = close + 1;
+  }
+  return lastIndex === 0 ? xml : output + xml.slice(lastIndex);
+}
+
+/**
+ * Repairs the constructs the library cannot read and Excel tolerates.
  *
  * @param bytes Content of the file.
  * @param unzipped Optional already-decompressed archive to avoid re-unzipping.
@@ -140,7 +168,9 @@ export function readableArchive(
     if (!name.endsWith('.xml')) continue;
     const xml = strFromU8(content);
     assertXmlBudget(xml, name);
-    let repaired = /^xl\/worksheets\/[^/]+\.xml$/.test(name) ? expandSelfClosingRows(xml) : xml;
+    let repaired = /^xl\/worksheets\/[^/]+\.xml$/.test(name)
+      ? stripAttributesFromValueTags(expandSelfClosingRows(xml))
+      : xml;
     if (repaired.includes('charset')) {
       repaired = stripCharsetFromRPr(repaired);
     }

@@ -359,6 +359,12 @@ function cellFromXlsx(
   if (type === 'e' && typeof value === 'number') {
     value = errorTextOf(value) ?? String(value);
   }
+  // Empty `<v></v>` tags inside formula or numeric cells parse as `NaN` in
+  // `xlsx-format`. Treat non-finite numbers as absent so uncached formulas stay
+  // uncached instead of serializing `<v>NaN</v>`.
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    value = undefined;
+  }
 
   const formula =
     source.f === undefined || source.f === ''

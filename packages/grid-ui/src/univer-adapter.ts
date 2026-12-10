@@ -1153,10 +1153,22 @@ function sheetFromUniver(
     visibility: source.hidden === 1 ? 'hidden' : source.hidden === 2 ? 'veryHidden' : 'visible',
     cells: new Map(),
     merges: (source.mergeData ?? []).map(fromUniverRange),
-    panes: {
-      frozenRows: source.freeze?.ySplit ?? 0,
-      frozenCols: source.freeze?.xSplit ?? 0,
-    },
+    panes: (() => {
+      const frozenRows = source.freeze?.ySplit ?? 0;
+      const frozenCols = source.freeze?.xSplit ?? 0;
+      const prevPanes = previousSheet?.panes;
+      const keepMeta =
+        prevPanes !== undefined &&
+        prevPanes.frozenRows === frozenRows &&
+        prevPanes.frozenCols === frozenCols;
+      return {
+        frozenRows,
+        frozenCols,
+        ...(keepMeta && prevPanes.topLeftCell !== undefined ? { topLeftCell: prevPanes.topLeftCell } : {}),
+        ...(keepMeta && prevPanes.activePane !== undefined ? { activePane: prevPanes.activePane } : {}),
+        ...(keepMeta && prevPanes.state !== undefined ? { state: prevPanes.state } : {}),
+      };
+    })(),
     colWidths: new Map(),
     rowHeights: new Map(),
     hiddenCols: new Set(),

@@ -63,6 +63,8 @@ export interface FontDecorations {
   vertAlign?: 'superscript' | 'subscript';
   /** The theme slot the font colour comes from. */
   colorTheme?: ThemeColorModel;
+  /** Clones the writer's base font (`Calibri 11`) when the workbook restores a non-Calibri `font[0]`. */
+  preserveBaseFont?: boolean;
 }
 
 /** Decorations of one worksheet, keyed by A1 reference. */
@@ -185,9 +187,14 @@ function readColor(element: string | undefined, context: ColorContext): ReadColo
   }
   const index = attributeOf(element, 'indexed');
   if (index !== undefined) {
-    const value = context.indexed[Number(index)];
-    // 64 is the system foreground and has no value of its own.
-    if (value === undefined && Number(index) !== 64) context.unresolved = true;
+    const idx = Number(index);
+    // 64 = system foreground (auto), 65 = system background (auto).
+    if (idx === 64 || idx === 65) return undefined;
+    // 80 = tooltip background, 81 = tooltip text (used by Excel comments/templates).
+    if (idx === 80) return { rgb: 'FFFFFFE1', indexed: true };
+    if (idx === 81) return { rgb: 'FF000000', indexed: true };
+    const value = context.indexed[idx];
+    if (value === undefined) context.unresolved = true;
     return value === undefined ? undefined : { rgb: value, indexed: true };
   }
   return undefined;
@@ -315,12 +322,13 @@ function decorationKey(decorations: FontDecorations): string {
     decorations.strike === true ? 's' : ''
   }|${decorations.underlineStyle ?? ''}|${decorations.vertAlign ?? ''}|${
     decorations.colorTheme === undefined ? '' : `${decorations.colorTheme.theme}/${decorations.colorTheme.tint ?? 0}`
-  }`;
+  }|${decorations.preserveBaseFont === true ? 'base' : ''}`;
 }
 
 /** Collects the decorations the model asks for, worksheet by worksheet. */
 export function decorationPlan(model: WorkbookModel): WorkbookDecorations {
   const plan: WorkbookDecorations = new Map();
+  const hasCustomDefaultFont = (model.styles.preservedElements.get('defaultFont')?.length ?? 0) > 0;
   model.sheets.forEach((sheet, index) => {
     const cells: SheetDecorations = new Map();
     for (const [key, cell] of sheet.cells) {
@@ -333,6 +341,16 @@ export function decorationPlan(model: WorkbookModel): WorkbookDecorations {
       if (font.underline === true && font.underlineStyle !== undefined) decorations.underlineStyle = font.underlineStyle;
       if (font.vertAlign !== undefined) decorations.vertAlign = font.vertAlign;
       if (font.colorTheme !== undefined) decorations.colorTheme = font.colorTheme;
+      if (
+        hasCustomDefaultFont &&
+        Object.keys(decorations).length === 0 &&
+        font.bold !== true &&
+        font.color === undefined &&
+        (font.name === undefined || font.name === 'Calibri') &&
+        (font.size === undefined || font.size === 11)
+      ) {
+        decorations.preserveBaseFont = true;
+      }
       if (Object.keys(decorations).length > 0) cells.set(key, decorations);
     }
     if (cells.size > 0) plan.set(index, cells);
@@ -1025,7 +1043,7 @@ function readGradientFill(fill: string, context: ColorContext): GradientFillMode
 }
 
 /** Reads the colour palette a file's styles override. */
-function readIndexedColors(xml: string): readonly string[] {
+export function readIndexedColors(xml: string): readonly string[] {
   const custom = childElements(findElement(xml, 'indexedColors')?.body ?? '', 'rgbColor').map((entry) =>
     (attributeOf(entry, 'rgb') ?? '').toUpperCase(),
   );
@@ -1072,6 +1090,16 @@ export function readRawStyles(xml: string, palette: readonly string[] = DEFAULT_
   parts.decorationsByFont = fontElements.map((font) => decorationsOfFont(font, context));
   const fullFonts = fontElements.map((font) => fullFontFromXml(font, context));
   parts.fontAttributes = fontElements.some(fontHoldsUnrepresentableAttributes);
+  const baseFontXml = fontElements[0];
+  const baseFont = fullFonts[0];
+  if (
+    baseFontXml !== undefined &&
+    baseFont !== undefined &&
+    ((baseFont.name !== undefined && baseFont.name !== 'Calibri') ||
+      (baseFont.size !== undefined && baseFont.size !== 11))
+  ) {
+    parts.preservedStyles.set('defaultFont', [baseFontXml]);
+  }
 
   const deltaFills: (FillModel | undefined)[] = [];
   const fullFills: (FillModel | undefined)[] = [];
@@ -1215,7 +1243,7 @@ export function readThemePalette(xml: string): string[] | undefined {
 /** Collects the style parts the model carries verbatim. */
 export function preservedStylesPlan(model: WorkbookModel): WorkbookPreservedStyles {
   const plan: WorkbookPreservedStyles = new Map();
-  for (const name of PRESERVED_STYLE_ELEMENTS) {
+  for (const name of [...PRESERVED_STYLE_ELEMENTS, 'defaultFont']) {
     const fragments = (model.styles.preservedElements.get(name) ?? []).filter((fragment) => fragment.trim() !== '');
     if (fragments.length > 0) plan.set(name, fragments);
   }
@@ -1229,6 +1257,7 @@ export function applyPreservedStyles(archive: Record<string, Uint8Array>, plan: 
   if (stylesPart === undefined) return false;
 
   let xml = strFromU8(stylesPart);
+  let changed = false;
   const existingChildren = new Set(directChildren(xml).map((child) => child.name));
   const byPosition = new Map<number, string[]>();
   for (const name of PRESERVED_STYLE_ELEMENTS) {
@@ -1239,11 +1268,27 @@ export function applyPreservedStyles(archive: Record<string, Uint8Array>, plan: 
     const at = insertionPoint(xml, name, STYLES_SEQUENCE);
     byPosition.set(at, [...(byPosition.get(at) ?? []), ...fragments]);
   }
-  if (byPosition.size === 0) return false;
-
-  for (const at of [...byPosition.keys()].sort((left, right) => right - left)) {
-    xml = `${xml.slice(0, at)}${byPosition.get(at)!.join('')}${xml.slice(at)}`;
+  if (byPosition.size > 0) {
+    for (const at of [...byPosition.keys()].sort((left, right) => right - left)) {
+      xml = `${xml.slice(0, at)}${byPosition.get(at)!.join('')}${xml.slice(at)}`;
+    }
+    changed = true;
   }
+
+  const defaultFont = plan.get('defaultFont')?.[0];
+  if (defaultFont !== undefined) {
+    const fonts = findElement(xml, 'fonts');
+    if (fonts !== undefined) {
+      const fontList = childElements(fonts.body, 'font');
+      if (fontList.length > 0 && fontList[0] !== defaultFont) {
+        const updatedFonts = [defaultFont, ...fontList.slice(1)];
+        xml = replaceElement(xml, fonts, `<fonts count="${updatedFonts.length}">${updatedFonts.join('')}</fonts>`);
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return false;
   archive['xl/styles.xml'] = strToU8(xml);
   return true;
 }

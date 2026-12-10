@@ -5,9 +5,13 @@
  */
 
 import {
+  parseCellKey,
+  parseRange,
   resolveStyle,
   styleKey,
+  toCellKey,
   type CellStyleModel,
+  type FrozenPanesModel,
   type HyperlinkModel,
   type PageSetupModel,
   type SelectionModel,
@@ -111,6 +115,8 @@ export interface SheetStructure {
   selections?: SelectionModel[];
   /** Split view the model carries, when it carries one. */
   splitPanes?: SplitPanesModel;
+  /** Frozen panes carrying non-default `topLeftCell`, `activePane`, or `state="frozenSplit"`. */
+  frozenPanes?: FrozenPanesModel;
   /** Default column width in character units, when the sheet states one. */
   defaultColWidth?: number;
   /** Default row height in points, when the sheet states one. */
@@ -202,6 +208,12 @@ export function structurePlan(model: WorkbookModel): WorkbookStructure {
         ? {}
         : { selections: sheet.selections.map((selection) => ({ ...selection })) }),
       ...(sheet.splitPanes === undefined ? {} : { splitPanes: { ...sheet.splitPanes } }),
+      ...((sheet.panes.frozenRows > 0 || sheet.panes.frozenCols > 0) &&
+      (sheet.panes.state === 'frozenSplit' ||
+        sheet.panes.topLeftCell !== undefined ||
+        sheet.panes.activePane !== undefined)
+        ? { frozenPanes: { ...sheet.panes } }
+        : {}),
     });
   });
   return plan;
@@ -416,7 +428,7 @@ function applySheetViews(xml: string, structure: SheetStructure): string | undef
 
 function applySheetViewChildren(xml: string, structure: SheetStructure): string | undefined {
   const selections = structure.selections ?? [];
-  const pane = paneElement(structure.splitPanes);
+  const pane = paneElement(structure.splitPanes) || frozenPaneElement(structure.frozenPanes);
   if (pane === '' && selections.length === 0) return undefined;
   const view = findElement(xml, 'sheetView');
   if (view === undefined) return undefined;
@@ -455,6 +467,25 @@ function paneElement(split: SplitPanesModel | undefined): string {
     ...(split.topLeftCell === undefined ? [] : [`topLeftCell="${escapeAttribute(split.topLeftCell)}"`]),
     ...(split.activePane === undefined ? [] : [`activePane="${escapeAttribute(split.activePane)}"`]),
     'state="split"',
+  ];
+  return `<pane ${attributes.join(' ')}/>`;
+}
+
+function frozenPaneElement(frozen: FrozenPanesModel | undefined): string {
+  if (frozen === undefined || (frozen.frozenRows <= 0 && frozen.frozenCols <= 0)) return '';
+  const defaultTopLeft = toCellKey({ row: Math.max(0, frozen.frozenRows), col: Math.max(0, frozen.frozenCols) });
+  const defaultActive =
+    frozen.frozenCols > 0 && frozen.frozenRows > 0
+      ? 'bottomRight'
+      : frozen.frozenCols > 0
+        ? 'topRight'
+        : 'bottomLeft';
+  const attributes = [
+    ...(frozen.frozenCols > 0 ? [`xSplit="${String(frozen.frozenCols)}"`] : []),
+    ...(frozen.frozenRows > 0 ? [`ySplit="${String(frozen.frozenRows)}"`] : []),
+    `topLeftCell="${escapeAttribute(frozen.topLeftCell ?? defaultTopLeft)}"`,
+    `activePane="${escapeAttribute(frozen.activePane ?? defaultActive)}"`,
+    `state="${frozen.state === 'frozenSplit' ? 'frozenSplit' : 'frozen'}"`,
   ];
   return `<pane ${attributes.join(' ')}/>`;
 }
@@ -586,13 +617,50 @@ export function applyHyperlinks(
 
     const entriesByRef = new Map<string, string>();
     const orderedRefs: string[] = [];
+    const existingRangeEntries: Array<{
+      startRow: number;
+      startCol: number;
+      endRow: number;
+      endCol: number;
+      entry: string;
+    }> = [];
     for (const entry of existingEntries) {
       const ref = attributeOf(entry, 'ref');
       if (ref === undefined) continue;
       const key = ref.toUpperCase();
       entriesByRef.set(key, entry);
       orderedRefs.push(key);
+      if (key.includes(':')) {
+        const parsed = parseRange(key);
+        if (parsed !== undefined) {
+          existingRangeEntries.push({
+            startRow: Math.min(parsed.start.row, parsed.end.row),
+            startCol: Math.min(parsed.start.col, parsed.end.col),
+            endRow: Math.max(parsed.start.row, parsed.end.row),
+            endCol: Math.max(parsed.start.col, parsed.end.col),
+            entry,
+          });
+        }
+      }
     }
+
+    const hyperlinkMatchesEntry = (
+      entry: string,
+      isInternal: boolean,
+      expectedTarget: string,
+      tooltip: string | undefined,
+    ): boolean => {
+      const currentTooltip = attributeOf(entry, 'tooltip');
+      const decodedTooltip = currentTooltip === undefined ? undefined : decodeText(currentTooltip);
+      const tooltipMatches = (decodedTooltip ?? '') === (tooltip ?? '');
+      if (!tooltipMatches) return false;
+      if (isInternal) {
+        const loc = attributeOf(entry, 'location');
+        return loc !== undefined && decodeText(loc) === expectedTarget;
+      }
+      const rid = attributeOf(entry, 'r:id');
+      return rid !== undefined && relTargetsById.get(rid) === expectedTarget;
+    };
 
     let sheetChanged = false;
     let needsRNamespace = false;
@@ -600,16 +668,23 @@ export function applyHyperlinks(
       const isInternal = link.target.startsWith('#');
       const expectedTarget = isInternal ? link.target.slice(1) : link.target;
       const existing = entriesByRef.get(ref);
-      if (existing !== undefined) {
-        const currentTooltip = attributeOf(existing, 'tooltip');
-        const decodedTooltip = currentTooltip === undefined ? undefined : decodeText(currentTooltip);
-        const tooltipMatches = (decodedTooltip ?? '') === (link.tooltip ?? '');
-        if (isInternal) {
-          const loc = attributeOf(existing, 'location');
-          if (loc !== undefined && decodeText(loc) === expectedTarget && tooltipMatches) continue;
-        } else {
-          const rid = attributeOf(existing, 'r:id');
-          if (rid !== undefined && relTargetsById.get(rid) === expectedTarget && tooltipMatches) continue;
+      if (existing !== undefined && hyperlinkMatchesEntry(existing, isInternal, expectedTarget, link.tooltip)) {
+        continue;
+      }
+      if (existing === undefined && existingRangeEntries.length > 0) {
+        const coord = parseCellKey(ref);
+        if (
+          coord !== undefined &&
+          existingRangeEntries.some(
+            (range) =>
+              coord.row >= range.startRow &&
+              coord.row <= range.endRow &&
+              coord.col >= range.startCol &&
+              coord.col <= range.endCol &&
+              hyperlinkMatchesEntry(range.entry, isInternal, expectedTarget, link.tooltip),
+          )
+        ) {
+          continue;
         }
       }
 

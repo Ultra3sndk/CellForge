@@ -286,6 +286,12 @@ export type SheetVisibility = 'visible' | 'hidden' | 'veryHidden';
 export interface FrozenPanesModel {
   frozenRows: number;
   frozenCols: number;
+  /** Non-default top-left cell of the unfrozen pane (`<pane topLeftCell="..."/>`), when scrolled. */
+  topLeftCell?: string;
+  /** Active pane name (`bottomLeft`, `topRight`, `bottomRight`), when stated by the file. */
+  activePane?: string;
+  /** Exact OOXML frozen state (`'frozen'` or `'frozenSplit'`); absent implies `'frozen'`. */
+  state?: 'frozen' | 'frozenSplit';
 }
 
 /** One worksheet. */

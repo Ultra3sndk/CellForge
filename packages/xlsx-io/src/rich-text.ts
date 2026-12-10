@@ -14,8 +14,12 @@
 
 import { strFromU8, strToU8 } from 'fflate';
 import {
+  DEFAULT_INDEXED_COLORS,
+  DEFAULT_THEME_PALETTE,
   cloneRichTextRuns,
   normalizeRichTextRuns,
+  normalizeThemeColor,
+  resolveThemeColor,
   type RichTextRunModel,
   type WorkbookModel,
 } from '@cellforge/model';
@@ -31,6 +35,7 @@ import {
   sheetPartPaths,
 } from './package-parts.js';
 import { findTagEnd } from './ooxml-shared.js';
+import { readIndexedColors } from './ooxml-styles.js';
 import {
   assertXmlBudget,
   attributeOf,
@@ -78,7 +83,11 @@ function elementBody(xml: string): string {
 }
 
 /** Parses one `<si>...</si>` or `<is>...</is>` element into runs, returning `undefined` when plain text. */
-function parseRichRuns(containerXml: string): { runs: RichTextRunModel[]; unmodeled: boolean } | undefined {
+function parseRichRuns(
+  containerXml: string,
+  palette: readonly string[],
+  indexedColors: readonly string[],
+): { runs: RichTextRunModel[]; unmodeled: boolean } | undefined {
   const children = directChildren(containerXml);
   let unmodeled = false;
   const rawRuns: RichTextRunModel[] = [];
@@ -149,13 +158,46 @@ function parseRichRuns(containerXml: string): { runs: RichTextRunModel[]; unmode
               ) {
                 const hex6 = rgb.length === 8 ? rgb.slice(2) : rgb;
                 run.color = `#${hex6.toUpperCase()}`;
+              } else if (theme !== undefined) {
+                const parsedTint = tint === undefined ? undefined : Number(tint);
+                const normalizedTheme = normalizeThemeColor({
+                  theme: Number(theme),
+                  ...(parsedTint !== undefined && Number.isFinite(parsedTint) ? { tint: parsedTint } : {}),
+                });
+                const resolved =
+                  normalizedTheme === undefined ? undefined : resolveThemeColor(normalizedTheme, palette);
+                if (resolved !== undefined) {
+                  run.color = `#${resolved.slice(-6).toUpperCase()}`;
+                } else {
+                  unmodeled = true;
+                }
+              } else if (indexed !== undefined) {
+                const idx = Number(indexed);
+                if (idx === 64 || idx === 65) {
+                  // System auto foreground/background: keep default run colour.
+                } else if (idx === 80) {
+                  run.color = '#FFFFE1';
+                } else if (idx === 81) {
+                  run.color = '#000000';
+                } else {
+                  const resolved = indexedColors[idx];
+                  if (resolved !== undefined) {
+                    run.color = `#${resolved.slice(-6).toUpperCase()}`;
+                  } else {
+                    unmodeled = true;
+                  }
+                }
               } else {
                 unmodeled = true;
               }
               break;
             }
+            case 'family':
+            case 'scheme':
+              // Font-substitution metadata without visual effect when name & size are present.
+              break;
             default:
-              // charset, family, scheme, vertAlign, outline, shadow, condense, extend, etc.
+              // charset, vertAlign, outline, shadow, condense, extend, etc.
               unmodeled = true;
               break;
           }
@@ -188,6 +230,10 @@ export function extractRichText(
   let hasUnmodeledRichText = false;
   let extractedCells = 0;
 
+  const palette = model.themePalette ?? DEFAULT_THEME_PALETTE;
+  const stylesBytes = archive['xl/styles.xml'];
+  const indexedColors = stylesBytes === undefined ? DEFAULT_INDEXED_COLORS : readIndexedColors(strFromU8(stylesBytes));
+
   // 1. Parse rich `<si>` entries from xl/sharedStrings.xml.
   const sharedRich = new Map<number, { runs: RichTextRunModel[]; unmodeled: boolean }>();
   const sstBytes = archive['xl/sharedStrings.xml'];
@@ -201,7 +247,7 @@ export function extractRichText(
       for (const child of directChildren(sstFull)) {
         if (child.name !== 'si') continue;
         const siXml = sstFull.slice(child.start, child.end);
-        const parsed = parseRichRuns(siXml);
+        const parsed = parseRichRuns(siXml, palette, indexedColors);
         if (parsed !== undefined) {
           sharedRich.set(index, parsed);
           if (parsed.unmodeled) hasUnmodeledRichText = true;
@@ -262,7 +308,7 @@ export function extractRichText(
       } else if (cellType === 'inlineStr') {
         const isElem = findElement(body, 'is');
         if (isElem === undefined) continue;
-        const parsed = parseRichRuns(body.slice(isElem.start, isElem.end));
+        const parsed = parseRichRuns(body.slice(isElem.start, isElem.end), palette, indexedColors);
         if (parsed === undefined) continue;
         cell.richText = cloneRichTextRuns(parsed.runs);
         if (parsed.unmodeled) hasUnmodeledRichText = true;

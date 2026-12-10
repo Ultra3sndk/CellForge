@@ -335,18 +335,20 @@ function usedExtent(cells: Map<string, CellModel>, merges: readonly CellRange[])
  * @returns The file cell.
  */
 function toXlsxCell(cell: CellModel, model: WorkbookModel): XlsxCell {
-  // An uncached formula (`cell.v === undefined`) must be written with `t: 'n'`
-  // and no `v` so `xlsx-format` omits `<v>` instead of writing `<v>undefined</v>`.
-  const isUncachedFormula = cell.f !== undefined && cell.v === undefined;
+  // An uncached formula (`cell.v === undefined` or non-finite numeric) must be
+  // written with `t: 'n'` and no `v` so `xlsx-format` omits `<v>` instead of
+  // writing `<v>undefined</v>` or `<v>NaN</v>`.
+  const validValue = typeof cell.v === 'number' && !Number.isFinite(cell.v) ? undefined : cell.v;
+  const isUncachedFormula = cell.f !== undefined && validValue === undefined;
   const output: XlsxCell = {
     t: isUncachedFormula ? 'n' : cell.t === 'd' ? 'n' : cell.t,
   };
-  if (cell.t === 'e' && typeof cell.v === 'string') {
-    output.v = errorCodeOf(cell.v) ?? cell.v;
-  } else if (typeof cell.v === 'string') {
-    output.v = normalizeSpreadsheetNewlines(cell.v);
-  } else if (cell.v !== undefined) {
-    output.v = cell.v;
+  if (cell.t === 'e' && typeof validValue === 'string') {
+    output.v = errorCodeOf(validValue) ?? validValue;
+  } else if (typeof validValue === 'string') {
+    output.v = normalizeSpreadsheetNewlines(validValue);
+  } else if (validValue !== undefined) {
+    output.v = validValue;
   } else if (cell.t === 's' && cell.f === undefined) {
     output.v = '';
   }
