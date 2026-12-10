@@ -1,6 +1,6 @@
 {
   "name": "@cellforge/xlsx-io",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Lecture, ecriture et preservation des classeurs .xlsx (isomorphe navigateur / Node)",
   "type": "module",

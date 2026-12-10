@@ -1,6 +1,6 @@
 # CellForge
 
-> Version `1.1.0` (build `2`) — mis à jour le 10/12/2026.
+> Version `1.1.1` (build `3`) — mis à jour le 10/12/2026.
 
 Tableur desktop pour **Windows 11, macOS et Linux**, avec import/export `.xlsx`
 fidèle et un **rapport de compatibilité** qui dit la vérité sur ce qui est perdu.
@@ -88,7 +88,7 @@ utiliser le cache dans le dépôt : `electron_config_cache=.cache/electron`.
 - **Analytique, texte riche et automatisation (Palier 3)** : **audit de formules** avec flèches SVG antécédents/dépendants et évaluation pas à pas (`Cmd/Ctrl+Shift+A`), bascule « Afficher les formules » (`` Cmd/Ctrl+` ``), **texte riche multi-segments** en cellule, **remplissage instantané Flash Fill** (`Cmd/Ctrl+E`), requêtes d'import CSV/JSON/**tables HTML** (colonnes calculées, groupements, fusion/ajout, aperçu), persistance du Solveur (`solver_*`) avec **rapport de réponse et sensibilité**, et **scripts d'automatisation JavaScript** isolés (`customXml`).
 - **Excel Pro : sécurité, PDF PNG, TCD avancés, MFC & 275 fonctions (Palier 4)** : **export PDF Pro** (décodeur PNG natif `/FlateDecode` + transparence `/SMask` aux côtés du JPEG, et jeux d'icônes vectoriels), **protection de feuille interactive** (`Outils ▸ Protéger la feuille…`, verrouillage dans la grille, hachage XOR Excel 16 bits, estampille `PROTECTION_EXT_URI`), **chiffrement `.xlsx` par mot de passe** (`Fichier ▸ Enregistrer avec mot de passe…`, ouverture & écriture **ECMA-376 Agile AES-256-CBC + SHA-512** et lecture Standard AES-128-ECB, zéro `node:*`), **segments interactifs de TCD** (`SlicerLayer`), **champs calculés** et **drill-down** vers feuille de détail, **jeux d'icônes MFC** (`iconSet`, 6 familles SVG), **commentaires en fil modernes** (`xl/threadedComments/` + `xl/persons/person.xml`), références 3D multi-feuilles (`Jan:Mar!A1`), plages colonnes/lignes entières (`A:A`, `1:1`), formes dynamiques (`INDIRECT`, `OFFSET`, `ROW`, `COLUMN`, `FORMULATEXT`…) et **275 fonctions Excel natives** dans `@cellforge/engine`.
 - **Presse-papiers & CSV** : copier/couper/coller compatible Excel en double représentation `text/html` (`x:num`, `x:fmla`) + `text/plain` (TSV) ; import CSV avec détection de dialecte (`,`, `;`, `\t`, `|`, `sep=`, UTF-8 / Windows-1252) et export UTF-8 avec BOM.
-- **Mise à jour automatique 1-clic (style SwissNews)** : vérification toutes les 6 h sur le manifeste public `latest.json` (`Ultra3sndk/CellForge`), pastille interactive dans l'en-tête (`v1.1.0` / `À jour` / `MAJ v…`) et raccourci `Cmd/Ctrl+U` ; sous macOS, téléchargement du DMG universel notarisé, vérification SHA-256 + `codesign --verify --deep --strict` + `Identifier=com.cellforge.app` + `TeamIdentifier=27UVP5RX47`, remplacement atomique et relance automatique.
+- **Mise à jour automatique 1-clic (style SwissNews)** : vérification toutes les 6 h sur le manifeste public `latest.json` (`Ultra3sndk/CellForge`), pastille interactive dans l'en-tête (`v1.1.1` / `À jour` / `MAJ v…`) et raccourci `Cmd/Ctrl+U` ; sous macOS, téléchargement du DMG universel notarisé, vérification SHA-256 + `codesign --verify --deep --strict` + `Identifier=com.cellforge.app` + `TeamIdentifier=27UVP5RX47`, remplacement atomique et relance automatique.
 - **Rapport de compatibilité** : bandeau d'avertissement traduit (`fr`/`en`) listant toute dégradation ou perte avant enregistrement.
 
 ### Couche OOXML, modèle et moteur (`@cellforge/model`, `@cellforge/xlsx-io`, `@cellforge/engine`)
@@ -176,13 +176,13 @@ Contrôles vérifiés sur macOS (`arm64`, Node `v22.23.4`, pnpm `11.7.0`) le **1
 - `pnpm audit` : **0 vulnérabilité** ;
 - `pnpm lint` : **OK** (`cellforge lint ok`) ;
 - `pnpm typecheck` : **OK** (5 paquets workspace + `tools/tsconfig.json`, TypeScript `7.0.2` strict) ;
-- Suite complète + corpus + harnais (`pnpm test:coverage`) : **133 fichiers / 1 447 tests réussis** (20 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; 21 classeurs privés, 80 graines de fuzzing, 17 suites `openpyxl 3.1.5` + `Pillow 11.3.0` dont `verify_palier4.py`, 7 suites LibreOffice headless `26.8.1.1` ; tous les seuils bloquants V8 passés : `82,12 %` lignes global, `91,16 %` modèle, `89,17 %` xlsx-io, `93,65–100 %` moteur) ;
+- Suite complète + corpus + harnais (`pnpm test:coverage`) : **134 fichiers / 1 453 tests réussis** (20 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; 21 classeurs privés, 80 graines de fuzzing, 17 suites `openpyxl 3.1.5` + `Pillow 11.3.0` dont `verify_palier4.py`, 7 suites LibreOffice headless `26.8.1.1`, `excel-parity.test.ts` ; tous les seuils bloquants V8 passés : `82,12 %` lignes global, `91,16 %` modèle, `89,23 %` xlsx-io, `93,65–100 %` moteur) ;
 - Smokes Electron (`45.6.0` + Univer `1.6.2`) : **6/6 smokes sources passés** (`smoke`, `find`, `roundtrip`, `model` **85 champs**, `recovery`, `corpus` **21/21 fichiers réels** en 21,3 s) et **`smoke:packaged` 5/5 réussis** contre `CellForge.app` universel reconstruit ;
-- Distribution macOS signée & notarisée (`BUILD=2 ./scripts/distribute.sh`) : `apps/desktop/release/CellForge-1.1.0-universal.dmg` (**239 Mo**, x64 + arm64, icône émeraude & or, signé **Developer ID `27UVP5RX47` + Hardened Runtime**, **notarisé et agrafé par Apple**, `spctl -a -vvv` : `accepted`, `source=Notarized Developer ID`, `SHA256SUMS.txt` et `latest.json` à jour) ;
+- Distribution macOS signée & notarisée (`BUILD=3 ./scripts/distribute.sh`) : `apps/desktop/release/CellForge-1.1.1-universal.dmg` (**239 Mo**, x64 + arm64, icône émeraude & or, signé **Developer ID `27UVP5RX47` + Hardened Runtime**, **notarisé et agrafé par Apple**, `spctl -a -vvv` : `accepted`, `source=Notarized Developer ID`, `SHA256SUMS.txt` et `latest.json` à jour) ;
 - Capture d'écran UI : `docs/apercu.png` en place, brochure `docs/CAPACITES.html` / `docs/CellForge-capacites.pdf` régénérée et `check_docs.py --strict` renvoie `[OK]` (0 erreur).
 
 ## Ce qu'il reste à faire (extrait)
 
-1. **Installeurs Windows et Linux** : `CellForge-1.1.0-universal.dmg` est signé, notarisé Apple et vérifié sur macOS, mais NSIS/portable (Authenticode) et AppImage/deb demandent leur système hôte.
+1. **Installeurs Windows et Linux** : `CellForge-1.1.1-universal.dmg` est signé, notarisé Apple et vérifié sur macOS, mais NSIS/portable (Authenticode) et AppImage/deb demandent leur système hôte.
 2. **Macros VBA** : exclues par décision (exigeraient l'écriture `.xlsm`).
 3. **Seconde moitié Excel macOS** : Excel macOS est sandboxé et bloque la réouverture automatisée de `.cache/e2e/roundtrip.xlsx` ; le cycle complet fonctionne sous Windows via `tools/excel/verify-roundtrip.ps1`.

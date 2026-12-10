@@ -31,7 +31,7 @@ et produit `latest.json` ainsi que `apps/desktop/release/SHA256SUMS.txt`.
 | Windows | `nsis`, `portable` | Configuré, buildable sur Windows (`pnpm package:win`) ; non signé |
 | Linux | `AppImage`, `deb` | Configuré, buildable sur Linux (`pnpm package:linux`) ; non signé |
 
-Pour macOS, la distribution v1.1.0 (build `2`) a produit `CellForge-1.1.0-universal.dmg`
+Pour macOS, la distribution v1.1.1 (build `3`) a produit `CellForge-1.1.1-universal.dmg`
 (**239 Mo**, x64 + arm64, notarisé et agrafé par Apple). L'application **empaquetée** est lancée par un
 contrôle dédié, `smoke:packaged` : les **cinq** vérifications de fumée sont
 rejouées contre le binaire livré, chacune lisant `CELLFORGE_SMOKE_APP` — elle
@@ -191,7 +191,7 @@ CellForge `v1.0.0` intègre un mécanisme de mise à jour 1-clic dans `apps/desk
 | Risque | Traitement en v1.0.0 |
 | --- | --- |
 | Usurpation du binaire macOS | Le manifeste `latest.json` doit provenir d'une URL `https://` valide ; le DMG téléchargé est contrôlé par **SHA-256**, puis le `.app` monté est vérifié par `codesign --verify --deep --strict` avec exigence stricte `Identifier=com.cellforge.app` et `TeamIdentifier=27UVP5RX47` avant remplacement. |
-| Gatekeeper macOS | **Aucun avertissement** : `CellForge.app` et `CellForge-1.1.0-universal.dmg` sont signés Developer ID et notarisés/agrafés par Apple. |
+| Gatekeeper macOS | **Aucun avertissement** : `CellForge.app` et `CellForge-1.1.1-universal.dmg` sont signés Developer ID et notarisés/agrafés par Apple. |
 | Plateformes sans certificat (Windows / Linux) | Aucun remplacement automatique : le dialogue ouvre la page de téléchargement GitHub Releases. `electron-builder.config.mjs` conserve `forceCodeSigning: false` et `notarize: false` pour les builds locaux. |
 
 **La CI — abandonnée pour l'instant ; tout reste local** (décision du

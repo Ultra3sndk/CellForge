@@ -1,6 +1,6 @@
 {
   "name": "@cellforge/model",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Modele documentaire du classeur : adresses A1, cellules creuses, feuilles, styles",
   "type": "module",

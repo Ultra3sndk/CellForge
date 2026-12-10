@@ -1,6 +1,6 @@
 {
   "name": "@cellforge/desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Application desktop CellForge (Electron) pour Windows 11, macOS et Linux",
   "type": "module",

@@ -116,12 +116,12 @@ python3 /Volumes/X/work/_standards/check_docs.py --project "/Volumes/X/work/cell
 
 ## État au 10/12/2026
 
-- **Version** : `1.1.0` (build `2`, branche `master`, phases 2 à 5 + **Paliers 1, 2, 3 et 4 de parité Excel** + icône émeraude/or + auto-updater 1-clic style SwissNews + signature Developer ID & notarisation Apple livrés).
+- **Version** : `1.1.1` (build `3`, branche `master`, phases 2 à 5 + **Paliers 1, 2, 3 et 4 de parité Excel** + correctifs de parité Excel 99,9–100 % + icône émeraude/or + auto-updater 1-clic style SwissNews + signature Developer ID & notarisation Apple livrés).
 - **Vérifications exécutées le 10/12/2026** :
   - `pnpm audit` : **0 vulnérabilité** (override transitif `glob@<=14.0.5` dans `pnpm-workspace.yaml`) ;
   - `pnpm lint` : OK (`cellforge lint ok`) ;
   - `pnpm typecheck` : OK (5 paquets + `tools/`, TypeScript `7.0.2` avec `noUnusedLocals` & `noUnusedParameters`) ;
-  - Vitest complet avec couverture V8 (`pnpm test:coverage`) : **133 fichiers / 1 447 tests réussis** (20 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; tous les seuils bloquants V8 passés : `91,16 %` lignes modèle, `89,17 %` lignes `xlsx-io`, `93,65–100 %` lignes moteur, `82,12 %` global ; `verify_palier4.py` avec cas négatif obligatoire inclus) ;
+  - Vitest complet avec couverture V8 (`pnpm test:coverage`) : **134 fichiers / 1 453 tests réussis** (20 tests de repli « outil absent » ignorés car `.cache/venv` et `soffice` sont actifs ; tous les seuils bloquants V8 passés : `91,16 %` lignes modèle, `89,23 %` lignes `xlsx-io`, `93,65–100 %` lignes moteur, `82,12 %` global ; `verify_palier4.py` + `excel-parity.test.ts` inclus) ;
   - Smokes Electron (`45.6.0` + Univer `1.6.2`) : **6/6 smokes sources passés** (`smoke`, `find`, `roundtrip`, `model` **85 champs**, `recovery`, `corpus` **21/21 fichiers réels** en 21,3 s) et **`smoke:packaged` 5/5 réussis** contre le binaire `CellForge.app` universel fraîchement empaqueté.
-- **Distribution macOS signée & notarisée (`BUILD=2 ./scripts/distribute.sh`)** : `apps/desktop/release/CellForge-1.1.0-universal.dmg` (**239 Mo**, x64 + arm64, `CellForge.app` et DMG acceptés par Gatekeeper `spctl -a -vvv` : `source=Notarized Developer ID`, `TeamIdentifier=27UVP5RX47`, `CFBundleShortVersionString=1.1.0`, `CFBundleVersion=2`, `latest.json` et `SHA256SUMS.txt` à jour, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
+- **Distribution macOS signée & notarisée (`BUILD=3 ./scripts/distribute.sh`)** : `apps/desktop/release/CellForge-1.1.1-universal.dmg` (**239 Mo**, x64 + arm64, `CellForge.app` et DMG acceptés par Gatekeeper `spctl -a -vvv` : `source=Notarized Developer ID`, `TeamIdentifier=27UVP5RX47`, `CFBundleShortVersionString=1.1.1`, `CFBundleVersion=3`, `latest.json` et `SHA256SUMS.txt` à jour, raccourci Bureau `/Users/electrolyse/Desktop/CellForge.app`).
 - **Documentation** : `README.md`, `docs/*`, `docs/CAPACITES.html` + `docs/CellForge-capacites.pdf` à jour, `docs/apercu.png` en place, et `check_docs.py --strict` renvoie `[OK]` (0 erreur).

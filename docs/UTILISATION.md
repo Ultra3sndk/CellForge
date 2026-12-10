@@ -7,7 +7,7 @@
 
 CellForge s'utilise comme application desktop autonome sur Windows 11, macOS et Linux.
 
-- **Depuis l'application empaquetée (macOS signée et notarisée)** : monter l'image disque `apps/desktop/release/CellForge-1.1.0-universal.dmg` (ou la télécharger depuis GitHub Releases `Ultra3sndk/CellForge`), glisser **CellForge.app** dans `/Applications` puis l'ouvrir directement sans avertissement Gatekeeper (signé Developer ID `27UVP5RX47` et notarisé par Apple). L'application vérifie ensuite automatiquement les mises à jour (pastille `v1.1.0` / `MAJ v…` dans l'en-tête et raccourci `Cmd+U`).
+- **Depuis l'application empaquetée (macOS signée et notarisée)** : monter l'image disque `apps/desktop/release/CellForge-1.1.1-universal.dmg` (ou la télécharger depuis GitHub Releases `Ultra3sndk/CellForge`), glisser **CellForge.app** dans `/Applications` puis l'ouvrir directement sans avertissement Gatekeeper (signé Developer ID `27UVP5RX47` et notarisé par Apple). L'application vérifie ensuite automatiquement les mises à jour (pastille `v1.1.1` / `MAJ v…` dans l'en-tête et raccourci `Cmd+U`).
 - **Depuis les sources (développement)** :
   ```bash
   pnpm install
